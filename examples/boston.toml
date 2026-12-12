@@ -1,0 +1,7 @@
+# Overture roads for greater Boston. Run examples/fetch_boston.sql first.
+driving_side = "right"
+
+[[source]]
+name = "overture"
+type = "segment"
+path = "../data/segment.parquet"

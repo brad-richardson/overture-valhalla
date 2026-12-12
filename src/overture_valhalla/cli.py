@@ -1,0 +1,60 @@
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from .loader import SchemaError, build
+from .lookup import ValhallaError, http, route
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(prog="overture-valhalla")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    b = sub.add_parser("build", help="validate sources and write tile builder input")
+    b.add_argument("config", type=Path)
+    b.add_argument("--out", type=Path, default=Path("build"))
+    r = sub.add_parser("route", help="drive between points and show the original segment ids")
+    r.add_argument("coords", type=float, nargs="+", metavar="LON LAT")
+    r.add_argument("--url", default="http://127.0.0.1:8190")
+    r.add_argument("--way-map", type=Path, default=Path("build/way_map.parquet"))
+    r.add_argument("--json", action="store_true", help="print the full response")
+    args = parser.parse_args()
+    try:
+        return _build(args) if args.cmd == "build" else _route(args, parser)
+    except (SchemaError, ValhallaError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+
+def _build(args) -> int:
+    result = build(args.config, args.out)
+    print("segments used")
+    for source, n in result.pop("rows"):
+        print(f"  {source:<50}{n:>12,}")
+    skipped = result.pop("skipped")
+    for label, value in result.items():
+        print(f"{label:<52}{value:>12,}")
+    if skipped:
+        print(f"segments with something left out (ids in {args.out / 'skipped.parquet'})")
+        for reason, n in skipped:
+            print(f"  {reason:<50}{n:>12,}")
+    return 0
+
+
+def _route(args, parser) -> int:
+    if len(args.coords) < 4 or len(args.coords) % 2:
+        parser.error("give at least two points, each as LON LAT")
+    points = list(zip(args.coords[::2], args.coords[1::2]))
+    result = route(http(args.url), args.way_map, points)
+    if args.json:
+        print(json.dumps(result))
+        return 0
+    summary = result["trip"]["summary"]
+    print(f"{summary['length']:.2f} km, {summary['time'] / 60:.1f} min")
+    for leg in result["trip"]["legs"]:
+        for m in leg["maneuvers"]:
+            print(f"  {m['length']:>6.2f} km  {m['instruction']}")
+    print("segments")
+    for s in result["segments"]:
+        print(f"  {s['source']:<12}{s['id']}")
+    return 0

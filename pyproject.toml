@@ -1,0 +1,27 @@
+[project]
+name = "overture-valhalla"
+version = "0.0.1"
+description = "Build routing tiles for an unmodified Valhalla from data that follows the Overture schema"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+dependencies = ["duckdb>=1.4"]
+
+[project.scripts]
+overture-valhalla = "overture_valhalla.cli:main"
+
+[dependency-groups]
+dev = ["pytest", "ruff"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+ignore = ["RUF023", "SIM115", "SIM905"]
+
+[tool.pytest.ini_options]
+markers = ["docker: builds real tiles with Docker (slower)"]
