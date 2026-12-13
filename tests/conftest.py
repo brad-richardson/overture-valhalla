@@ -12,6 +12,10 @@ def when(**kw):
     return {**WHEN, **kw}
 
 
+def deny(between=None, **kw):
+    return {"access_type": "denied", "when": when(**kw) if kw else None, "between": between}
+
+
 def road(id, coords, connectors, **kw):
     """A road with only the required columns, plus whatever is passed in."""
     return {"id": id, "class": kw.pop("cls", "residential"), "coords": coords,
@@ -27,8 +31,8 @@ def project(tmp_path):
     con.execute("INSTALL spatial; LOAD spatial")
     types = {"id": "VARCHAR", **REQUIRED, **OPTIONAL}
 
-    def make(side="right", **sources):
-        text = f'driving_side = "{side}"\n'
+    def make(side="right", options="", **sources):
+        text = f'driving_side = "{side}"\n{options}\n'
         for name, rows in sources.items():
             cols = [c for c in types if any(c in r for r in rows)]
             columns = ", ".join(f'"{c}" {types[c]}' for c in cols)

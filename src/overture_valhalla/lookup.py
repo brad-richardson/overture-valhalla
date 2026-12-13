@@ -76,8 +76,12 @@ def segments(call: Call, way_map: Path, route: dict, costing: str = "auto") -> l
     return result
 
 
-def route(call: Call, way_map: Path, points: list[tuple[float, float]]) -> dict:
-    """Drive through (lon, lat) points. Returns Valhalla's response plus `segments`."""
-    body = {"locations": [{"lon": x, "lat": y} for x, y in points], "costing": "auto"}
+def route(call: Call, way_map: Path, points: list[tuple[float, float]], costing: str = "auto",
+          **request) -> dict:  # fmt: skip
+    """Travel through (lon, lat) points. Returns Valhalla's response plus `segments`.
+
+    Anything in `request` is passed to Valhalla, for example costing_options or date_time.
+    """
+    body = {"locations": [{"lon": x, "lat": y} for x, y in points], "costing": costing, **request}
     response = call("route", body)
-    return {**response, "segments": segments(call, way_map, response)}
+    return {**response, "segments": segments(call, way_map, response, costing)}

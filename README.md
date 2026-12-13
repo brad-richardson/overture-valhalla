@@ -4,7 +4,9 @@ Build routing tiles for an **unmodified** [Valhalla](https://github.com/valhalla
 that follows the [Overture schema](https://docs.overturemaps.org/schema/). There is no OSM file or
 OSM-format conversion involved, and routes can be traced back to Overture segment ids.
 
-**Car routing only.** See [what is missing](docs/findings.md#not-handled-yet).
+It covers car, truck, bus, bicycle and walking routes, and every field of the Overture segment type
+that Valhalla has a counterpart for: access rules, size and time limits, turn restrictions, speeds,
+names, route numbers, signs, levels and ferries. [Schema coverage](docs/coverage.md) lists them all.
 
 ## Try it
 
@@ -20,7 +22,7 @@ uv run overture-valhalla route -71.0942 42.3601 -71.0865 42.3625
 
 ```
 0.83 km, 1.7 min
-    0.04 km  Drive northwest on Massachusetts Avenue.
+    0.04 km  Drive northwest on Massachusetts Avenue/MA 2A.
     0.50 km  Turn right onto Vassar Street.
     0.28 km  Turn right onto Main Street.
     0.00 km  You have arrived at your destination.
@@ -32,8 +34,11 @@ segments
   overture    ebb46a3d-b908-4078-b189-54f838d97dfc
 ```
 
-The last part of the output is the Overture segment ids the route uses. Any Valhalla client works on
-`http://127.0.0.1:8190`.
+The last part of the output is the Overture segment ids the route uses. Add `--mode bicycle`,
+`pedestrian` or `truck` for other routes. Any Valhalla client works on `http://127.0.0.1:8190`.
+
+The first `up` downloads time zone boundaries (120 MB of tiles volume), which rules for certain
+times of day need. Use `TIMEZONES=0 docker compose up -d` to do without.
 
 After changing inputs, run `build` again, then `docker compose down` and `up -d`.
 
@@ -47,6 +52,12 @@ a bridge.
 The config lists one or more sources, each a GeoParquet `path` or a DuckDB `query`. If sources share
 a segment id, the later one wins.
 
+| Setting | |
+|---|---|
+| `driving_side` | `"right"` or `"left"`. Required. |
+| `cars_on_ferries` | Default `false`, because Overture does not say which ferries take cars. |
+| `alternate_names` | Default `false`, as in Valhalla. |
+
 ## How it works
 
 Valhalla builds tiles in stages. The first few parse OSM into intermediate files; the rest never
@@ -54,18 +65,19 @@ look at OSM again. We write those intermediate files and let Valhalla do everyth
 
 1. **Validate** (`loader.py`). Schema errors stop the build before anything is written.
 2. **Flatten** (`graph.py`). Cut each segment at its connectors and wherever a rule starts or ends,
-   so each piece has uniform attributes.
+   so each piece has uniform attributes. Runs in parallel, 100,000 segments at a time.
 3. **Write** (`docker/writer.cc`). Store the pieces using Valhalla's own structs, then run
    `valhalla_build_tiles` from the `constructedges` stage.
 4. **Look up** (`lookup.py`). Turn a route's way ids back into segment ids with `way_map.parquet`.
 
 Anything left out is counted in the build output and listed by id in `build/skipped.parquet`.
 
-## Result: greater Boston, Overture 2026-11-18.0
+## Results: Massachusetts, Overture 2026-11-18.0
 
-127,629 road segments. `tests/compare_osm.py` drives 1,000 random trips here and on a Valhalla 3.9.3
-built from OSM: all 1,000 route on both, and the median trip time is 0.969 of the OSM one. This
-suggests the transform loses little. It does not say which data is better.
+1,813,588 segments become routing tiles in 53 seconds on a 20-core desktop. On 1,000 random car trips
+across the state, the median difference from a Valhalla built from OSM is 1.3% in time and 0.0% in
+distance. This suggests the transform loses little. It does not say which data is better.
+[Findings](docs/findings.md) has the other modes, larger areas, and what we learned about the data.
 
 ## Background
 

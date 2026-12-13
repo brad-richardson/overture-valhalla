@@ -5,6 +5,7 @@
 // internal and change between versions, so this only compiles against the version it was
 // written for.
 
+#include <valhalla/baldr/conditional_speed_limit.h>
 #include <valhalla/baldr/graphconstants.h>
 #include <valhalla/config.h>
 #include <valhalla/midgard/sequence.h>
@@ -13,14 +14,19 @@
 #include <valhalla/mjolnir/osmlinguistic.h>
 #include <valhalla/mjolnir/osmnodelinguistic.h>
 #include <valhalla/mjolnir/osmway.h>
+#include <valhalla/mjolnir/timeparsing.h>
 
 #include <algorithm>
+#include <charconv>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <map>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -58,32 +64,70 @@ template <typename Row> void read_tsv(const std::string& path, const std::string
     throw std::runtime_error("error reading " + path);
 }
 
+// All parts of a table: <table>.0000.tsv, <table>.0001.tsv, ... in order.
+template <typename Row>
+void read_table(const std::string& dir, const std::string& table, const std::string& header, Row row) {
+  std::vector<std::string> paths;
+  for (const auto& entry : std::filesystem::directory_iterator(dir)) {
+    const std::string name = entry.path().filename().string();
+    if (name.starts_with(table + ".") && name.ends_with(".tsv"))
+      paths.push_back(entry.path().string());
+  }
+  if (paths.empty())
+    throw std::runtime_error("no " + table + " files in " + dir);
+  std::sort(paths.begin(), paths.end());
+  for (const auto& path : paths)
+    read_tsv(path, header, row);
+}
+
+// Like std::stoul, without its overhead for the hundreds of millions of small numbers we read.
+template <typename Int> Int number(const std::string& s) {
+  Int value = 0;
+  auto [end, error] = std::from_chars(s.data(), s.data() + s.size(), value);
+  if (error != std::errc() || end != s.data() + s.size())
+    throw std::runtime_error("not a number: '" + s + "'");
+  return value;
+}
+
+constexpr float kMaxSpeed = kMaxAssumedSpeed;
+
 OSMWay make_way(const std::vector<std::string>& c, OSMData& osmdata) {
   auto flag = [&](int i) { return c[i] == "1"; };
-  OSMWay w(std::stoull(c[0]));
-  w.set_name_index(osmdata.name_offset_map.index(c[1]));
-  w.set_road_class(static_cast<RoadClass>(std::stoi(c[2])));
-  w.set_use(static_cast<Use>(std::stoi(c[3])));
-  w.set_link(flag(4));
+  auto text = [&](int i) { return osmdata.name_offset_map.index(c[i]); };
+  OSMWay w(number<uint64_t>(c[0]));
+  w.set_name_index(text(1));
+  w.set_name_left_index(text(2));
+  w.set_name_right_index(text(3));
+  w.set_official_name_index(text(4));
+  w.set_alt_name_index(text(5));
+  w.set_ref_index(text(6));
+  w.set_road_class(static_cast<RoadClass>(number<int>(c[7])));
+  w.set_use(static_cast<Use>(number<int>(c[8])));
+  w.set_link(flag(9));
 
-  // Cars only: every other motor vehicle gets the same access as a car.
-  const bool f = flag(5), b = flag(6);
-  w.set_auto_forward(f), w.set_auto_backward(b);
-  w.set_truck_forward(f), w.set_truck_backward(b);
-  w.set_bus_forward(f), w.set_bus_backward(b);
-  w.set_taxi_forward(f), w.set_taxi_backward(b);
-  w.set_hov_forward(f), w.set_hov_backward(b);
-  w.set_motorcycle_forward(f), w.set_motorcycle_backward(b);
-  w.set_moped_forward(f), w.set_moped_backward(b);
-  w.set_emergency_forward(true), w.set_emergency_backward(true);
-  w.set_oneway(f && !b);
-  w.set_oneway_reverse(!f && b);
-  w.set_pedestrian_forward(flag(7)), w.set_pedestrian_backward(flag(7));
+  const auto f = number<uint32_t>(c[10]), b = number<uint32_t>(c[11]);
+  w.set_auto_forward(f & kAutoAccess), w.set_auto_backward(b & kAutoAccess);
+  w.set_truck_forward(f & kTruckAccess), w.set_truck_backward(b & kTruckAccess);
+  w.set_bus_forward(f & kBusAccess), w.set_bus_backward(b & kBusAccess);
+  w.set_taxi_forward(f & kTaxiAccess), w.set_taxi_backward(b & kTaxiAccess);
+  w.set_hov_forward(f & kHOVAccess), w.set_hov_backward(b & kHOVAccess);
+  w.set_motorcycle_forward(f & kMotorcycleAccess), w.set_motorcycle_backward(b & kMotorcycleAccess);
+  w.set_moped_forward(f & kMopedAccess), w.set_moped_backward(b & kMopedAccess);
+  w.set_emergency_forward(f & kEmergencyAccess), w.set_emergency_backward(b & kEmergencyAccess);
+  w.set_bike_forward(f & kBicycleAccess), w.set_bike_backward(b & kBicycleAccess);
+  w.set_pedestrian_forward(f & kPedestrianAccess);
+  w.set_pedestrian_backward(b & kPedestrianAccess);
+  const uint32_t driving = kVehicularAccess;
+  w.set_oneway((f & driving) && !(b & driving));
+  w.set_oneway_reverse(!(f & driving) && (b & driving));
+  w.set_destination_only(flag(12));
+  w.set_destination_only_hgv(flag(13));
+  w.set_truck_route(flag(14));
 
-  const float speed_f = std::stof(c[9]), speed_b = std::stof(c[10]), limit = std::stof(c[11]);
-  const bool tagged_f = flag(12), tagged_b = flag(13);
-  w.set_speed(std::stof(c[8]));
-  if (tagged_f && tagged_b && speed_f == speed_b) {
+  const float speed_f = std::stof(c[16]), speed_b = std::stof(c[17]), limit = std::stof(c[18]);
+  const bool tagged_f = speed_f > 0, tagged_b = speed_b > 0;
+  w.set_speed(std::stof(c[15]));
+  if (tagged_f && speed_f == speed_b) {
     w.set_tagged_speed(true);
   } else {
     if (tagged_f) {
@@ -97,76 +141,193 @@ OSMWay make_way(const std::vector<std::string>& c, OSMData& osmdata) {
   }
   if (limit > 0)
     w.set_speed_limit(limit);
+  if (const float truck = std::stof(c[19]); truck > 0)
+    w.set_truck_speed_forward(std::min(truck, kMaxSpeed));
+  if (const float truck = std::stof(c[20]); truck > 0)
+    w.set_truck_speed_backward(std::min(truck, kMaxSpeed));
 
-  w.set_surface(static_cast<Surface>(std::stoi(c[14])));
-  w.set_tunnel(flag(15));
-  w.set_bridge(flag(16));
-  w.set_destination_only(flag(17));
-  w.set_drive_on_right(flag(18));
+  w.set_surface(static_cast<Surface>(number<int>(c[21])));
+  w.set_tunnel(flag(22));
+  w.set_bridge(flag(23));
+  w.set_indoor(flag(24));
+  w.set_layer(number<int>(c[25]));
+  w.set_cyclelane_right(static_cast<CycleLane>(number<int>(c[26])));
+  w.set_cyclelane_left(static_cast<CycleLane>(number<int>(c[26])));
+  w.set_ferry(flag(27));
+  w.set_drive_on_right(flag(28));
   return w;
 }
 
+// Valhalla's own opening hours parser. Counts what it cannot represent, such as sunrise.
+struct Times {
+  std::map<std::string, size_t> unusable;
+
+  std::vector<uint64_t> parse(const std::string& during) {
+    auto found = get_time_range(during);
+    if (found.empty())
+      ++unusable[during];
+    return found;
+  }
+};
+
 void write(const std::string& in, const std::string& out) {
   OSMData osmdata{};
+  Times times;
+  size_t complex_count = 0;
+
+  struct Sign {
+    uint32_t ref, ref_to, street, forward, backward;
+  };
+  std::unordered_map<uint64_t, Sign> signs;
+  read_table(in, "signs", "way_id ref ref_to street forward backward", [&](const auto& c) {
+    auto text = [&](int i) { return osmdata.name_offset_map.index(c[i]); };
+    signs[number<uint64_t>(c[0])] = {text(1), text(2), text(3), text(4), text(5)};
+  });
+
+  std::vector<uint64_t> way_ids;
   {
     sequence<OSMWay> ways(out + "ways.bin", true);
-    read_tsv(in + "ways.tsv",
-             "way_id name road_class use link auto_f auto_b pedestrian speed speed_f speed_b "
-             "speed_limit tagged_f tagged_b surface tunnel bridge dest_only drive_on_right",
-             [&](const auto& c) {
-               OSMWay w = make_way(c, osmdata);
-               osmdata.max_way_id = std::max(osmdata.max_way_id, w.way_id());
-               ++osmdata.osm_way_count;
-               ways.push_back(w);
-             });
+    read_table(in, "ways",
+               "way_id name name_left name_right official_name alt_name ref road_class use link "
+               "modes_forward modes_backward destination destination_truck truck_route speed "
+               "speed_forward speed_backward speed_limit truck_forward truck_backward surface "
+               "tunnel bridge indoor layer cycle_lane ferry drive_on_right",
+               [&](const auto& c) {
+                 OSMWay w = make_way(c, osmdata);
+                 if (auto it = signs.find(w.way_id()); it != signs.end()) {
+                   w.set_destination_ref_index(it->second.ref);
+                   w.set_destination_ref_to_index(it->second.ref_to);
+                   w.set_destination_street_index(it->second.street);
+                   w.set_destination_forward_index(it->second.forward);
+                   w.set_destination_backward_index(it->second.backward);
+                 }
+                 osmdata.max_way_id = std::max(osmdata.max_way_id, w.way_id());
+                 ++osmdata.osm_way_count;
+                 way_ids.push_back(w.way_id());
+                 ways.push_back(w);
+               });
   }
   if (!osmdata.osm_way_count)
     throw std::runtime_error("no roads to build");
+  if (osmdata.max_way_id > kMaxOSMWayId)
+    throw std::runtime_error("more ways than Valhalla can number");
   {
+    // Nodes come in the same order as ways. Each way starts at shape index 0.
     sequence<OSMWay> ways(out + "ways.bin", false);
     sequence<OSMWayNode> way_nodes(out + "way_nodes.bin", true);
-    std::unordered_set<uint64_t> seen, intersections;
-    std::vector<uint32_t> node_counts(ways.size(), 0);
-    read_tsv(in + "waynodes.tsv", "way_index shape_index node_id lon lat intersection",
-             [&](const auto& c) {
-               const uint32_t way_index = std::stoul(c[0]);
-               const uint64_t node_id = std::stoull(c[2]);
-               const bool intersection = c[5] == "1";
-               OSMNode n{node_id};
-               n.set_latlng(std::stod(c[3]), std::stod(c[4]));
-               n.access_ = kAllAccess;
-               n.intersection_ = intersection;
-               way_nodes.push_back({n, way_index, static_cast<uint32_t>(std::stoul(c[1]))});
-               ++node_counts.at(way_index);
-               ++osmdata.osm_way_node_count;
-               osmdata.osm_node_count += seen.insert(node_id).second;
-               osmdata.node_count += intersection && intersections.insert(node_id).second;
-               osmdata.edge_count += intersection;
-               osmdata.max_node_id = std::max(osmdata.max_node_id, node_id);
-             });
-    for (size_t i = 0; i < ways.size(); ++i) {
-      auto it = ways[i];
+    std::unordered_set<uint64_t> intersections;
+    int64_t way_index = -1;
+    uint32_t count = 0;
+    auto finish_way = [&] {
+      if (way_index < 0)
+        return;
+      auto it = ways[way_index];
       OSMWay w = *it;
-      w.set_node_count(node_counts[i]);
+      w.set_node_count(count);
       it = w;
-    }
+    };
+    read_table(in, "waynodes", "shape_index node_id lon lat intersection", [&](const auto& c) {
+      const auto shape_index = number<uint32_t>(c[0]);
+      if (shape_index == 0) {
+        finish_way();
+        ++way_index;
+        count = 0;
+      }
+      if (shape_index != count++ || way_index >= static_cast<int64_t>(way_ids.size()))
+        throw std::runtime_error("way nodes do not match the ways");
+      const auto node_id = number<uint64_t>(c[1]);
+      const bool intersection = c[4] == "1";
+      OSMNode n{node_id};
+      n.set_latlng(std::stod(c[2]), std::stod(c[3]));
+      n.access_ = kAllAccess;
+      n.intersection_ = intersection;
+      way_nodes.push_back({n, static_cast<uint32_t>(way_index), shape_index});
+      ++osmdata.osm_way_node_count;
+      // Only intersections are shared between ways.
+      const bool first = !intersection || intersections.insert(node_id).second;
+      osmdata.osm_node_count += first;
+      osmdata.node_count += intersection && first;
+      osmdata.edge_count += intersection;
+      osmdata.max_node_id = std::max(osmdata.max_node_id, node_id);
+    });
+    finish_way();
+    if (way_index + 1 != static_cast<int64_t>(way_ids.size()))
+      throw std::runtime_error("way nodes do not match the ways");
   }
   osmdata.max_changeset_id_ = osmdata.max_node_id;
 
-  read_tsv(in + "restrictions.tsv", "from_way via_node to_way modes", [&](const auto& c) {
-    OSMRestriction r;
-    r.set_type(RestrictionType::kNoTurn);
-    r.set_from(std::stoull(c[0]));
-    r.set_via(std::stoull(c[1]));
-    r.set_to(std::stoull(c[2]));
-    r.set_modes(std::stoul(c[3]));
-    osmdata.restrictions.insert({r.from(), r});
+  read_table(in, "access", "way_id type value modes direction except_destination during",
+             [&](const auto& c) {
+               OSMAccessRestriction r;
+               r.set_type(static_cast<AccessType>(number<int>(c[1])));
+               r.set_value(number<uint64_t>(c[2]));
+               r.set_modes(number<uint16_t>(c[3]));
+               r.set_direction(static_cast<AccessRestrictionDirection>(number<int>(c[4])));
+               r.set_except_destination(c[5] == "1");
+               const auto way_id = number<uint64_t>(c[0]);
+               if (c[6].empty()) {
+                 osmdata.access_restrictions.insert({way_id, r});
+                 return;
+               }
+               for (const uint64_t when : times.parse(c[6])) {
+                 r.set_value(when);
+                 osmdata.access_restrictions.insert({way_id, r});
+               }
+             });
+
+  read_table(in, "speeds", "way_id kmh during", [&](const auto& c) {
+    for (const uint64_t when : times.parse(c[2])) {
+      ConditionalSpeedLimit limit = {};
+      limit.td_ = TimeDomain(when);
+      limit.speed_ = std::min<uint32_t>(number<uint32_t>(c[1]), kMaxAssumedSpeed);
+      osmdata.conditional_speeds.emplace(number<uint64_t>(c[0]), limit);
+    }
   });
+
+  {
+    sequence<OSMRestriction> from(out + "complex_from_restrictions.bin", true);
+    sequence<OSMRestriction> to(out + "complex_to_restrictions.bin", true);
+    read_table(in, "restrictions", "from_way via_node vias to_way modes during", [&](const auto& c) {
+      OSMRestriction r{};
+      r.set_type(RestrictionType::kNoTurn);
+      r.set_from(number<uint64_t>(c[0]));
+      r.set_to(number<uint64_t>(c[3]));
+      r.set_modes(number<uint32_t>(c[4]));
+      if (c[2].empty()) {
+        r.set_via(number<uint64_t>(c[1]));
+        osmdata.restrictions.insert({r.from(), r});
+        return;
+      }
+      std::vector<uint64_t> vias;
+      std::istringstream list(c[2]);
+      for (std::string via; std::getline(list, via, ',');)
+        vias.push_back(number<uint64_t>(via));
+      r.set_vias(vias);
+      std::vector<uint64_t> when{0};
+      if (!c[5].empty() && (when = times.parse(c[5])).empty())
+        return;
+      osmdata.via_set.insert({r.from(), r.to()});
+      osmdata.via_set.insert(vias.begin(), vias.end());
+      OSMRestriction reverse{};
+      reverse.set_from(r.to());
+      reverse.set_to(r.from());
+      reverse.set_modes(r.modes());
+      to.push_back(reverse);
+      for (const uint64_t w : when) {
+        r.set_time_domain(w);
+        from.push_back(r);
+      }
+      ++complex_count;
+    });
+  }
+  // The builder looks these up with a binary search.
+  for (const char* file : {"complex_from_restrictions.bin", "complex_to_restrictions.bin"}) {
+    sequence<OSMRestriction> s(out + file, false);
+    s.sort([](const OSMRestriction& a, const OSMRestriction& b) { return a < b; }, 1);
+  }
 
   // Later stages open these even when there is nothing in them.
   { sequence<OSMAccess> s(out + "access.bin", true); }
-  { sequence<OSMRestriction> s(out + "complex_from_restrictions.bin", true); }
-  { sequence<OSMRestriction> s(out + "complex_to_restrictions.bin", true); }
   { sequence<OSMNodeLinguistic> s(out + "linguistics_node.bin", true); }
   { sequence<OSMBSSNode> s(out + "bss_nodes.bin", true); }
 
@@ -174,7 +335,12 @@ void write(const std::string& in, const std::string& out) {
   if (!osmdata.write_to_temp_files(out))
     throw std::runtime_error("cannot write Valhalla's temporary files");
   std::cerr << osmdata.osm_way_count << " ways, " << osmdata.node_count << " intersections, "
-            << osmdata.restrictions.size() << " turn restrictions\n";
+            << osmdata.restrictions.size() << " simple and " << complex_count
+            << " complex turn restrictions, " << osmdata.access_restrictions.size()
+            << " access limits, " << signs.size() << " signs\n";
+  for (const auto& [during, n] : times.unusable)
+    std::cerr << "ignored " << n << " rule(s): Valhalla cannot represent the time '" << during
+              << "'\n";
 }
 
 } // namespace

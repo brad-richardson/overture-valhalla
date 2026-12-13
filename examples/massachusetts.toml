@@ -1,0 +1,7 @@
+# Overture roads and ferries for Massachusetts. Run examples/fetch_massachusetts.sql first.
+driving_side = "right"
+
+[[source]]
+name = "overture"
+type = "segment"
+path = "../data/massachusetts.parquet"

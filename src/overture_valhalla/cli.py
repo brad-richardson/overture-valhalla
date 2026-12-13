@@ -13,8 +13,9 @@ def main() -> int:
     b = sub.add_parser("build", help="validate sources and write tile builder input")
     b.add_argument("config", type=Path)
     b.add_argument("--out", type=Path, default=Path("build"))
-    r = sub.add_parser("route", help="drive between points and show the original segment ids")
+    r = sub.add_parser("route", help="travel between points and show the original segment ids")
     r.add_argument("coords", type=float, nargs="+", metavar="LON LAT")
+    r.add_argument("--mode", default="auto", help="auto, bicycle, pedestrian, truck, bus...")
     r.add_argument("--url", default="http://127.0.0.1:8190")
     r.add_argument("--way-map", type=Path, default=Path("build/way_map.parquet"))
     r.add_argument("--json", action="store_true", help="print the full response")
@@ -45,7 +46,7 @@ def _route(args, parser) -> int:
     if len(args.coords) < 4 or len(args.coords) % 2:
         parser.error("give at least two points, each as LON LAT")
     points = list(zip(args.coords[::2], args.coords[1::2]))
-    result = route(http(args.url), args.way_map, points)
+    result = route(http(args.url), args.way_map, points, args.mode)
     if args.json:
         print(json.dumps(result))
         return 0

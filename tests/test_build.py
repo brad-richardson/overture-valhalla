@@ -1,7 +1,20 @@
 import pytest
 from conftest import parquet, road, tsv, when
 
+from overture_valhalla.graph import TURNING
 from overture_valhalla.loader import SchemaError, build
+from overture_valhalla.rules import (
+    BIKE,
+    BUS,
+    CAR,
+    EVERYONE,
+    FOOT,
+    HOV,
+    LIMITED,
+    MOPED,
+    TAXI,
+    TRUCK,
+)  # fmt: skip
 
 LINE = [(0, 0), (0.001, 0), (0.002, 0)]
 ENDS = [("a", 0.0), ("b", 1.0)]
@@ -13,16 +26,28 @@ def result(project, *rows, **kw):
     return out
 
 
+def table(out, name):
+    """Rows of every part of a table, in order."""
+    return [row for path in sorted(out.glob(f"{name}.*.tsv")) for row in tsv(path)]
+
+
 def ways(out):
     """Ways joined with the segment each came from, in order."""
-    return [{**w, **m} for w, m in zip(tsv(out / "ways.tsv"), parquet(out / "way_map.parquet"))]
+    pieces = {r["way_id"]: r for r in parquet(out / "way_map.parquet")}
+    return [{**w, **pieces[int(w["way_id"])]} for w in table(out, "ways")]
+
+
+def modes(way):
+    return int(way["modes_forward"]), int(way["modes_backward"])
 
 
 def ends(out):
     """way id -> (first node, last node)"""
-    found = {}
-    for n in tsv(out / "waynodes.tsv"):
-        found.setdefault(int(n["way_index"]) + 1, []).append(n["node_id"])
+    found, rows = {}, iter(table(out, "ways"))
+    for n in table(out, "waynodes"):
+        if n["shape_index"] == "0":
+            nodes = found.setdefault(int(next(rows)["way_id"]), [])
+        nodes.append(n["node_id"])
     return {w: (ids[0], ids[-1]) for w, ids in found.items()}
 
 
@@ -34,7 +59,7 @@ def test_only_required_columns_and_any_string_id(project):
     out = result(project, road("my road/ä 1", LINE, ENDS))
     (way,) = ways(out)
     assert (way["segment_id"], way["source"]) == ("my road/ä 1", "mine")
-    assert (way["auto_f"], way["auto_b"], way["name"]) == ("1", "1", "")
+    assert (*modes(way), way["name"]) == (EVERYONE, EVERYONE, "")
     assert skipped(out) == set()
 
 
@@ -57,7 +82,7 @@ def test_crossing_without_a_shared_connector_does_not_join(project):
         road("ground", LINE, ENDS),
         road("bridge", [(0.001, -0.001), (0.001, 0), (0.001, 0.001)], [("c", 0.0), ("d", 1.0)]),
     )
-    nodes = tsv(out / "waynodes.tsv")
+    nodes = table(out, "waynodes")
     middle = {n["node_id"] for n in nodes if (n["lon"], n["lat"]) == ("0.0010000", "0.0000000")}
     assert len(middle) == 2
 
@@ -69,7 +94,7 @@ def test_later_source_replaces_same_id(project):
     )
     assert build(cfg, out)["replaced"] == 1
     assert [(w["name"], w["source"]) for w in ways(out)] == [("New", "mine")] * 2
-    cut = [n for n in tsv(out / "waynodes.tsv") if n["intersection"] == "1"][1]
+    cut = [n for n in table(out, "waynodes") if n["intersection"] == "1"][1]
     assert float(cut["lon"]) == pytest.approx(0.0005)
 
 
@@ -87,77 +112,310 @@ def test_two_connectors_on_one_spot_is_reported(project):
     assert skipped(out) == {("x", "connector: another connector is at the same position")}
 
 
-def test_last_matching_access_rule_wins(project):
-    def rule(kind, between=None, **kw):
-        return {"access_type": kind, "when": when(**kw) if kw else None, "between": between}
+def rule(kind, between=None, **kw):
+    return {"access_type": kind, "when": when(**kw) if kw else None, "between": between}
 
+
+def access_of(project, *rules, cls="residential"):
+    """(modes forward, modes backward) of a road with these access rules."""
+    (way,) = ways(result(project, road("x", LINE, ENDS, cls=cls, access_restrictions=list(rules))))
+    return modes(way)
+
+
+BACKWARD = rule("denied", heading="backward")
+
+
+@pytest.mark.parametrize(
+    "rules, forward, backward",
+    [
+        ([rule("denied"), rule("allowed", mode=["car"])], CAR | TAXI | HOV, CAR | TAXI | HOV),
+        ([rule("denied", mode=["bicycle"])], EVERYONE & ~BIKE, EVERYONE & ~BIKE),
+        # One-way streets are about vehicles, so people may still walk either way.
+        ([BACKWARD], EVERYONE, FOOT),
+        # Releases write one-way streets like this. The general rule must not reopen them...
+        ([BACKWARD, rule("allowed", mode=["hgv"])], EVERYONE, FOOT),
+        ([BACKWARD, rule("allowed")], EVERYONE, FOOT),
+        # ...but a rule for that heading does, which is the schema's own example.
+        ([BACKWARD, rule("allowed", heading="backward", mode=["bus"])], EVERYONE, FOOT | BUS),
+        ([rule("denied", recognized=["as_private"]), rule("denied", mode=["hgv"])],
+         EVERYONE & ~TRUCK, EVERYONE & ~TRUCK),
+    ],
+)  # fmt: skip
+def test_access_rules(project, rules, forward, backward):
+    assert access_of(project, *rules) == (forward, backward)
+
+
+def test_who_may_use_each_class_by_default(project):
+    allowed = {
+        "motorway": EVERYONE & ~(FOOT | BIKE | MOPED), "residential": EVERYONE, "track": EVERYONE,
+        "footway": FOOT, "pedestrian": FOOT, "steps": FOOT | BIKE, "path": FOOT | BIKE,
+        "cycleway": BIKE,
+    }  # fmt: skip
+    closed = ("bridleway", "unknown")
+    rows = [road(cls, LINE, ENDS, cls=cls) for cls in (*allowed, *closed)]
+    rows.append(road("opened", LINE, ENDS, cls="unknown", access_restrictions=[rule("allowed")]))
+    out = result(project, *rows)
+    got = {w["segment_id"]: modes(w)[0] for w in ways(out)}
+    assert got == {**allowed, "opened": EVERYONE}
+    assert skipped(out) == {(c, f"{c}: no rule says who may use it") for c in closed}
+
+
+def test_destination_only_and_truck_routes(project):
+    private = rule("allowed", recognized=["as_private"])
+    trucks = rule("allowed", mode=["hgv"], using=["to_deliver"])
     out = result(
         project,
-        road("oneway", LINE, ENDS, access_restrictions=[rule("denied", heading="backward")]),
-        road("reopened", LINE, ENDS, access_restrictions=[rule("denied"), rule("allowed", mode=["car"])]),
-        road("bikes", LINE, ENDS, access_restrictions=[rule("denied", mode=["bicycle"])]),
-        road("private", LINE, ENDS, access_restrictions=[rule("allowed", recognized=["as_private"])]),
-        road("part", LINE, ENDS, access_restrictions=[rule("denied", between=[0.0, 0.5])]),
-        road("timed", LINE, ENDS, access_restrictions=[rule("denied", during="Mo-Fr 07:00-09:00")]),
-    )  # fmt: skip
-    got = {}
-    for w in ways(out):
-        access = (w["auto_f"], w["auto_b"], w["dest_only"])
-        got.setdefault(w["segment_id"], []).append(access)
+        road("private", LINE, ENDS, access_restrictions=[private]),
+        road("trucks", LINE, ENDS, access_restrictions=[trucks]),
+        road("farm", LINE, ENDS, access_restrictions=[rule("allowed", using=["to_farm"])]),
+        road("route", LINE, ENDS, access_restrictions=[rule("designated", mode=["hgv"])]),
+    )
+    got = {w["segment_id"]: (w["destination"], w["destination_truck"], w["truck_route"])
+           for w in ways(out)}  # fmt: skip
+    assert got == {"private": ("1", "1", "0"), "trucks": ("0", "1", "0"), "route": ("0", "0", "1")}
+
+
+def test_size_limits(project):
+    def size(kind, comparison, value, unit, dimension="height", **kw):
+        vehicle = [{"dimension": dimension, "comparison": comparison, "value": value, "unit": unit}]
+        return rule(kind, vehicle=vehicle, **kw)
+
+    low = size("denied", "greater_than", 12, "ft")
+    heavy = size("denied", "greater_than_equal", 5, "t", "weight", mode=["hgv"])
+    local = size(
+        "allowed", "greater_than", 2.5, "st", "weight", mode=["hgv"], using=["at_destination"]
+    )
+    axles = size("denied", "greater_than", 3, None, "axle_count")
+    out = result(
+        project,
+        # A truck route under a low bridge is still under a low bridge.
+        road("low", LINE, ENDS, access_restrictions=[low, rule("designated", mode=["hgv"])]),
+        road("heavy", LINE, ENDS, access_restrictions=[heavy]),
+        road("local", LINE, ENDS, access_restrictions=[local]),
+        road("axles", LINE, ENDS, access_restrictions=[axles]),
+    )
+    names = {w["way_id"]: w["segment_id"] for w in ways(out)}
+    got = {names[int(r["way_id"])]: (r["type"], r["value"], int(r["modes"]), r["except_destination"])
+           for r in table(out, "access")}  # fmt: skip
     assert got == {
-        "oneway": [("1", "0", "0")],
-        "reopened": [("1", "1", "0")],
-        "bikes": [("1", "1", "0")],
-        "private": [("1", "1", "1")],
-        "part": [("0", "0", "0"), ("1", "1", "0")],
-        "timed": [("1", "1", "0")],
+        "low": ("1", "366", LIMITED, "0"),
+        "heavy": ("4", "499", TRUCK, "0"),
+        "local": ("4", "227", TRUCK, "1"),
+        "axles": ("9", "3", TRUCK, "0"),
     }
-    assert skipped(out) == {("timed", "access rule: time of day")}
+
+
+def test_time_rules(project):
+    school = "Mo-Fr07:00-09:0016:00-18:00"
+    out = result(
+        project,
+        road("closes", LINE, ENDS, access_restrictions=[rule("denied", during=school, heading="backward")]),
+        road("opens", LINE, ENDS, access_restrictions=[rule("denied"), rule("allowed", during=school)]),
+        road("bus", LINE, ENDS, access_restrictions=[
+            rule("denied"), rule("allowed", mode=["bus"]), rule("denied", mode=["bus"], during=school)]),
+    )  # fmt: skip
+    names = {w["way_id"]: w["segment_id"] for w in ways(out)}
+    got = [(names[int(r["way_id"])], r["type"], int(r["modes"]), r["direction"], r["during"])
+           for r in table(out, "access")]  # fmt: skip
+    assert sorted(got) == [
+        ("bus", "7", BUS, "0", school),
+        ("closes", "7", EVERYONE & ~FOOT, "2", school),
+    ]
+    # Valhalla ignores time rules when no time is given, so it must not open a closed road.
+    assert skipped(out) == {("opens", "access rule: closed road open at certain times"),
+                            ("opens", "closed to everyone")}  # fmt: skip
+
+
+def limit(value, unit="km/h", between=None, **kw):
+    return {"max_speed": {"value": value, "unit": unit}, "between": between,
+            "when": when(**kw) if kw else None}  # fmt: skip
 
 
 def test_speed_limits(project):
-    def limit(value, unit, **kw):
-        return {"max_speed": {"value": value, "unit": unit}, "between": None,
-                "when": when(**kw) if kw else None}  # fmt: skip
-
     out = result(
         project,
         road("mph", LINE, ENDS, speed_limits=[limit(30, "mph")]),
-        road("split", LINE, ENDS, speed_limits=[limit(50, "km/h", heading="forward")]),
+        road("split", LINE, ENDS, speed_limits=[limit(50, heading="forward")]),
+        road("truck", LINE, ENDS, speed_limits=[limit(80), limit(60, mode=["hgv"])]),
+        road("timed", LINE, ENDS, speed_limits=[limit(50), limit(30, during="07:00-09:00")]),
         road("none", LINE, ENDS),
     )
     got = {w["segment_id"]: w for w in ways(out)}
-    assert (got["mph"]["speed_f"], got["mph"]["speed_limit"]) == ("48.3", "48.3")
-    assert (got["split"]["tagged_f"], got["split"]["tagged_b"]) == ("1", "0")
-    assert (got["none"]["speed"], got["none"]["tagged_f"]) == ("35", "0")
+    assert (got["mph"]["speed_forward"], got["mph"]["speed_limit"]) == ("48.3", "48.3")
+    assert (got["split"]["speed_forward"], got["split"]["speed_backward"]) == ("50.0", "0")
+    assert (got["truck"]["speed"], got["truck"]["truck_forward"]) == ("80.0", "60.0")
+    assert got["timed"]["speed"] == "50.0"
+    assert (got["none"]["speed"], got["none"]["speed_forward"]) == ("35", "0")
+    (timed,) = table(out, "speeds")
+    assert (int(timed["way_id"]), timed["kmh"], timed["during"]) == (
+        got["timed"]["way_id"], "30", "07:00-09:00")  # fmt: skip
 
 
-def test_closed_part_is_left_out(project):
-    flags = [{"values": ["is_under_construction"], "between": [0.5, 1.0]}]
-    out = result(project, road("x", LINE, ENDS, road_flags=flags))
-    assert [(w["from_frac"], w["to_frac"]) for w in ways(out)] == [(0.0, 0.5)]
-    assert skipped(out) == {("x", "road closed: under construction or abandoned")}
+def test_every_linear_rule_cuts_the_road(project):
+    """Each property here changes half way along, and each half gets its own value."""
+    half, rest = [0.0, 0.5], [0.5, 1.0]
+
+    def names(value, between):
+        return {
+            "variant": "common",
+            "language": None,
+            "value": value,
+            "between": between,
+            "side": None,
+        }
+
+    cases = {
+        "access_restrictions": ([rule("denied", between=half, mode=["hgv"])], "modes_forward",
+                                [str(EVERYONE & ~TRUCK), str(EVERYONE)]),
+        "speed_limits": ([limit(50, between=half)], "speed_forward", ["50.0", "0"]),
+        "road_flags": ([{"values": ["is_bridge"], "between": half}], "bridge", ["1", "0"]),
+        "road_surface": ([{"value": "gravel", "between": half}], "surface", ["5", "0"]),
+        "subclass_rules": ([{"value": "alley", "between": half}], "use", ["5", "0"]),
+        "level_rules": ([{"value": -1, "between": half}], "layer", ["-1", "0"]),
+        "routes": ([{"network": "US:I", "ref": "95", "between": half}], "ref", ["I 95", ""]),
+        "names": ({"primary": "A", "rules": [names("A", half), names("B", rest)]}, "name", ["A", "B"]),
+    }  # fmt: skip
+    out = result(project, *(road(prop, LINE, ENDS, **{prop: v}) for prop, (v, *_) in cases.items()))
+    got = {}
+    for w in ways(out):
+        got.setdefault(w["segment_id"], []).append(w)
+    for prop, (_, column, expected) in cases.items():
+        assert [w[column] for w in got[prop]] == expected, prop
 
 
-def test_turn_restrictions(project):
-    def no(sequence, heading="forward", final="forward"):
-        steps = [{"connector_id": c, "segment_id": s} for c, s in sequence]
-        return {"sequence": steps, "final_heading": final, "between": None,
-                "when": when(heading=heading)}  # fmt: skip
+def test_flags(project):
+    def flag(*values):
+        return [{"values": list(values), "between": None}]
 
     out = result(
         project,
+        road("tunnel", LINE, ENDS, road_flags=flag("is_tunnel", "is_indoor", "is_link")),
+        road("works", LINE, ENDS, road_flags=flag("is_under_construction")),
+        road("gone", LINE, ENDS, road_flags=flag("is_abandoned")),
+    )
+    got = {w["segment_id"]: w for w in ways(out)}
+    assert [got["tunnel"][k] for k in ("tunnel", "indoor", "link", "bridge")] == [
+        "1",
+        "1",
+        "1",
+        "0",
+    ]
+    assert (got["works"]["use"], modes(got["works"])) == ("43", (0, 0))
+    assert skipped(out) == {("gone", "road abandoned")}
+
+
+def test_names(project):
+    def name(value, variant="common", language=None, side=None):
+        return {
+            "variant": variant,
+            "language": language,
+            "value": value,
+            "between": None,
+            "side": side,
+        }
+
+    names = {"primary": "Main Street", "rules": [
+        name("Main Street"), name("Calle Principal", language="es"), name("Route 9", "official"),
+        name("Old; Post Road", "alternate"), name("Left Street", side="left")]}  # fmt: skip
+    columns = ("name", "official_name", "alt_name", "name_left", "name_right")
+    (way,) = ways(result(project, road("x", LINE, ENDS, names=names)))
+    assert [way[c] for c in columns] == ["Main Street", "Route 9", "", "Left Street", "Main Street"]
+    (way,) = ways(
+        result(project, road("x", LINE, ENDS, names=names), options="alternate_names = true")
+    )
+    assert way["alt_name"] == "Old, Post Road"
+
+
+@pytest.mark.parametrize(
+    "network, ref, expected",
+    [("US:I", "95", "I 95"), ("US:US", "1", "US 1"), ("US:MA", "2A", "MA 2A"), ("US:MA", None, ""),
+     ("de:national", "B 2", "B 2"), (None, "A1", "A1")],
+)  # fmt: skip
+def test_route_numbers(project, network, ref, expected):
+    routes = [{"network": network, "ref": ref, "between": None}]
+    (way,) = ways(result(project, road("x", LINE, ENDS, routes=routes)))
+    assert way["ref"] == expected
+
+
+def test_ferries(project):
+    ferry = road("ferry", LINE, ENDS, subtype="water", cls=None)
+    (way,) = ways(result(project, ferry))
+    assert (way["ferry"], way["use"], modes(way)) == ("1", "41", (FOOT | BIKE, FOOT | BIKE))
+    (way,) = ways(result(project, ferry, options="cars_on_ferries = true"))
+    assert modes(way) == (EVERYONE, EVERYONE)
+
+
+def ban(*sequence, final="forward", **kw):
+    steps = [{"connector_id": c, "segment_id": s} for c, s in sequence]
+    return {"sequence": steps, "final_heading": final, "between": None,
+            "when": when(**{"heading": "forward", **kw})}  # fmt: skip
+
+
+def test_turn_restrictions(project):
+    out = result(
+        project,
         road("in", LINE, ENDS, prohibited_transitions=[
-            no([("b", "out")]), no([("b", "out"), ("c", "far")]), no([("b", "gone")])]),
-        road("out", [(0.002, 0), (0.002, 0.001)], [("b", 0.0), ("c", 1.0)]),
+            ban(("b", "out")),
+            ban(("b", "out"), mode=["hgv"], during="07:00-09:00"),
+            ban(("b", "out"), ("c", "far")),
+            ban(("b", "gone"))]),
+        # A connector in the middle, so going through this road takes two ways.
+        road("out", [(0.002, 0), (0.002, 0.001)], [("b", 0.0), ("m", 0.5), ("c", 1.0)]),
+        road("far", [(0.002, 0.001), (0.003, 0.001)], [("c", 0.0), ("z", 1.0)]),
     )  # fmt: skip
-    (r,) = tsv(out / "restrictions.tsv")
-    by_segment = {w["segment_id"]: w["way_id"] for w in ways(out)}
-    assert (int(r["from_way"]), int(r["to_way"])) == (by_segment["in"], by_segment["out"])
-    assert r["via_node"] == ends(out)[by_segment["in"]][1]
-    assert {reason for _, reason in skipped(out)} == {
-        "turn restriction: more than one connector", "turn restriction: segment not in the data"
-    }  # fmt: skip
+    by = {}
+    for w in ways(out):
+        by.setdefault(w["segment_id"], []).append(str(w["way_id"]))
+    (start,), (first, second), (far,) = by["in"], by["out"], by["far"]
+    rows = [list(r.values()) for r in table(out, "restrictions")]
+    assert rows == [
+        [start, ends(out)[int(start)][1], "", first, str(TURNING), ""],
+        [start, "0", first, first, str(TRUCK), "07:00-09:00"],
+        [start, "0", f"{first},{second}", far, str(TURNING), ""],
+    ]
+    assert skipped(out) == {("in", "turn restriction: segment not in the data")}
+
+
+def test_signs(project):
+    labels = [{"value": "Boston", "type": "unknown"}, {"value": "I 95 North", "type": "route_ref"},
+              {"value": "MA 2", "type": "toward_route_ref"}, {"value": "Elm St", "type": "street"}]  # fmt: skip
+
+    def sign(to, connector, symbols=None):
+        return {"labels": labels, "symbols": symbols, "to_segment_id": to,
+                "to_connector_id": connector, "final_heading": "forward"}  # fmt: skip
+
+    out = result(
+        project,
+        road("main", LINE, ENDS, destinations=[sign("ramp", "b"), sign("ramp", "c"),
+                                               sign("street", "b", ["hospital"])]),
+        road("ramp", LINE, [("b", 0.0), ("c", 1.0)], access_restrictions=[BACKWARD]),
+        road("street", LINE, [("b", 0.0), ("d", 1.0)]),
+    )  # fmt: skip
+    names = {str(w["way_id"]): w["segment_id"] for w in ways(out)}
+    got = {names[r.pop("way_id")]: list(r.values()) for r in table(out, "signs")}
+    assert got == {
+        "ramp": ["I 95 North", "MA 2", "Elm St", "Boston", ""],
+        "street": ["", "", "", "Boston;I 95 North;MA 2;Elm St", ""],
+    }
+    assert skipped(out) == {("main", "sign: symbols"),
+                            ("main", "sign: repeated where the turn it describes is impossible")}  # fmt: skip
+
+
+def test_batches_in_parallel_give_the_same_network(project, monkeypatch):
+    coords = [(i / 1000, 0) for i in range(8)]
+    rows = [
+        road(f"s{i}", coords[i : i + 2], [(f"c{i}", 0.0), (f"c{i + 1}", 1.0)]) for i in range(7)
+    ]
+    rows[0]["prohibited_transitions"] = [ban(("c1", "s1"), ("c2", "s2"), ("c3", "s3"))]
+    whole = result(project, *rows)
+    chain = [ends(whole)[w["way_id"]] for w in ways(whole)]
+    restrictions = len(table(whole, "restrictions"))
+    monkeypatch.setattr("overture_valhalla.loader.PART", 2)
+    split = result(project, *rows)
+    assert len(list(split.glob("ways.*.tsv"))) == 4
+    assert [w["segment_id"] for w in ways(split)] == [f"s{i}" for i in range(7)]
+    assert [ends(split)[w["way_id"]] for w in ways(split)] == chain
+    assert len(table(split, "restrictions")) == restrictions == 1
 
 
 def test_names_cannot_break_the_files(project):
@@ -165,19 +423,22 @@ def test_names_cannot_break_the_files(project):
     assert ways(out)[0]["name"] == 'A "B C'
 
 
-def test_non_roads_are_left_out(project):
-    out = result(project, road("rail", LINE, [], subtype="rail"), road("walk", LINE, ENDS, cls="footway"),
-                 road("x", LINE, ENDS))  # fmt: skip
+def test_rail_is_left_out(project):
+    out = result(
+        project, road("rail", LINE, [], subtype="rail", cls="subway"), road("x", LINE, ENDS)
+    )
     assert [w["segment_id"] for w in ways(out)] == ["x"]
-    assert skipped(out) == {("walk", "not a car road")}
+    assert skipped(out) == {("rail", "rail segment")}
 
 
 @pytest.mark.parametrize(
     "rows, message",
     [
-        ([road("x", LINE, [])], "1 road(s) without connectors"),
+        ([road("x", LINE, [])], "1 segment(s) without connectors"),
         ([road("x", LINE, [("a", 0.0), ("b", 120.0)])], "no `at` between 0 and 1"),
         ([road("x", LINE, [("a", None)])], "no `at` between 0 and 1"),
+        ([road("x", LINE, ENDS, cls="boulevard")], "1 road(s) without a class from the schema"),
+        ([road("x", LINE, ENDS, subtype="air")], "subtype other than road, water or rail"),
         ([road("x", LINE, ENDS), road("x", LINE, ENDS)], "1 duplicate id(s)"),
         ([road("x", [(500000, 4600000), (500100, 4600000)], ENDS)], "outside longitude/latitude"),
     ],

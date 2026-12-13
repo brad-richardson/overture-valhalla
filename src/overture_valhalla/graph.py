@@ -1,10 +1,14 @@
-"""Flatten Overture road segments into ways, way nodes and turn restrictions for Valhalla.
+"""Flatten Overture segments into ways, way nodes, turn restrictions and signs for Valhalla.
 
-Each segment is cut at every connector and at every `between` boundary of the rules we use, so
-each piece has uniform attributes. A piece becomes one Valhalla way. Segments that list the same
-connector id share a node there, whichever source they came from.
+Each segment is cut at every connector and wherever a rule starts or ends, so each piece has
+uniform attributes. A piece becomes one Valhalla way. Segments that list the same connector id
+share a node there, whichever source they came from.
 
-Cars only. Anything we drop is recorded with a reason, never silently ignored.
+`flatten` handles one batch of segments on its own, so batches can run in parallel. `connect`
+then adds what links segments together: turn restrictions and signs.
+
+Anything we drop is recorded with a reason, never silently ignored. Defaults that Overture leaves
+to the application (who may use a footway, how fast a track is) follow Valhalla's lua/graph.lua.
 """
 
 from __future__ import annotations
@@ -14,46 +18,130 @@ import struct
 from collections.abc import Iterable
 from itertools import pairwise
 from pathlib import Path
+from typing import NamedTuple
 
-# class: (valhalla road class, valhalla use, default km/h)
-DRIVABLE = {
-    "motorway": (0, 0, 105),
-    "trunk": (1, 0, 90),
-    "primary": (2, 0, 75),
-    "secondary": (3, 0, 60),
-    "tertiary": (4, 0, 50),
-    "unclassified": (5, 0, 40),
-    "residential": (6, 0, 35),
-    "living_street": (6, 10, 35),
-    "service": (7, 11, 25),
-    "track": (7, 3, 25),
+from .rules import (
+    BIKE,
+    BUS,
+    CAR,
+    EMERGENCY,
+    EVERYONE,
+    FOOT,
+    MOPED,
+    MOTORCYCLE,
+    TAXI,
+    TRUCK,
+    WHEELCHAIR,
+    Access,
+    access,
+    covers,
+    modes_of,
+    speeds,
+    value_at,
+)  # fmt: skip
+
+# Valhalla `use` values
+ROAD, TRACK, LIVING_STREET, SERVICE, CYCLEWAY, SIDEWALK, FOOTWAY, STEPS, PATH, PEDESTRIAN = (
+    0, 3, 10, 11, 20, 24, 25, 26, 27, 28,
+)  # fmt: skip
+BRIDLEWAY, CROSSING, OTHER, FERRY, CONSTRUCTION = 29, 32, 40, 41, 43
+# class: (valhalla road class, use, default km/h, default modes, default surface)
+CLASSES = {
+    "motorway": (0, ROAD, 105, EVERYONE & ~(FOOT | BIKE | MOPED), 0),
+    "trunk": (1, ROAD, 90, EVERYONE, 0),
+    "primary": (2, ROAD, 75, EVERYONE, 0),
+    "secondary": (3, ROAD, 60, EVERYONE, 0),
+    "tertiary": (4, ROAD, 50, EVERYONE, 0),
+    "unclassified": (5, ROAD, 40, EVERYONE, 0),
+    "residential": (6, ROAD, 35, EVERYONE, 0),
+    "living_street": (7, LIVING_STREET, 25, EVERYONE, 0),
+    "service": (7, SERVICE, 25, EVERYONE, 0),
+    "track": (7, TRACK, 5, EVERYONE, 4),
+    "pedestrian": (7, PEDESTRIAN, 25, FOOT, 3),
+    "footway": (7, FOOTWAY, 25, FOOT, 3),
+    "steps": (7, STEPS, 25, FOOT | BIKE, 1),
+    "path": (7, PATH, 25, FOOT | BIKE, 3),
+    "cycleway": (7, CYCLEWAY, 25, BIKE, 1),
+    # Nobody by default: only segments whose rules let someone in are used.
+    "bridleway": (7, BRIDLEWAY, 25, 0, 3),
+    "unknown": (7, OTHER, 25, 0, 1),
 }
-SERVICE_USE = {"driveway": 4, "alley": 5, "parking_aisle": 6}
-SURFACE = {"paved": 0, "paving_stones": 1, "metal": 1, "unpaved": 4, "dirt": 4, "gravel": 5}
-CLOSED = {"is_under_construction", "is_abandoned"}
-CAR_MODES = {"vehicle", "motor_vehicle", "car"}
-ALL_VEHICLES = 1769
-MODE_BITS = {  # valhalla access bits
-    "vehicle": ALL_VEHICLES, "motor_vehicle": ALL_VEHICLES, "car": 1 | 32 | 128, "hgv": 8,
-    "truck": 8, "bus": 64, "motorcycle": 1024, "moped": 512, "hov": 128, "taxi": 32,
+DRIVEWAY_KMH = 12
+SUBCLASS_USE = {
+    "driveway": 4, "alley": 5, "parking_aisle": 6, "sidewalk": SIDEWALK, "crosswalk": CROSSING,
+    "cycle_crossing": CYCLEWAY,
 }  # fmt: skip
-KMH = {"mph": 1.609344, "km/h": 1.0}
+SURFACE = {"paved": 0, "metal": 0, "paving_stones": 1, "dirt": 4, "unpaved": 5, "gravel": 5}
+MAX_SPEED = 140  # the fastest Valhalla assumes
+MAX_VIAS = 31
+# Valhalla applies a turn restriction without a mode to these
+TURNING = CAR | MOPED | TAXI | BUS | BIKE | TRUCK | EMERGENCY | MOTORCYCLE
 SNAP_M = 1.0  # use an existing vertex when a cut falls within this distance of it
-CUT_AT = ("access_restrictions", "speed_limits", "road_flags", "road_surface")
+CUT_AT = ("access_restrictions", "speed_limits", "road_flags", "road_surface", "subclass_rules",
+          "level_rules", "routes")  # fmt: skip
 
 # docker/writer.cc checks these headers, so the two sides cannot drift apart.
-WAYS = (
-    "way_id name road_class use link auto_f auto_b pedestrian speed speed_f speed_b "
-    "speed_limit tagged_f tagged_b surface tunnel bridge dest_only drive_on_right"
-).split()
-NODES = "way_index shape_index node_id lon lat intersection".split()
-RESTRICTIONS = "from_way via_node to_way modes".split()
-WAY_MAP = "way_id segment_id source from_frac to_frac".split()
-SKIPPED = "segment_id source reason".split()
+TABLES = {
+    "ways": "way_id name name_left name_right official_name alt_name ref road_class use link "
+    "modes_forward modes_backward destination destination_truck truck_route speed speed_forward "
+    "speed_backward speed_limit truck_forward truck_backward surface tunnel bridge indoor layer "
+    "cycle_lane ferry drive_on_right",
+    "waynodes": "shape_index node_id lon lat intersection",
+    "access": "way_id type value modes direction except_destination during",
+    "speeds": "way_id kmh during",
+    "restrictions": "from_way via_node vias to_way modes during",
+    "signs": "way_id ref ref_to street forward backward",
+    "way_map": "way_id segment_id source from_frac to_frac",
+    "skipped": "segment_id source reason",
+}
 
 
-def covers(between, t: float) -> bool:
-    return not between or between[0] <= t <= between[1]
+CLOSED = Access(0, 0, False, frozenset())
+
+
+class Options(NamedTuple):
+    drive_on_right: bool
+    cars_on_ferries: bool = False
+    alternate_names: bool = False
+
+
+class Piece(NamedTuple):
+    """What `connect` needs to know about a way."""
+
+    way: int
+    start: str | None  # connector ids
+    end: str | None
+    from_frac: float
+    to_frac: float
+    cars: tuple[bool, bool]  # forward, backward
+
+
+class Batch(NamedTuple):
+    counts: dict[str, int]
+    pieces: dict[str, list[Piece]]  # only for segments that rules refer to
+    transitions: list[tuple[str, str, dict]]
+    destinations: list[tuple[str, str, dict]]
+
+
+class Files:
+    """TSV files named <table>.<part>.tsv"""
+
+    def __init__(self, out: Path, part: int, *tables: str):
+        self.files = {}
+        for table in tables:
+            f = open(out / f"{table}.{part:04}.tsv", "w", encoding="utf-8", newline="\n")
+            f.write(TABLES[table].replace(" ", "\t") + "\n")
+            self.files[table] = f
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        for f in self.files.values():
+            f.close()
+
+    def emit(self, table: str, *values) -> None:
+        self.files[table].write("\t".join(map(str, values)) + "\n")
 
 
 def parse_linestring(wkb: bytes) -> list[tuple[float, float]]:
@@ -63,55 +151,6 @@ def parse_linestring(wkb: bytes) -> list[tuple[float, float]]:
         raise ValueError(f"expected a 2D little-endian LineString, got type {kind}")
     flat = struct.unpack_from(f"<{2 * n}d", wkb, 9)
     return list(zip(flat[::2], flat[1::2]))
-
-
-def car_access(rules, t: float, heading: str, skip) -> tuple[bool, bool]:
-    """(allowed, destination only) for a car at fraction t. The last matching rule wins."""
-    allowed, destination = True, False
-    for rule in rules or []:
-        when = rule["when"] or {}
-        if not covers(rule["between"], t) or when.get("heading") not in (None, heading):
-            continue
-        if when.get("mode") and not CAR_MODES & set(when["mode"]):
-            continue
-        if when.get("vehicle"):
-            skip("access rule: vehicle dimensions")
-            continue
-        if when.get("during"):
-            skip("access rule: time of day")
-            continue
-        conditional = bool(when.get("using") or when.get("recognized"))
-        if rule["access_type"] == "denied":
-            if conditional:
-                skip("access rule: denied for some users or purposes")
-                continue
-            allowed = False
-        else:
-            # A conditional "allowed" (e.g. as_private) does not deny anyone else by itself, but a
-            # router should not cut through. Valhalla's destination-only says exactly that.
-            allowed = True
-            destination = destination or conditional
-    return allowed, allowed and destination
-
-
-def car_speed(rules, t: float, heading: str, skip) -> float | None:
-    """Speed limit in km/h for a car at fraction t. The last matching rule wins."""
-    limit = None
-    for rule in rules or []:
-        if not covers(rule["between"], t) or not rule["max_speed"]:
-            continue
-        when = rule["when"] or {}
-        if any(v for k, v in when.items() if k != "heading"):
-            skip("speed limit: conditional")
-            continue
-        if when.get("heading") not in (None, heading):
-            continue
-        unit = rule["max_speed"]["unit"]
-        if unit not in KMH:
-            skip("speed limit: unknown unit")
-            continue
-        limit = rule["max_speed"]["value"] * KMH[unit]
-    return limit
 
 
 class Vertex:
@@ -136,7 +175,7 @@ class Line:
         self.vertices[0].cut = self.vertices[-1].cut = True
         self.vertices[-1].frac = 1.0
 
-    def cut(self, at: float, connector: str | None = None) -> bool:
+    def cut(self, at: float, connector: str | None = None, node: int = 0) -> bool:
         """Cut at `at`. False if a different connector already sits on that exact spot."""
         near = min(self.vertices, key=lambda v: abs(v.frac - at))
         taken = connector and near.connector not in (None, connector)
@@ -145,7 +184,8 @@ class Line:
         elif taken:
             return False
         near.cut = True
-        near.connector = near.connector or connector
+        if connector and near.connector is None:
+            near.connector, near.node = connector, node
         return True
 
     def _insert(self, at: float) -> Vertex:
@@ -163,140 +203,312 @@ class Line:
                 yield self.vertices[a : b + 1]
 
 
-def write_graph(rows: Iterable[dict], out: Path, drive_on_right: bool) -> dict:
-    """Write the TSV files docker/writer.cc reads, plus way_map.tsv and skipped.tsv."""
-    files = {}
-    for name, header in {
-        "ways": WAYS, "waynodes": NODES, "restrictions": RESTRICTIONS,
-        "way_map": WAY_MAP, "skipped": SKIPPED,
-    }.items():  # fmt: skip
-        files[name] = open(out / f"{name}.tsv", "w", encoding="utf-8", newline="\n")
-        files[name].write("\t".join(header) + "\n")
-
-    def emit(name: str, *values) -> None:
-        files[name].write("\t".join(map(str, values)) + "\n")
-
-    nodes: dict[str, int] = {}  # connector id -> node id
-    node_count = way_count = restriction_count = 0
-    # (segment, connector) -> [way ending there, way starting there], in segment direction
-    touching: dict[tuple[str, str], list] = {}
-    transitions = []
-
-    def new_node() -> int:
-        nonlocal node_count
-        node_count += 1
-        return node_count
-
-    try:
+def flatten(rows: Iterable[dict], out: Path, part: int, first_way: int, first_node: int,
+            options: Options) -> Batch:  # fmt: skip
+    """Write one batch. Way ids count up from first_way and new node ids from first_node."""
+    way, node, restricted = first_way - 1, first_node - 1, 0
+    batch = Batch({}, {}, [], [])
+    with Files(out, part, "ways", "waynodes", "access", "speeds", "way_map", "skipped") as files:
+        emit = files.emit
         for seg in rows:
             reasons: set[str] = set()
             skip = reasons.add
-            if seg["class"] in DRIVABLE:
-                line = Line(parse_linestring(seg["wkb"]))
-                for c in seg["connectors"]:
-                    if not line.cut(c["at"], c["connector_id"]):
-                        skip("connector: another connector is at the same position")
-                for prop in CUT_AT:
-                    for rule in seg[prop] or []:
-                        for at in rule["between"] or []:
-                            if 0.0 < at < 1.0:
-                                line.cut(at)
-                for v in line.vertices:
-                    if v.connector is None:
-                        v.node = new_node()
-                    elif v.connector in nodes:
-                        v.node = nodes[v.connector]
-                    else:
-                        v.node = nodes[v.connector] = new_node()
-                for piece in line.pieces():
-                    way = _way(seg, (piece[0].frac + piece[-1].frac) / 2, skip)
-                    if way is None:
-                        continue
-                    way_count += 1
-                    emit("ways", way_count, *way, int(drive_on_right))
-                    emit("way_map", way_count, seg["id"], seg["source"],
-                         piece[0].frac, piece[-1].frac)  # fmt: skip
-                    for k, v in enumerate(piece):
-                        emit("waynodes", way_count - 1, k, v.node, f"{v.lon:.7f}", f"{v.lat:.7f}",
-                             int(k in (0, len(piece) - 1)))  # fmt: skip
-                    for side, v in enumerate((piece[-1], piece[0])):
-                        if v.connector:
-                            key = (seg["id"], v.connector)
-                            touching.setdefault(key, [None, None])[side] = way_count
-                for pt in seg["prohibited_transitions"] or []:
-                    transitions.append((seg["id"], seg["source"], pt))
-            else:
-                skip("not a car road")
+            line = Line(parse_linestring(seg["wkb"]))
+            for c, node_id in zip(seg["connectors"], seg["nodes"]):
+                if not line.cut(c["at"], c["connector_id"], node_id):
+                    skip("connector: another connector is at the same position")
+            for rules in (*(seg[prop] for prop in CUT_AT), (seg["names"] or {}).get("rules")):
+                for rule in rules or []:
+                    for at in rule["between"] or []:
+                        if 0.0 < at < 1.0:
+                            line.cut(at)
+            for v in line.vertices:
+                if not v.node:
+                    node += 1
+                    v.node = node
+            for piece in line.pieces():
+                start, end = piece[0], piece[-1]
+                made = _way(seg, (start.frac + end.frac) / 2, options, skip)
+                if made is None:
+                    continue
+                columns, restrictions, timed_speeds, cars = made
+                way += 1
+                emit("ways", way, *columns, int(options.drive_on_right))
+                emit("way_map", way, seg["id"], seg["source"], start.frac, end.frac)
+                for k, v in enumerate(piece):
+                    emit("waynodes", k, v.node, f"{v.lon:.7f}", f"{v.lat:.7f}",
+                         int(v is start or v is end))  # fmt: skip
+                for direction, r in restrictions:
+                    emit("access", way, r.kind, r.value, r.modes, direction,
+                         r.except_destination, _text(r.during))  # fmt: skip
+                    restricted += 1
+                for kmh, during in timed_speeds:
+                    emit("speeds", way, kmh, _text(during))
+                if seg["referenced"]:
+                    batch.pieces.setdefault(seg["id"], []).append(
+                        Piece(way, start.connector, end.connector, start.frac, end.frac, cars)
+                    )
+            key = seg["id"], seg["source"]
+            batch.transitions.extend((*key, x) for x in seg["prohibited_transitions"] or [])
+            batch.destinations.extend((*key, x) for x in seg["destinations"] or [])
             for reason in sorted(reasons):
-                emit("skipped", seg["id"], seg["source"], reason)
-
-        for seg_id, source, pt in transitions:
-            found = _restrictions(seg_id, pt, touching)
-            if isinstance(found, str):
-                emit("skipped", seg_id, source, f"turn restriction: {found}")
-                continue
-            connector = pt["sequence"][0]["connector_id"]
-            for from_way, to_way, modes in found:
-                emit("restrictions", from_way, nodes[connector], to_way, modes)
-                restriction_count += 1
-    finally:
-        for f in files.values():
-            f.close()
-    return {"ways": way_count, "turn restrictions": restriction_count}
+                emit("skipped", *key, reason)
+    batch.counts.update({"ways": way - first_way + 1, "size and time limits": restricted})
+    return batch
 
 
-def _way(seg: dict, t: float, skip) -> list | None:
-    """Attributes of the piece around fraction t, in WAYS order without id and driving side."""
+def _text(value: str | None) -> str:
+    """Text that is safe in a TSV field."""
+    return " ".join((value or "").split())
+
+
+def _name(value: str | None) -> str:
+    """A single name. Valhalla would read a semicolon as a separator between names."""
+    return _text(value).replace(";", ",")
+
+
+def _names(seg: dict, t: float) -> dict[str, str]:
+    """Names for the piece around t. Translations are left out: see docs/coverage.md."""
+    names = seg["names"] or {}
+    found = {"name": names.get("primary") or "", "left": "", "right": "", "official": ""}
+    alternate: dict[str, None] = {}
+    rules = names.get("rules") or []
+    # A primary name that is also given for part of the road does not apply to the rest of it.
+    if any(r["variant"] == "common" and r["between"] and r["value"] == found["name"]
+           for r in rules):  # fmt: skip
+        found["name"] = ""
+    for r in rules:
+        if not covers(r["between"], t) or r["language"]:
+            continue
+        if r["variant"] == "common":
+            found[r["side"] or "name"] = r["value"]
+        elif r["variant"] == "official":
+            found["official"] = r["value"]
+        else:
+            alternate[_name(r["value"])] = None
+    found = {k: _name(v) for k, v in found.items()}
+    if found["left"] or found["right"]:  # Valhalla wants both sides or neither
+        found["left"] = found["left"] or found["name"]
+        found["right"] = found["right"] or found["name"]
+    if found["official"] == found["name"]:
+        found["official"] = ""
+    alternate.pop(found["name"], None)
+    return {**found, "alternate": ";".join(alternate)}
+
+
+def _refs(routes, t: float) -> str:
+    """Route numbers the way Valhalla's guidance expects them, such as `I 95;US 1`."""
+    refs: dict[str, None] = {}
+    for r in routes or []:
+        if not r["ref"] or not covers(r["between"], t):
+            continue
+        ref, network = _name(r["ref"]), (r["network"] or "").split(":")
+        # US:I, US:US and US:MA name the system. Elsewhere the ref is already complete (A 8, M1).
+        if network[0] == "US" and len(network) > 1 and ref[:1].isdigit():
+            ref = " ".join([network[1], ref, *(n for n in network[2:3] if n in BANNERS)])
+        refs[ref] = None
+    return ";".join(refs)
+
+
+BANNERS = {"Business", "Bypass", "Alternate", "Truck", "Spur", "Loop"}
+
+
+def _way(seg: dict, t: float, options: Options, skip):
+    """(columns, restrictions, timed speeds, car directions) for the piece around t, or None."""
     flags = {
         f for r in seg["road_flags"] or [] if covers(r["between"], t) for f in r["values"] or []
     }
-    if flags & CLOSED:
-        skip("road closed: under construction or abandoned")
+    if "is_abandoned" in flags:
+        skip("road abandoned")
         return None
-    road_class, use, default = DRIVABLE[seg["class"]]
-    if seg["class"] == "service":
-        use = SERVICE_USE.get(seg["subclass"], use)
-    surface = 0
-    for r in seg["road_surface"] or []:
-        if covers(r["between"], t):
-            surface = SURFACE.get(r["value"], 0)
-    forward, dest_f = car_access(seg["access_restrictions"], t, "forward", skip)
-    backward, dest_b = car_access(seg["access_restrictions"], t, "backward", skip)
-    speed_f = car_speed(seg["speed_limits"], t, "forward", skip)
-    speed_b = car_speed(seg["speed_limits"], t, "backward", skip)
-    speed = speed_f or speed_b or default
-    return [
-        " ".join((seg["name"] or "").split()),
-        road_class, use, int(seg["subclass"] == "link" or "is_link" in flags),
-        int(forward), int(backward), int(seg["class"] != "motorway"),
-        round(speed, 1), round(speed_f or speed, 1), round(speed_b or speed, 1),
-        round(max(speed_f or 0, speed_b or 0), 1), int(bool(speed_f)), int(bool(speed_b)),
-        surface, int("is_tunnel" in flags), int("is_bridge" in flags), int(dest_f or dest_b),
+    ferry = seg["subtype"] == "water"
+    if ferry:
+        # Releases do not say whether a ferry takes cars, so assume it does not.
+        default = EVERYONE if options.cars_on_ferries else FOOT | BIKE
+        road_class, use, kmh, surface = 2, FERRY, 0, 0
+    else:
+        road_class, use, kmh, default, surface = CLASSES[seg["class"]]
+    subclass = value_at(seg["subclass_rules"], t, default=seg["subclass"])
+    use = SUBCLASS_USE.get(subclass, use)
+    if subclass == "driveway":
+        kmh = DRIVEWAY_KMH
+    surface = SURFACE.get(value_at(seg["road_surface"], t), surface)
+
+    both = [access(seg["access_restrictions"], default, t, h, skip)
+            for h in ("forward", "backward")]  # fmt: skip
+    forward, backward = both
+    modes = forward.modes | backward.modes
+    if not modes:
+        if default:
+            skip("closed to everyone")
+        else:
+            skip(f"{seg['class']}: no rule says who may use it")
+        return None
+    if use not in (FERRY, STEPS) and not ferry:  # as Valhalla does for roads left to one mode
+        if not modes & (FOOT | CAR) and modes & BIKE:
+            use = CYCLEWAY
+        elif modes == FOOT and use in (ROAD, SERVICE, TRACK, LIVING_STREET):
+            use = PEDESTRIAN
+    cycle_lane = 0
+    if use in (CYCLEWAY, FOOTWAY, PATH) and modes & BIKE:  # separated, dedicated or shared
+        cycle_lane = 3 if not modes & FOOT else 2 if use == CYCLEWAY else 1
+    if "is_under_construction" in flags:
+        # As in Valhalla: nobody may use it, unless a request says to ignore construction.
+        use, forward, backward = CONSTRUCTION, CLOSED, CLOSED
+
+    restrictions = [(0, r) for r in sorted(forward.restrictions & backward.restrictions)]
+    restrictions += [(1, r) for r in sorted(forward.restrictions - backward.restrictions)]
+    restrictions += [(2, r) for r in sorted(backward.restrictions - forward.restrictions)]
+
+    ahead, back = [speeds(seg["speed_limits"], t, h, skip) for h in ("forward", "backward")]
+    timed = {s.timed for s, a in ((ahead, forward), (back, backward)) if a.modes & CAR}
+    if len(timed) > 1:
+        skip("speed limit: timed, different in each direction")
+        timed = set()
+    tagged = [min(s.car, MAX_SPEED) if s.car else 0 for s in (ahead, back)]
+    names = _names(seg, t)
+    if names["alternate"] and not options.alternate_names:
+        names["alternate"] = ""
+    columns = [
+        names["name"], names["left"], names["right"], names["official"], names["alternate"],
+        _refs(seg["routes"], t), road_class, use,
+        int(subclass == "link" or "is_link" in flags), forward.modes, backward.modes,
+        int(bool((forward.destination | backward.destination) & CAR)),
+        int(bool((forward.destination | backward.destination) & TRUCK)),
+        int(forward.truck_route or backward.truck_route),
+        round(tagged[0] or tagged[1] or kmh, 1), round(tagged[0], 1), round(tagged[1], 1),
+        round(max(ahead.car or 0, back.car or 0), 1),
+        round(ahead.truck or 0, 1), round(back.truck or 0, 1),
+        surface, int("is_tunnel" in flags), int("is_bridge" in flags), int("is_indoor" in flags),
+        value_at(seg["level_rules"], t, default=0), cycle_lane, int(ferry),
     ]  # fmt: skip
+    cars = bool(forward.modes & CAR), bool(backward.modes & CAR)
+    return columns, restrictions, sorted(timed.pop()) if timed else [], cars
 
 
-def _restrictions(seg_id: str, pt: dict, touching: dict) -> list[tuple] | str:
-    """(from way, to way, modes) for a prohibited transition, or why it cannot be used."""
-    sequence, when = pt["sequence"] or [], pt["when"] or {}
-    if len(sequence) != 1:
-        return "more than one connector"
-    if any(when.get(k) for k in ("during", "using", "recognized", "vehicle")):
-        return "conditional"
-    if pt["between"]:
-        return "applies to part of a segment"
-    modes = ALL_VEHICLES
-    if when.get("mode"):
-        modes = 0
-        for m in when["mode"]:
-            modes |= MODE_BITS.get(m, 0)
-        if not modes:
-            return "not for motor vehicles"
-    connector = sequence[0]["connector_id"]
-    source = touching.get((seg_id, connector))
-    target = touching.get((sequence[0]["segment_id"], connector))
-    if not source or not target:
+def connect(batches: list[Batch], node_of, out: Path) -> dict[str, int]:
+    """Write turn restrictions and signs, which refer to ways from any batch."""
+    pieces = {k: v for b in batches for k, v in b.pieces.items()}
+    counts = {"turn restrictions": 0, "signs": 0}
+    signs: dict[int, dict[str, dict[str, None]]] = {}
+    part = len(batches)  # a part number of its own
+    with Files(out, part, "restrictions", "signs", "skipped") as files:
+        for seg_id, source, rule in (x for b in batches for x in b.transitions):
+            found = _restrictions(pieces, seg_id, rule)
+            if isinstance(found, str):
+                files.emit("skipped", seg_id, source, f"turn restriction: {found}")
+                continue
+            for from_way, vias, to_way, modes, during in found:
+                via = 0 if vias else node_of(rule["sequence"][0]["connector_id"])
+                files.emit("restrictions", from_way, via, ",".join(map(str, vias)), to_way, modes,
+                           _text(during))  # fmt: skip
+                counts["turn restrictions"] += 1
+        for seg_id, source, rule in (x for b in batches for x in b.destinations):
+            if reason := _sign(pieces, rule, signs):
+                files.emit("skipped", seg_id, source, f"sign: {reason}")
+        for way, sign in sorted(signs.items()):
+            columns = TABLES["signs"].split()[1:]
+            files.emit("signs", way, *(";".join(sign.get(c, ())) for c in columns))
+            counts["signs"] += 1
+    return counts
+
+
+def _leaving(pieces: list[Piece], connector: str, heading: str | None) -> list[int]:
+    """Indexes of the pieces a traveller heading that way enters at the connector."""
+    found = []
+    if heading != "backward":
+        found += [i for i, p in enumerate(pieces) if p.start == connector]
+    if heading != "forward":
+        found += [i for i, p in enumerate(pieces) if p.end == connector]
+    return found
+
+
+def _between(pieces: list[Piece], a: str, b: str) -> list[int] | None:
+    """Ways along a segment from connector a to connector b, or None if it is broken."""
+    for step in (1, -1):
+        for i in _leaving(pieces, a, "forward" if step == 1 else "backward"):
+            ways = []
+            while 0 <= i < len(pieces):
+                ways.append(pieces[i].way)
+                if (pieces[i].end if step == 1 else pieces[i].start) == b:
+                    return ways
+                j = i + step
+                first, second = (i, j) if step == 1 else (j, i)
+                if not 0 <= j < len(pieces) or pieces[first].to_frac != pieces[second].from_frac:
+                    break
+                i = j
+    return None
+
+
+def _restrictions(pieces: dict[str, list[Piece]], seg_id: str, rule: dict) -> list[tuple] | str:
+    """(from way, via ways, to way, modes, during) for a prohibited transition, or why not."""
+    sequence, when = rule["sequence"] or [], rule["when"] or {}
+    if not sequence:
+        return "empty sequence"
+    if any(when.get(k) for k in ("using", "recognized", "vehicle")):
+        return "only for some vehicles, purposes or people"
+    if seg_id not in pieces or any(s["segment_id"] not in pieces for s in sequence):
         return "segment not in the data"
-    ends = {"forward": source[:1], "backward": source[1:]}.get(when.get("heading"), source)
-    starts = {"forward": target[1:], "backward": target[:1]}.get(pt["final_heading"], target)
-    found = [(a, b, modes) for a in ends for b in starts if a and b]
-    return found or "headings do not meet at the connector"
+    modes = TURNING
+    if when.get("mode"):
+        modes = modes_of(when)
+        modes |= WHEELCHAIR if modes & FOOT else 0
+
+    via: list[int] = []
+    for here, after in pairwise(sequence):
+        ways = _between(pieces[here["segment_id"]], here["connector_id"], after["connector_id"])
+        if ways is None:
+            return "its middle part is not connected"
+        via += ways
+
+    # Entering `from` against the travel direction is leaving it, so look the other way.
+    opposite = {"forward": "backward", "backward": "forward"}.get(when.get("heading"))
+    own = pieces[seg_id]
+    starts = [own[i] for i in _leaving(own, sequence[0]["connector_id"], opposite)]
+    starts = [p.way for p in starts if covers(rule["between"], (p.from_frac + p.to_frac) / 2)]
+    last = pieces[sequence[-1]["segment_id"]]
+    ends = [
+        last[i].way for i in _leaving(last, sequence[-1]["connector_id"], rule["final_heading"])
+    ]
+    if not starts or not ends:
+        return "no open road there in that direction"
+    # Valhalla's simple restrictions apply to every mode at all times. Anything narrower has to be
+    # a "complex" one, where the via list ends with the way turned into.
+    simple = not via and not when.get("mode") and not when.get("during")
+    found = []
+    for a in starts:
+        for b in ends:
+            vias = [] if simple else via or [b]
+            if len(vias) > MAX_VIAS:
+                return "too many ways in between for Valhalla"
+            found.append((a, vias, b, modes, when.get("during")))
+    return found
+
+
+SIGN_COLUMN = {"route_ref": "ref", "toward_route_ref": "ref_to", "street": "street"}
+
+
+def _sign(pieces: dict[str, list[Piece]], rule: dict, signs: dict) -> str | None:
+    """Add a destination sign to the way it points at. Returns why not, if it cannot."""
+    if rule["symbols"]:
+        reason = "symbols"  # Valhalla has nowhere to put them
+    else:
+        reason = None
+    if not rule["labels"]:
+        return reason
+    if rule["to_segment_id"] not in pieces:
+        return "segment not in the data"
+    target = pieces[rule["to_segment_id"]]
+    found = _leaving(target, rule["to_connector_id"], rule["final_heading"])
+    if not found:
+        # Releases repeat a sign at every connector of the road it belongs to, even its far end.
+        return "repeated where the turn it describes is impossible"
+    for piece in (target[i] for i in found):
+        heading = "forward" if piece.start == rule["to_connector_id"] else "backward"
+        sign = signs.setdefault(piece.way, {})
+        for label in rule["labels"]:
+            # Valhalla keeps only place names per direction. On a two-way road the rest would also
+            # show to traffic coming the other way, so put everything with the place names.
+            column = SIGN_COLUMN.get(label["type"], heading) if not all(piece.cars) else heading
+            sign.setdefault(column, {})[_name(label["value"])] = None
+    return reason

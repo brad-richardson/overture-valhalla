@@ -2,16 +2,23 @@
 
 from __future__ import annotations
 
+import os
+import tempfile
 import tomllib
 from collections.abc import Iterator
+from concurrent.futures import ProcessPoolExecutor
+from functools import partial
+from multiprocessing import get_context
 from pathlib import Path
 
 import duckdb
 
-from .graph import write_graph
+from .graph import CLASSES, Batch, Options, connect, flatten
 from .schema import OPTIONAL, REQUIRED
 
-BATCH = 20_000
+PART = 100_000  # segments flattened by one process at a time
+BATCH = 5_000
+MAX_WAY_ID = 2**32  # Valhalla keeps way ids in 32 bits in places
 
 
 class SchemaError(ValueError):
@@ -33,14 +40,18 @@ def _relation(src: dict, base: Path) -> str:
     return f"read_parquet({_quote(path)})"
 
 
-# Each check counts bad rows. Connector checks apply to roads only.
+# Each check counts bad rows.
 CHECKS = {
     "row(s) without an id or geometry": "id IS NULL OR geometry IS NULL",
     "row(s) whose geometry is not LINESTRING": "ST_GeometryType(geometry)::VARCHAR <> 'LINESTRING'",
     "row(s) with coordinates outside longitude/latitude range": "ST_XMin(geometry) < -180 OR "
     "ST_XMax(geometry) > 180 OR ST_YMin(geometry) < -90 OR ST_YMax(geometry) > 90",
-    "road(s) without connectors": "is_road AND coalesce(len(connectors), 0) = 0",
-    "road(s) with a connector that has no id, or no `at` between 0 and 1": "is_road AND "
+    "row(s) with a subtype other than road, water or rail": "subtype NOT IN ('road', 'water', "
+    "'rail')",
+    "road(s) without a class from the schema": "subtype = 'road' AND "
+    f"coalesce(class, '') NOT IN ({', '.join(map(_quote, CLASSES))})",
+    "segment(s) without connectors": "subtype <> 'rail' AND coalesce(len(connectors), 0) = 0",
+    "segment(s) with a connector that has no id, or no `at` between 0 and 1": "subtype <> 'rail' AND "
     "len(list_filter(connectors, lambda c: c.connector_id IS NULL "
     'OR NOT coalesce(c."at" BETWEEN 0 AND 1, false))) > 0',
 }
@@ -68,11 +79,13 @@ def _load_source(con, rank: int, src: dict, base: Path) -> list[str]:
     select = ", ".join(
         f'"{c}"::{t} AS "{c}"' if c in present else f'NULL::{t} AS "{c}"'
         for c, t in columns.items()
+        if c != "subtype"
     )
+    subtype = "coalesce(subtype::VARCHAR, 'road')" if "subtype" in present else "'road'"
     try:
         con.execute(
             f"CREATE TEMP TABLE src_{rank} AS SELECT {select}, {geometry} AS geometry, "
-            f"coalesce(subtype, 'road') = 'road' AS is_road, "
+            f"{subtype} AS subtype, "
             f"{_quote(label)} AS source, {rank} AS rank FROM {rel}"
         )
     except duckdb.Error as exc:
@@ -88,19 +101,69 @@ def _load_source(con, rank: int, src: dict, base: Path) -> list[str]:
     return errors
 
 
-def _rows(con) -> Iterator[dict]:
-    """Roads in a stable order, a batch at a time."""
-    names = [*REQUIRED, *OPTIONAL]
-    cols = ", ".join(f'"{c}"' for c in names if c != "names")
-    cur = con.execute(
-        f"""SELECT id, source, {cols}, names."primary" AS name,
-                   ST_AsWKB(ST_Force2D(geometry))::BLOB AS wkb
-            FROM segments ORDER BY rank, id"""
+def _export(con, work: Path) -> tuple[int, int]:
+    """Write segments to parquet files of PART rows each, with numbered connectors.
+
+    Returns the number of files and of connectors.
+    """
+    con.execute("DELETE FROM segments WHERE subtype = 'rail'")
+    con.execute(
+        """CREATE TABLE nodes AS SELECT connector_id, row_number() OVER (ORDER BY connector_id) AS id
+           FROM (SELECT DISTINCT unnest(connectors).connector_id AS connector_id FROM segments)"""
     )
-    keys = [d[0] for d in cur.description]
-    while batch := cur.fetchmany(BATCH):
-        for row in batch:
-            yield dict(zip(keys, row))
+    # Turn restrictions and signs need to find the ways of the segments they mention.
+    con.execute(
+        """CREATE TABLE referenced AS
+           SELECT id FROM segments WHERE prohibited_transitions IS NOT NULL
+           UNION SELECT unnest(flatten(list_transform(prohibited_transitions,
+                        lambda p: list_transform(p.sequence, lambda s: s.segment_id)))) FROM segments
+           UNION SELECT unnest(destinations).to_segment_id FROM segments"""
+    )
+    total = con.execute("SELECT count(*) FROM segments").fetchone()[0]
+    con.execute(
+        f"""COPY (
+              WITH numbered AS (
+                SELECT s.id, list(n.id ORDER BY s.pos) AS nodes FROM (
+                  SELECT id, unnest(connectors).connector_id AS connector_id,
+                         generate_subscripts(connectors, 1) AS pos FROM segments) s
+                JOIN nodes n USING (connector_id) GROUP BY s.id)
+              SELECT s.* EXCLUDE (geometry), ST_AsWKB(ST_Force2D(geometry))::BLOB AS wkb, nodes,
+                     s.id IN (SELECT id FROM referenced WHERE id IS NOT NULL) AS referenced,
+                     row_number() OVER (ORDER BY rank, s.id) - 1 AS pos, pos // {PART} AS part
+              FROM segments s JOIN numbered USING (id))
+            TO {_quote(work / "parts")} (FORMAT parquet, PARTITION_BY (part))"""
+    )
+    return -(-total // PART), con.execute("SELECT count(*) FROM nodes").fetchone()[0]
+
+
+def _rows(path: Path) -> Iterator[dict]:
+    with duckdb.connect(config={"threads": 1}) as con:
+        con.execute("SET enable_progress_bar = false")
+        cur = con.execute(f"SELECT * FROM read_parquet({_quote(path / '*.parquet')}) ORDER BY pos")
+        keys = [d[0] for d in cur.description]
+        while batch := cur.fetchmany(BATCH):
+            for row in batch:
+                yield dict(zip(keys, row))
+
+
+def _flatten_part(
+    part: int, parts: int, nodes: int, work: Path, out: Path, options: Options
+) -> Batch:
+    """Each part has its own range of way and node ids, so parts do not have to wait."""
+    first_way = part * (MAX_WAY_ID // parts) + 1
+    first_node = nodes + part * 2**40 + 1
+    rows = _rows(work / "parts" / f"part={part}")
+    return flatten(rows, out, part, first_way, first_node, options)
+
+
+def _connector_ids(con, batches: list[Batch]):
+    """A lookup from connector id to node id, for the connectors turn restrictions mention."""
+    wanted = {s["connector_id"] for b in batches for *_, t in b.transitions for s in t["sequence"]}
+    found = con.execute(
+        "SELECT connector_id, id FROM nodes WHERE connector_id IN (SELECT unnest(?::VARCHAR[]))",
+        [sorted(wanted)],
+    ).fetchall()
+    return dict(found).__getitem__
 
 
 def build(config_path: Path, out: Path) -> dict:
@@ -115,16 +178,27 @@ def build(config_path: Path, out: Path) -> dict:
     side = config.get("driving_side")
     if side not in ("right", "left"):
         raise SchemaError('set driving_side = "right" or "left"')
+    options = Options(
+        side == "right",
+        bool(config.get("cars_on_ferries", False)),
+        bool(config.get("alternate_names", False)),
+    )
 
-    con = duckdb.connect()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".overture-", dir=out.parent) as tmp:
+        return _build(config, sources, config_path.parent, options, Path(tmp), out)
+
+
+def _build(config, sources, base: Path, options: Options, work: Path, out: Path) -> dict:
+    con = duckdb.connect(work / "work.duckdb")  # on disk, so it may be larger than memory
     con.execute("INSTALL spatial; LOAD spatial; INSTALL httpfs; LOAD httpfs;")
-    con.execute("SET s3_region = 'us-west-2'")
+    con.execute("SET s3_region = 'us-west-2'; SET enable_progress_bar = false")
     for statement in config.get("setup", []):  # e.g. attach a Postgres database
         con.execute(statement)
 
     errors = []
     for rank, src in enumerate(sources):
-        errors += _load_source(con, rank, src, config_path.parent)
+        errors += _load_source(con, rank, src, base)
     if errors:
         raise SchemaError("input does not match the Overture schema:\n  - " + "\n  - ".join(errors))
 
@@ -135,18 +209,37 @@ def build(config_path: Path, out: Path) -> dict:
     )
     total = con.execute(f"SELECT count(*) FROM ({union})").fetchone()[0]
     kept = con.execute("SELECT count(*) FROM segments").fetchone()[0]
-    con.execute("DELETE FROM segments WHERE NOT is_road")
+    for i in range(len(sources)):
+        con.execute(f"DROP TABLE src_{i}")
+    con.execute(
+        "CREATE TABLE rail AS SELECT id, source, 'rail segment' FROM segments WHERE subtype = 'rail'"
+    )
+    parts, nodes = _export(con, work)
+    con.execute("DROP TABLE segments")
 
     out.mkdir(parents=True, exist_ok=True)
-    stats = write_graph(_rows(con), out, drive_on_right=side == "right")
-    for name in ("way_map", "skipped"):
-        tsv = out / f"{name}.tsv"
+    for old in out.glob("*.tsv"):
+        old.unlink()
+    job = partial(_flatten_part, parts=parts, nodes=nodes, work=work, out=out, options=options)
+    if parts == 1:
+        batches = [job(0)]
+    else:
+        workers = min(parts, os.cpu_count() or 1)
+        # DuckDB has threads running, which a forked process would inherit in a broken state.
+        with ProcessPoolExecutor(workers, mp_context=get_context("spawn")) as pool:
+            batches = list(pool.map(job, range(parts)))
+    counts = {k: sum(b.counts[k] for b in batches) for k in batches[0].counts} if batches else {}
+    counts |= connect(batches, _connector_ids(con, batches), out)
+
+    for name, extra in (("way_map", ""), ("skipped", "UNION ALL FROM rail")):
         con.execute(
-            f"""COPY (SELECT * FROM read_csv({_quote(tsv)}, delim='\t', header=true, quote='',
-                      escape='', types={{'segment_id': 'VARCHAR', 'source': 'VARCHAR'}}))
+            f"""COPY (SELECT * FROM read_csv({_quote(out / f"{name}.*.tsv")}, delim='\t',
+                      header=true, quote='', escape='',
+                      types={{'segment_id': 'VARCHAR', 'source': 'VARCHAR'}}) {extra})
                 TO {_quote(out / f"{name}.parquet")}"""
         )
-        tsv.unlink()
+        for tsv in out.glob(f"{name}.*.tsv"):
+            tsv.unlink()
     rows = con.execute(
         f"""SELECT source, count(DISTINCT segment_id) FROM {_quote(out / "way_map.parquet")}
             GROUP BY ALL ORDER BY ALL"""
@@ -155,4 +248,5 @@ def build(config_path: Path, out: Path) -> dict:
         f"""SELECT reason, count(DISTINCT segment_id) FROM {_quote(out / "skipped.parquet")}
             GROUP BY ALL ORDER BY 2 DESC, 1"""
     ).fetchall()
-    return {"rows": rows, "skipped": skipped, "replaced": total - kept, **stats}
+    con.close()
+    return {"rows": rows, "skipped": skipped, "replaced": total - kept, **counts}

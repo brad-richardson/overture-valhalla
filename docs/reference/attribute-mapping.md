@@ -1,8 +1,8 @@
 > **Reference only.** Copied unchanged below this note from
 > [OvertureMaps/transportation-routing](https://github.com/OvertureMaps/transportation-routing)
-> (archived), under the MIT license in [LICENSE](LICENSE). It is a 2025 draft and covers more than
-> this project does. Where they differ, the code is right: for example, we apply access rules in
-> order with the last match winning, not by the precedence tiers described here.
+> (archived), under the MIT license in [LICENSE](LICENSE). It is a 2025 draft, not a description of
+> this project. Where they differ, the code is right: for example, we apply access rules in
+> order, not by the precedence tiers described here. See [coverage](../coverage.md).
 
 # Bifrost Attribute Mapping   
 - Author: Rob Haley (rhaley@esri.com)

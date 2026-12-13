@@ -2,6 +2,9 @@ services:
   tiles:                 # runs once per `up`, then exits
     build: docker
     image: overture-valhalla-builder:3.9.3
+    environment:
+      TIMEZONES: "${TIMEZONES:-1}"   # 0 ignores rules for certain times of day
+      THREADS: "${THREADS:-}"        # default: all cores. Fewer threads need less memory.
     volumes:
       - ./build:/load:ro
       - tiles:/tiles

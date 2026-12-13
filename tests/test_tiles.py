@@ -6,10 +6,10 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from conftest import road, when
+from conftest import deny, road, when
 
 from overture_valhalla.loader import build
-from overture_valhalla.lookup import route
+from overture_valhalla.lookup import ValhallaError, route
 
 ROOT = Path(__file__).parent.parent
 BUILDER, STOCK = "overture-valhalla-builder:3.9.3", "ghcr.io/valhalla/valhalla:3.9.3"
@@ -24,41 +24,63 @@ def image():
     subprocess.run(["docker", "build", "-q", "-t", BUILDER, ROOT / "docker"], check=True)
 
 
+@pytest.fixture(scope="module")
+def zones(image, tmp_path_factory):
+    """Valhalla's time zone file, which the tests share so that it is downloaded once."""
+    path = tmp_path_factory.mktemp("zones")
+    script = "cd /tmp && valhalla_build_timezones > /out/timezones.sqlite"
+    subprocess.run(
+        ["docker", "run", "--rm", "-v", f"{path}:/out", "--entrypoint", "bash", BUILDER, "-c", script],
+        check=True, capture_output=True,
+    )  # fmt: skip
+    return path / "timezones.sqlite"
+
+
 @pytest.fixture
-def tiles(project, image, tmp_path):
-    """Build tiles for the given sources. Returns a function that drives between points."""
+def tiles(project, image, zones, tmp_path):
+    """Build tiles from roads. Returns a function that travels between points."""
     volume = f"overture-valhalla-test-{tmp_path.name}"
 
-    def start(**sources):
-        cfg, out = project(**sources)
+    def start(*roads, options="", **sources):
+        cfg, out = project(options=options, **(sources or {"mine": list(roads)}))
         build(cfg, out)
         subprocess.run(
-            ["docker", "run", "--rm", "-v", f"{out}:/load:ro", "-v", f"{volume}:/tiles", BUILDER],
+            ["docker", "run", "--rm", "-v", f"{out}:/load:ro", "-v", f"{volume}:/tiles",
+             "-v", f"{zones}:/tiles/timezones.sqlite:ro", BUILDER],
             check=True, capture_output=True,
         )  # fmt: skip
 
         def call(action, body):
             done = subprocess.run(
-                ["docker", "run", "--rm", "-v", f"{volume}:/tiles:ro", "--entrypoint",
+                ["docker", "run", "--rm", "-v", f"{volume}:/tiles:ro",
+                 "-v", f"{zones}:/tiles/timezones.sqlite:ro", "--entrypoint",
                  "valhalla_service", STOCK, "/tiles/valhalla.json", action, json.dumps(body)],
                 check=False, capture_output=True, text=True,
             )  # fmt: skip
-            replies = [x for x in done.stdout.splitlines() if x.startswith("{")]
-            assert replies, done.stdout + done.stderr
-            return json.loads(replies[-1])
+            replies = [x for x in done.stdout.splitlines() if x.startswith(("{", "["))]
+            if not replies:
+                raise ValhallaError(done.stdout + done.stderr)
+            reply = json.loads(replies[-1])
+            if "error_code" in reply:
+                raise ValhallaError(reply["error"])
+            return reply
 
-        def drive(*points):
-            return [s["id"] for s in route(call, out / "way_map.parquet", list(points))["segments"]]
+        def travel(*points, mode="auto", full=False, **request):
+            result = route(call, out / "way_map.parquet", list(points), mode, **request)
+            return result if full else [s["id"] for s in result["segments"]]
 
-        return drive
+        travel.call = call
+        return travel
 
     yield start
     subprocess.run(["docker", "volume", "rm", "-f", volume], check=False, capture_output=True)
 
 
 # A block: south side a-b, east side b-c, north side d-c, west side a-d. 0.01 degrees is 1.1 km.
+# The west side is the short way from near A to near D, and the rest of the block the long way.
 A, B, C, D = (10.0, 1.0), (10.01, 1.0), (10.01, 1.01), (10.0, 1.01)
 NEAR_A, NEAR_D = (10.002, 1.0), (10.002, 1.01)
+SHORT, LONG = ["south", "west", "north"], ["south", "east", "north"]
 
 
 def block(**south):
@@ -69,21 +91,157 @@ def block(**south):
     ]
 
 
+def west(**kw):
+    return road("west", [A, D], [("a", 0.0), ("d", 1.0)], **kw)
+
+
 def test_sources_join_at_shared_connectors_and_keep_their_ids(tiles):
-    assert tiles(public=block())(NEAR_A, NEAR_D) == ["south", "east", "north"]
-    west = [road("west/road 1", [A, D], [("a", 0.0), ("d", 1.0)], cls="service")]
-    assert tiles(public=block(), other=west)(NEAR_A, NEAR_D) == ["south", "west/road 1", "north"]
+    assert tiles(*block())(NEAR_A, NEAR_D) == LONG
+    other = [road("west/road 1", [A, D], [("a", 0.0), ("d", 1.0)], cls="service")]
+    travel = tiles(public=block(), other=other)
+    assert travel(NEAR_A, NEAR_D) == ["south", "west/road 1", "north"]
 
 
-def test_one_way_and_turn_restriction_are_respected(tiles):
-    west = road("west", [A, D], [("a", 0.0), ("d", 1.0)])
-    assert tiles(public=[*block(), west])(NEAR_A, NEAR_D) == ["south", "west", "north"]
+def test_each_mode_uses_its_own_network(tiles):
+    travel = tiles(*block(), west(cls="footway"))
+    assert travel(NEAR_A, NEAR_D) == LONG
+    assert travel(NEAR_A, NEAR_D, mode="pedestrian") == SHORT
+    travel = tiles(*block(), west(cls="cycleway"))
+    assert travel(NEAR_A, NEAR_D, mode="bicycle") == SHORT
+    assert travel(NEAR_A, NEAR_D, mode="pedestrian") == LONG
 
-    backward = [{"access_type": "denied", "when": when(heading="backward"), "between": None}]
-    one_way = tiles(public=[*block(access_restrictions=backward), west])
-    assert one_way(NEAR_A, NEAR_D) == ["south", "east", "north"]
 
-    no_turn = [{"sequence": [{"connector_id": "a", "segment_id": "west"}], "between": None,
-                "final_heading": "forward", "when": when(heading="backward")}]  # fmt: skip
-    banned = tiles(public=[*block(prohibited_transitions=no_turn), west])
-    assert banned(NEAR_A, NEAR_D) == ["south", "east", "north"]
+def test_one_way_holds_for_vehicles_even_if_a_later_rule_allows_them(tiles):
+    allowed = {"access_type": "allowed", "when": when(mode=["motor_vehicle"]), "between": None}
+    travel = tiles(*block(), west(access_restrictions=[deny(heading="backward"), allowed]))
+    assert travel(NEAR_A, NEAR_D) == SHORT
+    assert travel(NEAR_D, NEAR_A) == LONG[::-1]
+    assert travel(NEAR_D, NEAR_A, mode="pedestrian") == SHORT[::-1]
+
+
+def test_size_limit_stops_only_vehicles_that_are_too_big(tiles):
+    bridge = [{"dimension": "height", "comparison": "greater_than", "value": 12, "unit": "ft"}]
+    truck_route = {"access_type": "designated", "when": when(mode=["hgv"]), "between": None}
+    travel = tiles(*block(), west(access_restrictions=[deny(vehicle=bridge), truck_route]))
+
+    def truck(height):
+        return travel(NEAR_A, NEAR_D, mode="truck", costing_options={"truck": {"height": height}})
+
+    assert truck(3.6) == SHORT
+    assert truck(3.7) == LONG
+
+
+def test_timed_closure_depends_on_the_time(tiles):
+    travel = tiles(*block(), west(access_restrictions=[deny(during="Mo-Fr07:00-09:0016:00-18:00")]))
+
+    def at(time):  # 2026-12-14 is a Monday
+        return travel(NEAR_A, NEAR_D, date_time={"type": 1, "value": f"2026-12-{time}"})
+
+    assert at("14T08:00") == LONG
+    assert at("14T17:00") == LONG
+    assert at("14T12:00") == SHORT
+    assert at("13T08:00") == SHORT
+
+
+def ban(sequence, final="forward", **kw):
+    steps = [{"connector_id": c, "segment_id": s} for c, s in sequence]
+    return {"sequence": steps, "final_heading": final, "between": None, "when": when(**kw)}
+
+
+def test_turn_restrictions(tiles):
+    def travel(*rules):
+        return tiles(*block(prohibited_transitions=list(rules)), west())
+
+    simple = travel(ban([("a", "west")], heading="backward"))
+    assert simple(NEAR_A, NEAR_D) == LONG
+    trucks = travel(ban([("a", "west")], heading="backward", mode=["hgv"]))
+    assert trucks(NEAR_A, NEAR_D) == SHORT
+    assert trucks(NEAR_A, NEAR_D, mode="truck") == LONG
+    # South then west is fine, and so is west then north, but not all three in a row.
+    through = travel(ban([("a", "west"), ("d", "north")], heading="backward"))
+    assert through(NEAR_A, NEAR_D) == LONG
+    assert through(NEAR_A, (10.0, 1.005)) == ["south", "west"]
+    assert through((10.0, 1.005), NEAR_D) == ["west", "north"]
+
+
+def test_ferry_takes_cars_only_if_asked(tiles):
+    roads = [*block()[::2], west(subtype="water", cls=None)]
+    assert tiles(*roads)(NEAR_A, NEAR_D, mode="pedestrian") == SHORT
+    with pytest.raises(ValhallaError):
+        tiles(*roads)(NEAR_A, NEAR_D)
+    travel = tiles(*roads, options="cars_on_ferries = true")
+    result = travel(NEAR_A, NEAR_D, full=True)
+    assert result["trip"]["summary"]["has_ferry"]
+
+
+def test_construction_is_avoided(tiles):
+    flags = [{"values": ["is_under_construction"], "between": None}]
+    travel = tiles(*block(), west(road_flags=flags))
+    assert travel(NEAR_A, NEAR_D) == LONG
+    options = {"auto": {"ignore_construction": True}}
+    assert travel(NEAR_A, NEAR_D, costing_options=options) == SHORT
+
+
+def test_names_routes_and_signs_reach_the_instructions(tiles):
+    sign = {
+        "labels": [{"value": "Springfield", "type": "unknown"}, {"value": "I 90 West", "type": "route_ref"}],
+        "symbols": None, "to_segment_id": "ramp", "to_connector_id": "b", "final_heading": "forward",
+    }  # fmt: skip
+    one_way = [deny(heading="backward")]
+    travel = tiles(
+        road("main", [A, B, (10.02, 1.0)], [("a", 0.0), ("b", 0.5), ("e", 1.0)], cls="motorway",
+             access_restrictions=one_way, routes=[{"network": "US:I", "ref": "95", "between": None}],
+             destinations=[sign]),
+        road("ramp", [B, (10.015, 0.998), (10.02, 0.99)], [("b", 0.0), ("f", 1.0)], cls="motorway",
+             subclass="link", access_restrictions=one_way),
+        road("street", [(10.02, 0.99), (10.03, 0.99)], [("f", 0.0), ("g", 1.0)],
+             names={"primary": "Elm Street", "rules": [
+                 {"variant": "common", "language": None, "value": "Elm Street", "between": [0, 0.5],
+                  "side": None},
+                 {"variant": "common", "language": None, "value": "Oak Street", "between": [0.5, 1],
+                  "side": None}]}),
+    )  # fmt: skip
+    leg = travel((10.002, 1.0), (10.029, 0.99), full=True)["trip"]["legs"][0]
+    steps = leg["maneuvers"]
+    assert steps[0]["street_names"] == ["I 95"]
+    signs = steps[1]["sign"]
+    assert [x["text"] for x in signs["exit_branch_elements"]] == ["I 90 West"]
+    assert [x["text"] for x in signs["exit_toward_elements"]] == ["Springfield"]
+    body = {"encoded_polyline": leg["shape"], "costing": "auto", "shape_match": "walk_or_snap"}
+    edges = travel.call("trace_attributes", body)["edges"]
+    assert [e.get("names") for e in edges[-2:]] == [["Elm Street"], ["Oak Street"]]
+
+
+def test_physical_attributes_and_speeds(tiles):
+    speed = {"max_speed": {"value": 50, "unit": "km/h"}, "min_speed": None, "between": None,
+             "is_max_speed_variable": None, "when": None}  # fmt: skip
+    trucks = {**speed, "max_speed": {"value": 30, "unit": "km/h"}, "when": when(mode=["hgv"])}
+    school = {
+        **speed,
+        "max_speed": {"value": 20, "unit": "km/h"},
+        "when": when(during="07:00-09:00"),
+    }
+    travel = tiles(
+        *block(),
+        west(road_flags=[{"values": ["is_bridge"], "between": None}],
+             level_rules=[{"value": -2, "between": None}],
+             road_surface=[{"value": "gravel", "between": None}],
+             speed_limits=[speed, trucks, school]),
+    )  # fmt: skip
+    body = {"locations": [{"lon": 10.0, "lat": 1.005}], "costing": "auto", "verbose": True}
+    edge = travel.call("locate", body)[0]["edges"][0]
+    info, data = edge["edge_info"], edge["edge"]
+    assert info["speed_limit"] == 50
+    assert (data["bridge"], data["classification"]["surface"]) == (True, "gravel")
+    assert data["speeds"]["default"] == 40  # Valhalla slows traffic on gravel
+    trip = [
+        travel((10.0, 1.002), (10.0, 1.008), mode=m, full=True)["trip"] for m in ("auto", "truck")
+    ]
+    car, truck = (t["summary"]["length"] / t["summary"]["time"] * 3600 for t in trip)
+    assert truck < 31 < car
+    assert "20" in json.dumps(info["conditional_speed_limits"])
+    # Nothing reports the level directly, but a request can ask for roads on one.
+    body["locations"][0]["preferred_layer"] = -2
+    assert travel.call("locate", body)[0]["edges"]
+    body["locations"][0]["preferred_layer"] = 0
+    assert not travel.call("locate", body)[0]["edges"]
