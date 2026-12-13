@@ -5,13 +5,13 @@ description = "Build routing tiles for an unmodified Valhalla from data that fol
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
-dependencies = ["duckdb>=1.4"]
+dependencies = ["duckdb>=1.4", "overture-schema-theme-transportation>=2.1"]
 
 [project.scripts]
 overture-valhalla = "overture_valhalla.cli:main"
 
 [dependency-groups]
-dev = ["pytest", "ruff"]
+dev = ["overture-schema-theme-base>=2.1", "pytest", "ruff"]
 
 [build-system]
 requires = ["hatchling"]

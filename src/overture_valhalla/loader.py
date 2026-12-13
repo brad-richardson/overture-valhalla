@@ -15,11 +15,15 @@ import duckdb
 
 from . import points
 from .graph import CLASSES, Batch, Options, connect, flatten
-from .schema import OPTIONAL, REQUIRED
+from .schema import REQUIRED, USED, columns, problem
 
 PART = 100_000  # segments flattened by one process at a time
 BATCH = 5_000
 MAX_WAY_ID = 2**32  # Valhalla keeps way ids in 32 bits in places
+TYPES = ("segment", "overlay", "infrastructure")
+FIXED = ("geometry", "connectors", "subtype")  # what an overlay cannot change
+# Checked in SQL, the first two because nearly every row has its own value.
+IN_SQL = ("id", "connectors", "subtype")
 
 
 class SchemaError(ValueError):
@@ -39,6 +43,68 @@ def _relation(src: dict, base: Path) -> str:
     if "://" not in path and not Path(path).is_absolute():
         path = str(base / path)
     return f"read_parquet({_quote(path)})"
+
+
+def _name(value: str) -> str:
+    return '"' + value.replace('"', '""') + '"'
+
+
+def _read(con, src: dict, base: Path, known: tuple[str, ...]) -> tuple[str, dict[str, str]]:
+    """A query for a source with its `columns` renamed, and its column types by name."""
+
+    def describe(rel: str) -> dict[str, str]:
+        return {r[0]: r[1] for r in con.execute(f"DESCRIBE SELECT * FROM {rel}").fetchall()}
+
+    rel = _relation(src, base)
+    present = describe(rel)
+    if not (mapping := src.get("columns")):
+        return rel, present
+    if unknown := set(mapping) - set(known):
+        raise SchemaError(
+            f"{src['name']}: columns: {', '.join(sorted(unknown))} is not something we read. "
+            f"Choose from {', '.join(known)}"
+        )
+    # Each is the name of a column, or else a DuckDB expression.
+    exprs = {k: _name(v) if v in present else f"({v})" for k, v in mapping.items()}
+    keep = ", ".join(_name(c) for c in present if c not in mapping)
+    made = ", ".join(f"{expr} AS {_name(column)}" for column, expr in exprs.items())
+    rel = f"(SELECT {', '.join(filter(None, (keep, made)))} FROM {rel} AS original)"
+    return rel, describe(rel)
+
+
+def _absent(value):
+    """Overture leaves out what is not there, where DuckDB has nulls."""
+    if isinstance(value, dict):
+        return {k: _absent(v) for k, v in value.items() if v is not None}
+    if isinstance(value, list):
+        return [_absent(v) for v in value]
+    return value
+
+
+def _invalid(con, table: str, label: str, found: list[str]) -> list[str]:
+    """Check each different value in a source once against Overture's models."""
+    errors = []
+    for column in found:
+        # An empty list says the same as no list. In an overlay it clears the column.
+        empty = f"AND len({column}) > 0" if columns()[column].endswith("[]") else ""
+        cur = con.execute(
+            f"SELECT {column}, count(*), min(id) FROM {table} WHERE {column} IS NOT NULL {empty} "
+            f"GROUP BY {column}"
+        )
+        wrong: dict[str, list] = {}  # message -> [rows, id of one]
+        while batch := cur.fetchmany(BATCH):
+            for value, n, example in batch:
+                if message := problem(column, _absent(value)):
+                    seen = wrong.setdefault(message, [0, example])
+                    seen[0] += n
+        most = sorted(wrong.items(), key=lambda x: -x[1][0])
+        errors += [
+            f"{label}: {n} row(s) with a bad {column}, such as {example!r}: {message}"
+            for message, (n, example) in most[:3]
+        ]
+        if len(most) > 3:
+            errors.append(f"{label}: {len(most) - 3} more kinds of bad {column}")
+    return errors
 
 
 # Each check counts bad rows.
@@ -61,10 +127,9 @@ CHECKS = {
 def _load_points(con, rank: int, src: dict, base: Path) -> list[str]:
     """Create src_<rank> with the infrastructure points we use. Returns the problems found."""
     label = src["name"]
-    rel = _relation(src, base)
     try:
-        present = {r[0] for r in con.execute(f"DESCRIBE SELECT * FROM {rel}").fetchall()}
-        if missing := {"class", "geometry"} - present:
+        rel, present = _read(con, src, base, ("class", "geometry", "names", "source_tags"))
+        if missing := {"class", "geometry"} - set(present):
             return [f"{label}: missing required column(s): {', '.join(sorted(missing))}"]
         tags = "source_tags" if "source_tags" in present else "NULL"
         name = 'names."primary"' if "names" in present else "NULL"
@@ -83,9 +148,8 @@ def _load_points(con, rank: int, src: dict, base: Path) -> list[str]:
 def _load_source(con, rank: int, src: dict, base: Path) -> list[str]:
     """Create src_<rank> with every column we use. Returns the problems found."""
     label = src["name"]
-    rel = _relation(src, base)
     try:
-        present = {r[0]: r[1] for r in con.execute(f"DESCRIBE SELECT * FROM {rel}").fetchall()}
+        rel, present = _read(con, src, base, ("geometry", *USED))
     except duckdb.Error as exc:
         return [f"{label}: cannot read source: {exc}"]
     missing = [c for c in ("id", "geometry", *REQUIRED) if c not in present]
@@ -98,10 +162,9 @@ def _load_source(con, rank: int, src: dict, base: Path) -> list[str]:
     else:
         return [f"{label}: geometry is {present['geometry']}, expected GEOMETRY or WKB"]
 
-    columns = {"id": "VARCHAR", **REQUIRED, **OPTIONAL}
     select = ", ".join(
         f'"{c}"::{t} AS "{c}"' if c in present else f'NULL::{t} AS "{c}"'
-        for c, t in columns.items()
+        for c, t in columns().items()
         if c != "subtype"
     )
     subtype = "coalesce(subtype::VARCHAR, 'road')" if "subtype" in present else "'road'"
@@ -121,7 +184,59 @@ def _load_source(con, rank: int, src: dict, base: Path) -> list[str]:
     errors = [f"{label}: {n} {what}" for n, what in zip(bad, CHECKS) if n]
     if dups:
         errors.append(f"{label}: {dups} duplicate id(s)")
-    return errors
+    used = [c for c in USED if c in present and c not in IN_SQL]
+    return errors + _invalid(con, f"src_{rank}", label, used)
+
+
+def _load_overlay(con, rank: int, src: dict, base: Path) -> list[str]:
+    """Create src_<rank> with ids and the columns to change. Returns the problems found."""
+    label = src["name"]
+    try:
+        rel, present = _read(con, src, base, USED)
+        if fixed := [c for c in FIXED if c in present]:
+            return [f"{label}: an overlay cannot change {', '.join(fixed)}"]
+        changes = [c for c in USED if c in present and c != "id"]
+        if "id" not in present or not changes:
+            return [f"{label}: an overlay needs an id and at least one column that we read"]
+        select = ", ".join(f'"{c}"::{columns()[c]} AS "{c}"' for c in ("id", *changes))
+        con.execute(f"CREATE TEMP TABLE src_{rank} AS SELECT {select} FROM {rel}")
+    except duckdb.Error as exc:
+        return [f"{label}: cannot read source: {exc}"]
+    total, ids, different = con.execute(
+        f"SELECT count(*), count(id), count(DISTINCT id) FROM src_{rank}"
+    ).fetchone()
+    errors = [f"{label}: {total - ids} row(s) without an id"] if total > ids else []
+    if ids > different:
+        errors.append(f"{label}: {ids - different} duplicate id(s)")
+    return errors + _invalid(con, f"src_{rank}", label, changes)
+
+
+def _overlay(con, sources: list[dict]) -> dict[str, int]:
+    """Change the columns that overlays have a value for. Returns counts for the summary."""
+    counts = {}
+    joins, newest = "", {c: [] for c in USED}
+    for i in _ranks(sources, "overlay"):
+        hits, ids = con.execute(
+            f"SELECT count(s.id), count(*) FROM src_{i} o LEFT JOIN segments s "
+            f"ON s.id = o.id AND s.rank < {i}"
+        ).fetchone()
+        counts[f"changed by {sources[i]['name']}"] = hits
+        counts[f"ids in {sources[i]['name']} without a segment"] = ids - hits
+        joins += f" LEFT JOIN src_{i} ON src_{i}.id = s.id AND s.rank < {i}"
+        for column, *_ in con.execute(f"DESCRIBE src_{i}").fetchall():
+            newest[column].insert(0, f'src_{i}."{column}"')
+    replace = ", ".join(
+        f'coalesce({", ".join(found)}, s."{c}") AS "{c}"'
+        for c, found in newest.items()
+        if found and c != "id"
+    )
+    if replace:
+        con.execute(
+            f"CREATE TABLE changed AS SELECT s.* REPLACE ({replace}) FROM segments s{joins}"
+        )
+        con.execute("DROP TABLE segments")
+        con.execute("ALTER TABLE changed RENAME TO segments")
+    return counts
 
 
 def _export(con, work: Path) -> tuple[int, int]:
@@ -209,10 +324,8 @@ def build(config_path: Path, out: Path) -> dict:
     sources = config.get("source", [])
     if not sources or any("name" not in s for s in sources):
         raise SchemaError("need at least one [[source]], each with a name")
-    if bad := {str(s.get("type", "segment")) for s in sources} - {"segment", "infrastructure"}:
-        raise SchemaError(
-            f"unknown source type(s): {sorted(bad)}; only 'segment' and 'infrastructure' are used"
-        )
+    if bad := {str(s.get("type", "segment")) for s in sources} - set(TYPES):
+        raise SchemaError(f"unknown source type(s): {sorted(bad)}; choose from {', '.join(TYPES)}")
     if not _ranks(sources, "segment"):
         raise SchemaError("need at least one [[source]] of type 'segment'")
     # No default: a wrong guess gives plausible but wrong turn costs and directions.
@@ -239,7 +352,9 @@ def _build(config, sources, base: Path, options: Options, work: Path, out: Path)
 
     errors = []
     for rank, src in enumerate(sources):
-        load = _load_points if src.get("type") == "infrastructure" else _load_source
+        load = {"infrastructure": _load_points, "overlay": _load_overlay}.get(
+            src.get("type"), _load_source
+        )
         errors += load(con, rank, src, base)
     if errors:
         raise SchemaError("input does not match the Overture schema:\n  - " + "\n  - ".join(errors))
@@ -264,6 +379,7 @@ def _build(config, sources, base: Path, options: Options, work: Path, out: Path)
     )
     total = con.execute(f"SELECT count(*) FROM ({union})").fetchone()[0]
     kept = con.execute("SELECT count(*) FROM segments").fetchone()[0]
+    changed = _overlay(con, sources)
     for i in range(len(sources)):
         con.execute(f"DROP TABLE src_{i}")
     con.execute(
@@ -304,4 +420,4 @@ def _build(config, sources, base: Path, options: Options, work: Path, out: Path)
             GROUP BY ALL ORDER BY 2 DESC, 1"""
     ).fetchall()
     con.close()
-    return {"rows": rows, "skipped": skipped, "replaced": total - kept, **counts}
+    return {"rows": rows, "skipped": skipped, "replaced": total - kept, **changed, **counts}

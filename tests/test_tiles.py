@@ -116,6 +116,15 @@ def test_sources_join_at_shared_connectors_and_keep_their_ids(tiles):
     assert travel(NEAR_A, NEAR_D) == ["south", "west/road 1", "north"]
 
 
+def test_an_overlay_can_close_a_road(tiles):
+    roads = [*block(), west()]
+    assert tiles(mine=roads)(NEAR_A, NEAR_D) == SHORT
+    closed = [{"id": "west", "access_restrictions": [deny(mode=["motor_vehicle"])]}]
+    travel = tiles(mine=roads, closures=closed)
+    assert travel(NEAR_A, NEAR_D) == LONG
+    assert travel(NEAR_A, NEAR_D, mode="pedestrian") == SHORT
+
+
 def test_each_mode_uses_its_own_network(tiles):
     travel = tiles(*block(), west(cls="footway"))
     assert travel(NEAR_A, NEAR_D) == LONG
@@ -199,7 +208,7 @@ def test_construction_is_avoided(tiles):
 def test_names_routes_and_signs_reach_the_instructions(tiles):
     sign = {
         "labels": [{"value": "Springfield", "type": "unknown"}, {"value": "I 90 West", "type": "route_ref"}],
-        "symbols": None, "to_segment_id": "ramp", "to_connector_id": "b", "final_heading": "forward",
+        "symbols": None, "from_connector_id": "a", "to_segment_id": "ramp", "to_connector_id": "b", "final_heading": "forward",
     }  # fmt: skip
     one_way = [deny(heading="backward")]
     travel = tiles(

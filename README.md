@@ -48,14 +48,37 @@ time. Releases 3.9.0 to 3.9.3 are supported. [The Dockerfile](docker/Dockerfile)
 
 ## Input
 
-Segments need `id`, `class`, `geometry` and `connectors`. Every other column is optional, and what
-is used is listed in [schema.py](src/overture_valhalla/schema.py). As in Overture, segments join
-only where both list the same connector id. Lines that merely cross do not join, because one may be
-a bridge.
+Column types and allowed values come from Overture's own
+[pydantic models](https://github.com/OvertureMaps/schema), and every source is checked against them
+before anything is written. Segments need `id`, `class`, `geometry` and `connectors`. Every other column
+is optional, and [schema.py](src/overture_valhalla/schema.py) lists what is used. As in Overture,
+segments join only where both list the same connector id. Lines that merely cross do not join, because
+one may be a bridge.
 
-The config lists one or more sources, each a GeoParquet `path` or a DuckDB `query`. If sources share
-a segment id, the later one wins. A source with `type = "infrastructure"` has points instead, with
-`class`, `geometry` and preferably `source_tags`.
+The config lists one or more sources, each a GeoParquet `path` or a DuckDB `query`. They apply in order:
+
+| `type` | What it has | If an id is already there |
+|---|---|---|
+| `segment` (default) | whole segments | replaces the segment |
+| `overlay` | `id` and any columns except `geometry`, `connectors` and `subtype` | changes only those columns |
+| `infrastructure` | points: `class`, `geometry` and preferably `source_tags` | replaces the point on the same spot |
+
+In an overlay, an empty value leaves the segment as it is, and an empty list clears the column.
+
+If your columns have other names or another form, say how to get ours with `columns`. Each is the name of
+a column or a DuckDB expression:
+
+```toml
+[[source]]
+name = "my-roads"
+path = "roads.parquet"
+columns = { id = "road_no", class = "lower(road_type)", names = "{'primary': street}" }
+
+[[source]]
+name = "closures"
+type = "overlay"
+path = "closures.parquet"    # id and access_restrictions
+```
 
 | Setting | |
 |---|---|
@@ -68,7 +91,7 @@ a segment id, the later one wins. A source with `type = "infrastructure"` has po
 Valhalla builds tiles in stages. The first few parse OSM into intermediate files; the rest never
 look at OSM again. We write those intermediate files and let Valhalla do everything after.
 
-1. **Validate** (`loader.py`). Schema errors stop the build before anything is written.
+1. **Validate** (`loader.py`, `schema.py`). Schema errors stop the build before anything is written.
 2. **Flatten** (`graph.py`). Cut each segment at its connectors and wherever a rule starts or ends,
    so each piece has uniform attributes. Runs in parallel, 100,000 segments at a time.
 3. **Write** (`docker/writer.cc`). Store the pieces using Valhalla's own structs, then run

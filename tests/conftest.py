@@ -30,11 +30,11 @@ def point(kind, at, **tags):
 @pytest.fixture
 def project(tmp_path):
     """Write rows as GeoParquet sources and a config. Returns (config path, output path)."""
-    from overture_valhalla.schema import OPTIONAL, REQUIRED
+    from overture_valhalla.schema import columns as schema_columns
 
     con = duckdb.connect()
     con.execute("INSTALL spatial; LOAD spatial")
-    types = {"id": "VARCHAR", **REQUIRED, **OPTIONAL}
+    types = schema_columns()
 
     def make(side="right", options="", **sources):
         text = f'driving_side = "{side}"\n{options}\n'
@@ -52,6 +52,16 @@ def project(tmp_path):
                 text += f'path = "{name}.parquet"\n'
                 continue
             cols = [c for c in types if any(c in r for r in rows)]
+            if "coords" not in rows[0]:
+                columns = ", ".join(f'"{c}" {types[c]}' for c in cols)
+                con.execute(f"CREATE OR REPLACE TABLE t ({columns})")
+                for r in rows:
+                    marks = ", ".join("?" for _ in cols)
+                    con.execute(f"INSERT INTO t VALUES ({marks})", [r.get(c) for c in cols])
+                con.execute(f"COPY t TO '{tmp_path / name}.parquet'")
+                text += f'[[source]]\nname = "{name}"\ntype = "overlay"\n'
+                text += f'path = "{name}.parquet"\n'
+                continue
             columns = ", ".join(f'"{c}" {types[c]}' for c in cols)
             con.execute(f"CREATE OR REPLACE TABLE t ({columns}, geometry GEOMETRY)")
             for r in rows:

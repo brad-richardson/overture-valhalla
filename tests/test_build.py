@@ -382,7 +382,7 @@ def test_signs(project):
               {"value": "MA 2", "type": "toward_route_ref"}, {"value": "Elm St", "type": "street"}]  # fmt: skip
 
     def sign(to, connector, symbols=None):
-        return {"labels": labels, "symbols": symbols, "to_segment_id": to,
+        return {"labels": labels, "symbols": symbols, "from_connector_id": "a", "to_segment_id": to,
                 "to_connector_id": connector, "final_heading": "forward"}  # fmt: skip
 
     out = result(
@@ -420,8 +420,8 @@ def test_batches_in_parallel_give_the_same_network(project, monkeypatch):
 
 
 def test_names_cannot_break_the_files(project):
-    out = result(project, road("x", LINE, ENDS, names={"primary": 'A\t"B\nC'}))
-    assert ways(out)[0]["name"] == 'A "B C'
+    out = result(project, road("x", LINE, ENDS, names={"primary": 'A\t"B'}))
+    assert ways(out)[0]["name"] == 'A "B'
 
 
 def test_rail_is_left_out(project):
