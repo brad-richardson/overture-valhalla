@@ -21,6 +21,14 @@ class ValhallaError(RuntimeError):
     pass
 
 
+class NoRoute(ValhallaError):
+    """Valhalla understood the request, but there is no way to get there."""
+
+
+# https://valhalla.github.io/valhalla/api/turn-by-turn/api-reference/#http-status-codes-and-conditions
+NO_ROUTE = {170, 171, 442}
+
+
 def http(url: str) -> Call:
     def call(action: str, body: dict) -> dict:
         req = urllib.request.Request(
@@ -32,15 +40,20 @@ def http(url: str) -> Call:
             with urllib.request.urlopen(req, timeout=30) as resp:
                 return json.load(resp)
         except urllib.error.HTTPError as exc:
-            raise ValhallaError(f"{action}: {exc.read().decode(errors='replace')}") from exc
+            text = exc.read().decode(errors="replace")
+            try:
+                kind = NoRoute if json.loads(text)["error_code"] in NO_ROUTE else ValhallaError
+            except (ValueError, KeyError, TypeError):
+                kind = ValhallaError
+            raise kind(f"{action}: {text}") from exc
         except urllib.error.URLError as exc:
             raise ValhallaError(f"cannot reach Valhalla at {url}: {exc.reason}") from exc
 
     return call
 
 
-def segments(call: Call, way_map: Path, route: dict, costing: str = "auto") -> list[dict]:
-    """The segments a /route response travels, in order, with their original ids."""
+def ways(call: Call, route: dict, costing: str = "auto") -> list[int]:
+    """The way ids a /route response travels, in order."""
     way_ids: list[int] = []
     for leg in route["trip"]["legs"]:
         trace = call(
@@ -53,6 +66,12 @@ def segments(call: Call, way_map: Path, route: dict, costing: str = "auto") -> l
             },
         )
         way_ids += [edge["way_id"] for edge in trace["edges"]]
+    return way_ids
+
+
+def segments(call: Call, way_map: Path, route: dict, costing: str = "auto") -> list[dict]:
+    """The segments a /route response travels, in order, with their original ids."""
+    way_ids = ways(call, route, costing)
     if not way_ids:
         return []
     rows = duckdb.execute(

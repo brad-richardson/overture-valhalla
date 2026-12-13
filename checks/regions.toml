@@ -1,0 +1,21 @@
+# Cities the release check covers: west, south, east, north.
+
+[boston]
+bbox = [-71.25, 42.25, -70.95, 42.45]
+driving_side = "right"
+
+[london]
+bbox = [-0.30, 51.40, 0.05, 51.60]
+driving_side = "left"
+
+[zurich]
+bbox = [8.40, 47.28, 8.70, 47.48]
+driving_side = "right"
+
+[sao-paulo]
+bbox = [-46.80, -23.70, -46.50, -23.48]
+driving_side = "right"
+
+[nairobi]
+bbox = [36.68, -1.40, 36.98, -1.18]
+driving_side = "left"

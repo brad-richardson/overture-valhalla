@@ -1,4 +1,6 @@
 import csv
+import subprocess
+from pathlib import Path
 
 import duckdb
 import pytest
@@ -25,6 +27,19 @@ def road(id, coords, connectors, **kw):
 def point(kind, at, **tags):
     """An infrastructure point. Write `:` in a tag as `__`."""
     return {"kind": kind, "at": at, "tags": {k.replace("__", ":"): v for k, v in tags.items()}}
+
+
+@pytest.fixture(scope="session")
+def image():
+    """The tile builder, for the Valhalla version in VALHALLA_VERSION."""
+    from overture_valhalla.compare import BUILDER, VERSION
+
+    subprocess.run(
+        ["docker", "build", "-q", "-t", BUILDER, "--build-arg", f"VALHALLA_VERSION={VERSION}",
+         Path(__file__).parent.parent / "docker"],
+        check=True,
+    )  # fmt: skip
+    return BUILDER
 
 
 @pytest.fixture

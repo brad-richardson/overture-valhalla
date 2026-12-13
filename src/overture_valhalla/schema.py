@@ -16,7 +16,7 @@ import types
 from collections.abc import Iterator, Sequence
 from enum import Enum
 from functools import cache
-from typing import Annotated, Any, Literal, NewType, TypeAliasType, Union, get_args, get_origin
+from typing import Annotated, Any, Literal, NewType, Union, get_args, get_origin
 
 from pydantic import BaseModel, RootModel, TypeAdapter, ValidationError
 
@@ -108,7 +108,7 @@ def _sql(t: Any) -> str:
         return name
     if isinstance(t, NewType):
         return _sql(t.__supertype__)
-    if isinstance(t, TypeAliasType):
+    if hasattr(t, "__value__"):  # a `type X = ...` alias, which Python 3.11 does not have
         return _sql(t.__value__)
     origin, args = get_origin(t), get_args(t)
     if origin is Annotated:
