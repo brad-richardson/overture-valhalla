@@ -1,0 +1,161 @@
+import shutil
+import tomllib
+from pathlib import Path
+
+import pytest
+from conftest import deny, road
+
+from overture_valhalla.compare import (
+    BROKEN,
+    BUILDER,
+    FASTER,
+    REPAIRED,
+    REROUTED,
+    SAME,
+    SLOWER,
+    Build,
+    Change,
+    Made,
+    Trip,
+    alarms,
+    compare,
+    differences,
+    kind,
+    read_trips,
+    report,
+)  # fmt: skip
+from overture_valhalla.loader import build
+
+CHECKS = Path(__file__).parent.parent / "checks"
+# A block about 1.1 km wide and 2.2 km high. West is the short way from near A to near D.
+A, B, C, D = (10.0, 1.0), (10.01, 1.0), (10.01, 1.02), (10.0, 1.02)
+TRIP = Trip("t", "auto", (10.001, 1.0), (10.001, 1.02))
+
+
+def block(**west):
+    return [
+        road("south", [A, B], [("a", 0.0), ("b", 1.0)]),
+        road("east", [B, C], [("b", 0.0), ("c", 1.0)]),
+        road("north", [D, C], [("d", 0.0), ("c", 1.0)]),
+        *(
+            [road("west", [A, D], [("a", 0.0), ("d", 1.0)], **west)]
+            if west != {"gone": True}
+            else []
+        ),
+    ]
+
+
+@pytest.fixture
+def builds(project, tmp_path):
+    """Build two versions of the same roads."""
+
+    def make(old, new):
+        folders = []
+        for name, roads in (("old", old), ("new", new)):
+            cfg, _ = project(mine=roads)
+            build(cfg, tmp_path / name)
+            folders.append(tmp_path / name)
+        return folders
+
+    return make
+
+
+def made(minutes, km=5.0):
+    return Made(minutes * 60, km, ())
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "expected"),
+    [
+        (made(20), made(20), SAME),
+        (made(20), made(21.5), SAME),  # under 10%
+        (made(2), made(2.9), SAME),  # under a minute
+        (made(20), made(25), SLOWER),
+        (made(25), made(20), FASTER),
+        (made(20), made(20, 7), REROUTED),
+        (made(20), None, BROKEN),
+        (None, made(20), REPAIRED),
+        (None, None, SAME),
+    ],
+)
+def test_kinds_of_change(old, new, expected):
+    assert kind(old, new) == expected
+
+
+@pytest.mark.parametrize(
+    ("change", "words"),
+    [
+        ({"access_restrictions": [deny(mode=["motor_vehicle"])]},
+         ["auto closed forward", "auto closed backward"]),
+        ({"access_restrictions": [deny(heading="backward")]}, ["auto closed backward"]),
+        ({"speed_limits": [{"max_speed": {"value": 20, "unit": "km/h"}}]}, ["speed 35 to 20 km/h"]),
+    ],
+)  # fmt: skip
+def test_differences_are_named(builds, change, words):
+    old, new = (
+        Build(b).segments({"west", "east"}, "auto") for b in builds(block(), block(**change))
+    )
+    assert differences(old["west"], new["west"], "auto") == words
+    assert differences(old["east"], new["east"], "auto") == []
+
+
+def test_a_lost_join_is_found_though_the_road_itself_is_unchanged(builds):
+    loose = [*block(gone=True), road("west", [A, D], [("a", 0.0), ("elsewhere", 1.0)])]
+    old, new = (Build(b).segments({"west"}, "auto")["west"] for b in builds(block(), loose))
+    assert (old.joins, new.joins) == (2, 1)
+    assert differences(old, new, "auto") == ["fewer joins with other roads"]
+
+
+def test_a_road_with_a_new_id_on_the_same_line_is_not_a_cause(builds):
+    renamed = [r if r["id"] != "west" else {**r, "id": "west-2"} for r in block()]
+    old, new = (Build(b) for b in builds(block(), renamed))
+    assert new.on_same_line(old, {"west"}) == {"west"}
+    assert new.on_same_line(old, set()) == set()
+
+
+def test_report_and_alarms():
+    cause = (("west", ("no longer in the data",)),)
+    changes = [
+        Change(TRIP._replace(id=f"t{i}"), SLOWER, made(20), made(30), cause) for i in range(2)
+    ]
+    changes.append(Change(TRIP._replace(id="gone"), BROKEN, made(9), None, ()))
+    changes += [Change(TRIP, SAME, made(20), made(20), ())] * 17
+    text = report("1", "2", {"here": changes})
+    assert "| here | auto | 20 | 1 | 0 | 2 | 0 | 0 | 0.0% |" in text
+    assert "| no longer in the data | 2 | 1 | `west` |" in text
+    assert "9 min, 5.0 km to no route" in text
+    assert alarms({"here": changes}) == [
+        "here, auto: 1 of 20 trips broken", "here, auto: 2 of 20 trips slower"]  # fmt: skip
+    assert alarms({"here": changes[3:]}) == []
+
+
+def test_every_city_has_trips_inside_its_area():
+    regions = tomllib.loads((CHECKS / "regions.toml").read_text())
+    assert {p.stem for p in (CHECKS / "trips").glob("*.csv")} == regions.keys()
+    for city, region in regions.items():
+        west, south, east, north = region["bbox"]
+        trips = read_trips(CHECKS / "trips" / f"{city}.csv")
+        assert len({t.id for t in trips}) == len(trips) == 400
+        pad = 0.02  # a road that crosses the edge can have its middle outside
+        for x, y in (p for t in trips for p in (t.start, t.end)):
+            assert west - pad <= x <= east + pad and south - pad <= y <= north + pad
+
+
+@pytest.mark.docker
+@pytest.mark.skipif(not shutil.which("docker"), reason="needs docker")
+def test_trips_on_two_builds(builds, image):
+    assert image == BUILDER
+    trips = [TRIP, TRIP._replace(id="walk", mode="pedestrian")]
+    closed = {"access_restrictions": [deny(mode=["motor_vehicle"])]}
+    old, new = builds(block(), block(**closed))
+    drive, walk = compare(old, new, trips)
+    assert (drive.kind, walk.kind) == (SLOWER, SAME)
+    assert drive.causes[0] == ("west", ("auto closed forward", "auto closed backward"))
+    assert drive.old.segments == ("south", "west", "north")
+
+    island = [r for r in block() if r["id"] in ("south", "north")]
+    old, new = builds(block(), island)
+    drive, _ = compare(old, new, trips)
+    assert (drive.kind, drive.new) == (BROKEN, None)
+    assert ("west", ("no longer in the data",)) in drive.causes
+    assert [c.kind for c in compare(new, old, trips)] == [REPAIRED, REPAIRED]

@@ -100,6 +100,15 @@ look at OSM again. We write those intermediate files and let Valhalla do everyth
 
 Anything left out is counted in the build output and listed by id in `build/skipped.parquet`.
 
+## Release check
+
+`uv run python checks/release.py` makes 2,000 fixed trips in five cities on the two newest Overture
+releases. It reports trips that broke, got slower or took another way, and what changed on the roads
+they use: closed, removed, no longer joined, a new speed limit and so on. It needs Docker and takes
+about 10 minutes. [GitHub runs it](.github/workflows/release-check.yml) each month, and the run fails
+if a release breaks more than 2% of a city's trips by one mode, or slows more than 5%.
+[Findings](docs/findings.md#release-check) has the first results.
+
 ## Results: Massachusetts, Overture 2026-11-18.0
 
 1,813,588 segments become routing tiles in about a minute and a half on a 20-core desktop. On 1,000

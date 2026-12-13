@@ -1,41 +1,20 @@
 """Builds real tiles with Docker and routes on them with the stock Valhalla image."""
 
 import json
-import os
 import shutil
 import subprocess
-from pathlib import Path
 
 import pytest
 from conftest import deny, point, road, when
 
+from overture_valhalla.compare import BUILDER, STOCK
 from overture_valhalla.loader import build
 from overture_valhalla.lookup import ValhallaError, route
 
-ROOT = Path(__file__).parent.parent
-VERSION = os.environ.get("VALHALLA_VERSION", "3.9.3")
-BUILDER, STOCK = f"overture-valhalla-builder:{VERSION}", f"ghcr.io/valhalla/valhalla:{VERSION}"
 pytestmark = [
     pytest.mark.docker,
     pytest.mark.skipif(not shutil.which("docker"), reason="needs docker"),
 ]
-
-
-@pytest.fixture(scope="module")
-def image():
-    subprocess.run(
-        [
-            "docker",
-            "build",
-            "-q",
-            "-t",
-            BUILDER,
-            "--build-arg",
-            f"VALHALLA_VERSION={VERSION}",
-            ROOT / "docker",
-        ],
-        check=True,
-    )
 
 
 @pytest.fixture(scope="module")

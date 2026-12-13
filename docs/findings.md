@@ -100,6 +100,24 @@ data is better.
 bicycles. Those differ most, for reasons listed above: bike lanes (Western Avenue), cycling against a
 one-way street (Marshall Street) and a harbor ferry that does not take bikes.
 
+## Release check
+
+`checks/release.py` makes 2,000 fixed trips on two releases: 400 each in Boston, London, Zurich, São
+Paulo and Nairobi, half by car and the rest by truck, bicycle and on foot. A trip is flagged if it
+takes at least 10% and a minute longer.
+
+**2026-11-18.0 compared with 2026-10-21.0:** no trip broke and 6 got slower, 5 of them in London. There,
+368 segments (20 km) went from 30 to 20 mph, including Kennington Lane and Walworth Road, which follows
+edits in OSM. The release is fine.
+
+**Does it catch a bad release?** We took 1% of connector references in Boston and gave them an id no
+other segment has, so roads stop meeting there. Every column is still valid, so schema checks pass. Of
+400 trips, 2 broke and 62 got slower, and the report names the lost joins. A release compared with itself shows
+no change on all 400.
+
+Limits: trips have no time of day, so rules for certain times are ignored. The report lists changes along
+the old and new route, and not every one is a reason.
+
 ## Valhalla versions
 
 We compile against each release's own headers, so changes in the layout of its structs take care of
