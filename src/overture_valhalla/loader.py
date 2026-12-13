@@ -13,6 +13,7 @@ from pathlib import Path
 
 import duckdb
 
+from . import points
 from .graph import CLASSES, Batch, Options, connect, flatten
 from .schema import OPTIONAL, REQUIRED
 
@@ -55,6 +56,28 @@ CHECKS = {
     "len(list_filter(connectors, lambda c: c.connector_id IS NULL "
     'OR NOT coalesce(c."at" BETWEEN 0 AND 1, false))) > 0',
 }
+
+
+def _load_points(con, rank: int, src: dict, base: Path) -> list[str]:
+    """Create src_<rank> with the infrastructure points we use. Returns the problems found."""
+    label = src["name"]
+    rel = _relation(src, base)
+    try:
+        present = {r[0] for r in con.execute(f"DESCRIBE SELECT * FROM {rel}").fetchall()}
+        if missing := {"class", "geometry"} - present:
+            return [f"{label}: missing required column(s): {', '.join(sorted(missing))}"]
+        tags = "source_tags" if "source_tags" in present else "NULL"
+        name = 'names."primary"' if "names" in present else "NULL"
+        con.execute(
+            f"""CREATE TEMP TABLE src_{rank} AS
+                SELECT class AS kind, ST_X(geometry) AS x, ST_Y(geometry) AS y,
+                       {tags}::MAP(VARCHAR, VARCHAR) AS tags, {name}::VARCHAR AS name
+                FROM {rel} WHERE class IN ({", ".join(map(_quote, points.CLASSES))})
+                AND ST_GeometryType(geometry)::VARCHAR = 'POINT'"""
+        )
+    except duckdb.Error as exc:
+        return [f"{label}: cannot read source: {exc}"]
+    return []
 
 
 def _load_source(con, rank: int, src: dict, base: Path) -> list[str]:
@@ -119,6 +142,15 @@ def _export(con, work: Path) -> tuple[int, int]:
                         lambda p: list_transform(p.sequence, lambda s: s.segment_id)))) FROM segments
            UNION SELECT unnest(destinations).to_segment_id FROM segments"""
     )
+    # Points have no link to a segment, so find those on exactly the same spot as a vertex.
+    con.execute(
+        """CREATE TABLE placed AS
+           SELECT id, list({'kind': kind, 'x': x, 'y': y, 'tags': tags, 'name': name}
+                           ORDER BY kind, x, y) AS points
+           FROM (SELECT DISTINCT id, round(ST_X(p.geom), 7) AS x, round(ST_Y(p.geom), 7) AS y
+                 FROM (SELECT id, unnest(ST_Dump(ST_Points(geometry))) AS p FROM segments))
+           JOIN points USING (x, y) GROUP BY id"""
+    )
     total = con.execute("SELECT count(*) FROM segments").fetchone()[0]
     con.execute(
         f"""COPY (
@@ -128,9 +160,10 @@ def _export(con, work: Path) -> tuple[int, int]:
                          generate_subscripts(connectors, 1) AS pos FROM segments) s
                 JOIN nodes n USING (connector_id) GROUP BY s.id)
               SELECT s.* EXCLUDE (geometry), ST_AsWKB(ST_Force2D(geometry))::BLOB AS wkb, nodes,
+                     points,
                      s.id IN (SELECT id FROM referenced WHERE id IS NOT NULL) AS referenced,
                      row_number() OVER (ORDER BY rank, s.id) - 1 AS pos, pos // {PART} AS part
-              FROM segments s JOIN numbered USING (id))
+              FROM segments s JOIN numbered USING (id) LEFT JOIN placed USING (id))
             TO {_quote(work / "parts")} (FORMAT parquet, PARTITION_BY (part))"""
     )
     return -(-total // PART), con.execute("SELECT count(*) FROM nodes").fetchone()[0]
@@ -166,14 +199,22 @@ def _connector_ids(con, batches: list[Batch]):
     return dict(found).__getitem__
 
 
+def _ranks(sources: list[dict], kind: str) -> list[int]:
+    return [i for i, s in enumerate(sources) if s.get("type", "segment") == kind]
+
+
 def build(config_path: Path, out: Path) -> dict:
     """Validate sources and write tile builder input to `out`. Returns a summary."""
     config = tomllib.loads(config_path.read_text())
     sources = config.get("source", [])
     if not sources or any("name" not in s for s in sources):
         raise SchemaError("need at least one [[source]], each with a name")
-    if bad := {str(s.get("type", "segment")) for s in sources} - {"segment"}:
-        raise SchemaError(f"unknown source type(s): {sorted(bad)}; only 'segment' is used")
+    if bad := {str(s.get("type", "segment")) for s in sources} - {"segment", "infrastructure"}:
+        raise SchemaError(
+            f"unknown source type(s): {sorted(bad)}; only 'segment' and 'infrastructure' are used"
+        )
+    if not _ranks(sources, "segment"):
+        raise SchemaError("need at least one [[source]] of type 'segment'")
     # No default: a wrong guess gives plausible but wrong turn costs and directions.
     side = config.get("driving_side")
     if side not in ("right", "left"):
@@ -198,11 +239,25 @@ def _build(config, sources, base: Path, options: Options, work: Path, out: Path)
 
     errors = []
     for rank, src in enumerate(sources):
-        errors += _load_source(con, rank, src, base)
+        load = _load_points if src.get("type") == "infrastructure" else _load_source
+        errors += load(con, rank, src, base)
     if errors:
         raise SchemaError("input does not match the Overture schema:\n  - " + "\n  - ".join(errors))
 
-    union = " UNION ALL ".join(f"SELECT * FROM src_{i}" for i in range(len(sources)))
+    union = " UNION ALL ".join(f"SELECT * FROM src_{i}" for i in _ranks(sources, "segment"))
+    # One point per spot, from the last source that has one there.
+    all_points = "".join(
+        f" UNION ALL SELECT *, {i} FROM src_{i}" for i in _ranks(sources, "infrastructure")
+    )
+    con.execute(
+        f"""CREATE TABLE points AS
+            SELECT kind, round(x, 7) AS x, round(y, 7) AS y, tags, name FROM (
+              SELECT NULL::VARCHAR AS kind, NULL::DOUBLE AS x, NULL::DOUBLE AS y,
+                     NULL::MAP(VARCHAR, VARCHAR) AS tags, NULL::VARCHAR AS name, -1 AS rank
+              {all_points}) WHERE kind IS NOT NULL
+            QUALIFY row_number() OVER (PARTITION BY round(x, 7), round(y, 7)
+                                       ORDER BY rank DESC, kind) = 1"""
+    )
     con.execute(
         f"""CREATE TABLE segments AS SELECT * FROM ({union}) WHERE true
             QUALIFY row_number() OVER (PARTITION BY id ORDER BY rank DESC) = 1"""

@@ -6,7 +6,7 @@ Each item is something this prototype ran into with 3.9.3.
 
 | Gap | What we do today | Upstream change |
 |---|---|---|
-| Intermediate files are raw dumps of internal structs, which change between versions | Compile against one exact release and refuse any other | A documented, versioned input format at the `constructedges` stage |
+| Intermediate files are raw dumps of internal structs, which change between versions | Compile against each release, test it, and refuse any other | A documented, versioned input format at the `constructedges` stage |
 | Ids must be integers, and `/route` does not return way ids at all | Number the ways, make a second `trace_attributes` call, and join to `way_map.parquet` | String external ids, returned in routes |
 | With an admin database, places it does not cover drive on the left ([valhalla#6460](https://github.com/valhalla/valhalla/issues/6460), closed as not planned) | Build without an admin database; the config must state the driving side | Fall back to the side given in the data |
 
@@ -30,8 +30,20 @@ rules override earlier ones, but releases do not seem to be written that way:
 
 So a general `allowed` does not cancel an earlier one-way, size or time restriction here. Only a rule
 with the same heading reopens a one-way street, which is how the schema's own contraflow bus lane
-example is written. A heading without a mode applies to vehicles, not people on foot. Either the
-data or the schema's wording should change, as every user of the data will meet this.
+example is written. A heading without a mode applies to vehicles, not people on foot.
+
+The documentation is not the problem. It says the last match wins, and that "it is important to write
+more general rules before more specific ones". Releases do the opposite. Reading every Massachusetts
+road literally, before and after moving rules with a heading or a vehicle size to the end of their list:
+
+| Open, though a rule denies it | As released | Reordered |
+|---|---|---|
+| Trucks, the wrong way on a one-way street | 11,284 segments | 25 |
+| Cars, the wrong way on a one-way street | 753 | 25 |
+| Trucks over a size limit | 296 | 9 |
+
+So writing the same rules in another order would fix nearly all of it, with no schema change. People on
+foot need one more thing: `denied: backward` should say `mode: [vehicle]`.
 
 Things in OSM that are lost on the way to Overture, and change routes:
 
@@ -52,28 +64,53 @@ Smaller things:
 - Destination signs are repeated at connectors where the turn cannot be made: about 40% of those in Boston.
 - Flags and levels often cover only part of a segment.
 
+## Signals, stops and gates
+
+Overture has these as points in the `base` theme, with nothing to say which road they are on. We
+compared two ways to find out, for the same day's data in Massachusetts:
+
+- **Overture only:** use points on exactly the same spot as a road vertex.
+- **Through OSM:** from the segment's `sources` to its OSM ways, to the tagged nodes on them.
+
+Both give the same 69,508 pairs of point and segment. 22 come only from the first and 21 only from the
+second. Trips were identical on both, so there is no need for OSM here. It works because both themes
+keep OSM's coordinates and, in 99.97% of the segments we checked, the direction of the OSM way.
+
+Two things would make it safer: a link from the point to its connector or segment, and a real field for
+the direction a signal faces. That is only in `source_tags` now.
+
+The join through `sources` could supply what Overture has no field for. Of the Massachusetts roads for
+cars, OSM has a lane count for 83%, bike lanes for 7%, turn lanes for 1.8%, and marks 0.5% as roundabouts.
+
 ## Compared with OSM
 
 `tests/compare_osm.py` makes the same 1,000 random trips here and on a stock Valhalla 3.9.3 built
-from OSM. Close agreement suggests the transform loses little. It does not say which data is better.
+from OSM data of 2026-11-01. Close agreement suggests the transform loses little. It does not say which
+data is better.
 
-| | Routed here / OSM | Median time difference | Median distance difference | Distance more than 10% apart |
-|---|---|---|---|---|
-| Car, all of Massachusetts | 998 / 999 | 1.3% | 0.0% | 2.7% |
-| Truck, all of Massachusetts | 991 / 996 | 1.3% | 0.0% | 2.9% |
-| Car, Boston | 1,000 / 1,000 | 3.0% | 0.0% | 4.1% |
-| Bicycle, Boston, 1 to 8 km | 1,000 / 1,000 | 2.9% | 2.2% | 17.7% |
-| Walking, Boston, 0.5 to 3 km | 1,000 / 1,000 | 0.1% | 0.0% | 2.1% |
+| | Routed here / OSM | Median time difference | without points | Time more than 10% apart | without points |
+|---|---|---|---|---|---|
+| Car, Boston | 1,000 / 1,000 | 1.2% | 2.9% | 1.4% | 4.1% |
+| Car, across Massachusetts | 1,000 / 1,000 | 0.9% | 1.4% | 2.3% | 3.8% |
+| Truck, across Massachusetts | 996 / 995 | 0.9% | 1.5% | 2.7% | 4.2% |
+| Walking, Boston, 0.5 to 3 km | 1,000 / 1,000 | 0.0% | 0.0% | 3.9% | 4.0% |
+| Bicycle, Boston, 1 to 8 km | 1,000 / 1,000 | 2.4% | 2.7% | 20.3% | 18.0% |
 
-Bicycle routes differ most. The ones we looked at come down to the three losses listed above: bike
-lanes (Western Avenue), cycling against a one-way street (Marshall Street) and a harbor ferry that
-does not take bikes. The few large differences for cars are trips that start on forest tracks around
-the Quabbin Reservoir.
+"Points" are the signals, stops, gates and exits above. Median distance differs by 0.0%, except 2.0% for
+bicycles. Those differ most, for reasons listed above: bike lanes (Western Avenue), cycling against a
+one-way street (Marshall Street) and a harbor ferry that does not take bikes.
+
+## Valhalla versions
+
+We compile against each release's own headers, so changes in the layout of its structs take care of
+themselves. Behavior does not: 3.8.3 compiles with a two-line change, but then ignores timed closures
+and loses timed speed limits. A version counts as supported once `tests/test_tiles.py` passes on it.
 
 ## Scale
 
 Measured on one desktop with 20 cores and 62 GB of memory. "Texas" is a box around the state that
-includes parts of its neighbors.
+includes parts of its neighbors. These runs had no infrastructure points. With them, Massachusetts took
+17 s for the transform and 57 to 86 s for Valhalla's stages, on a busier machine.
 
 | | Massachusetts | Texas | Lower 48 states (estimate) |
 |---|---|---|---|

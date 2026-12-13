@@ -1,6 +1,7 @@
 # Schema coverage
 
-Every field and value of the Overture `segment` type, and what it becomes in Valhalla 3.9.3 tiles.
+Every field and value of the Overture `segment` type, and the `infrastructure` points that affect
+routes, and what each becomes in Valhalla tiles.
 Rules that cover part of a segment (`between`) cut it there, so each part gets its own value.
 
 ## Used
@@ -33,6 +34,20 @@ Rules that cover part of a segment (`between`) cut it there, so each part gets i
 | … `is_abandoned` | left out | |
 | `level_rules` | layer | Requests can ask for one with `preferred_layer`. |
 
+### Infrastructure points
+
+Points from the `base` theme, with `type = "infrastructure"` in the config. Overture does not say which
+road a point belongs to, so we use those on exactly the same spot as a road vertex.
+
+| `class` | Valhalla | Notes |
+|---|---|---|
+| `traffic_signals`, `stop`, `give_way` | signal, stop, yield | Which way it faces comes from `source_tags`. |
+| `gate`, `lift_gate`, `swing_gate` | gate | Open to all unless `source_tags` say otherwise. |
+| `bollard`, `block`, `chain`, `cycle_barrier`, `kissing_gate` | bollard | Closed to motor vehicles unless `source_tags` say otherwise. |
+| `jersey_barrier` | closed to all | |
+| `toll_booth`, `border_control` | same | |
+| `motorway_junction` | exit number | From `ref` in `source_tags`. |
+
 ## No equivalent in Valhalla
 
 | Overture | |
@@ -61,5 +76,4 @@ Wherever one of these could change a route, the segment is listed in `skipped.pa
 | Bike lanes and tracks on roads, and cycle route networks | Bikes avoid main roads that have lanes |
 | Cycling both ways on a one-way street | Detours. See [findings](findings.md#overture-data). |
 | Who a ferry carries, and how long it takes | Cars cannot use any ferry by default |
-| Traffic signals, stop and give-way signs | About half of the 3% difference in Boston trip times, in an earlier experiment |
-| Lanes and turn lanes, roundabouts, tolls, gates and bollards, exit numbers | No lane guidance, "take the second exit" or toll avoidance |
+| Lanes and turn lanes, roundabouts, toll roads | No lane guidance, "take the second exit" or toll avoidance |

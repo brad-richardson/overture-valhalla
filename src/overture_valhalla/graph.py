@@ -20,6 +20,7 @@ from itertools import pairwise
 from pathlib import Path
 from typing import NamedTuple
 
+from .points import Point, read
 from .rules import (
     BIKE,
     BUS,
@@ -87,6 +88,8 @@ TABLES = {
     "speed_backward speed_limit truck_forward truck_backward surface tunnel bridge indoor layer "
     "cycle_lane ferry drive_on_right",
     "waynodes": "shape_index node_id lon lat intersection",
+    "points": "node_id control forward backward minor type access tagged_access private exit_number "
+    "exit_name",
     "access": "way_id type value modes direction except_destination during",
     "speeds": "way_id kmh during",
     "restrictions": "from_way via_node vias to_way modes during",
@@ -196,6 +199,19 @@ class Line:
         self.vertices.insert(i, new)
         return new
 
+    def attach(self, points: list[dict]) -> list[tuple[Vertex, Point]]:
+        """The vertices that infrastructure points sit on."""
+        if not points:
+            return []
+        at = {(round(p["x"], 7), round(p["y"], 7)): p for p in points}
+        found = []
+        for v in self.vertices:
+            p = at.get((round(v.lon, 7), round(v.lat, 7)))
+            if p and (point := read(p["kind"], p["tags"], p["name"])):
+                v.cut = v.cut or point.splits
+                found.append((v, point))
+        return found
+
     def pieces(self):
         cuts = [i for i, v in enumerate(self.vertices) if v.cut]
         for a, b in pairwise(cuts):
@@ -208,7 +224,9 @@ def flatten(rows: Iterable[dict], out: Path, part: int, first_way: int, first_no
     """Write one batch. Way ids count up from first_way and new node ids from first_node."""
     way, node, restricted = first_way - 1, first_node - 1, 0
     batch = Batch({}, {}, [], [])
-    with Files(out, part, "ways", "waynodes", "access", "speeds", "way_map", "skipped") as files:
+    with Files(
+        out, part, "ways", "waynodes", "points", "access", "speeds", "way_map", "skipped"
+    ) as files:
         emit = files.emit
         for seg in rows:
             reasons: set[str] = set()
@@ -222,10 +240,13 @@ def flatten(rows: Iterable[dict], out: Path, part: int, first_way: int, first_no
                     for at in rule["between"] or []:
                         if 0.0 < at < 1.0:
                             line.cut(at)
+            points = line.attach(seg["points"] or [])
             for v in line.vertices:
                 if not v.node:
                     node += 1
                     v.node = node
+            for v, point in points:
+                emit("points", v.node, *point[:-2], *map(_name, point[-2:]))
             for piece in line.pieces():
                 start, end = piece[0], piece[-1]
                 made = _way(seg, (start.frac + end.frac) / 2, options, skip)

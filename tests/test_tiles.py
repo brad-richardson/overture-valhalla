@@ -1,18 +1,20 @@
 """Builds real tiles with Docker and routes on them with the stock Valhalla image."""
 
 import json
+import os
 import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
-from conftest import deny, road, when
+from conftest import deny, point, road, when
 
 from overture_valhalla.loader import build
 from overture_valhalla.lookup import ValhallaError, route
 
 ROOT = Path(__file__).parent.parent
-BUILDER, STOCK = "overture-valhalla-builder:3.9.3", "ghcr.io/valhalla/valhalla:3.9.3"
+VERSION = os.environ.get("VALHALLA_VERSION", "3.9.3")
+BUILDER, STOCK = f"overture-valhalla-builder:{VERSION}", f"ghcr.io/valhalla/valhalla:{VERSION}"
 pytestmark = [
     pytest.mark.docker,
     pytest.mark.skipif(not shutil.which("docker"), reason="needs docker"),
@@ -21,7 +23,19 @@ pytestmark = [
 
 @pytest.fixture(scope="module")
 def image():
-    subprocess.run(["docker", "build", "-q", "-t", BUILDER, ROOT / "docker"], check=True)
+    subprocess.run(
+        [
+            "docker",
+            "build",
+            "-q",
+            "-t",
+            BUILDER,
+            "--build-arg",
+            f"VALHALLA_VERSION={VERSION}",
+            ROOT / "docker",
+        ],
+        check=True,
+    )
 
 
 @pytest.fixture(scope="module")
@@ -245,3 +259,54 @@ def test_physical_attributes_and_speeds(tiles):
     assert travel.call("locate", body)[0]["edges"]
     body["locations"][0]["preferred_layer"] = 0
     assert not travel.call("locate", body)[0]["edges"]
+
+
+MIDWAY = (10.0, 1.005)
+
+
+def bent(**kw):
+    """`west` with a vertex halfway, for a point to sit on."""
+    return road("west", [A, MIDWAY, D], [("a", 0.0), ("d", 1.0)], **kw)
+
+
+def test_barriers_stop_only_those_who_cannot_pass(tiles):
+    def build_with(*points):
+        return tiles(mine=[*block(), bent()], points=list(points))
+
+    travel = build_with(point("bollard", MIDWAY))
+    assert travel(NEAR_A, NEAR_D) == LONG
+    assert travel(NEAR_A, NEAR_D, mode="bicycle") == SHORT
+    travel = build_with(point("gate", MIDWAY, motor_vehicle="no"))
+    assert travel(NEAR_A, NEAR_D) == LONG
+    assert travel(NEAR_A, NEAR_D, mode="pedestrian") == SHORT
+    # Others may pass a gate with no tags, though Valhalla adds a penalty for opening it.
+    travel = tiles(mine=[bent()], points=[point("gate", MIDWAY)])
+    assert travel((10.0, 1.002), (10.0, 1.008)) == ["west"]
+
+
+def test_signals_face_one_direction(tiles):
+    signal = point("traffic_signals", MIDWAY, traffic_signals__direction="forward")
+    travel = tiles(mine=[bent()], points=[signal])
+    body = {"locations": [{"lon": 10.0, "lat": 1.003}], "costing": "auto", "verbose": True}
+    edges = travel.call("locate", body)[0]["edges"]
+    # `forward` follows the segment, which is drawn from A to D.
+    assert {e["edge"]["forward"]: e["edge"]["traffic_signal"] for e in edges} == {
+        True: True, False: False,
+    }  # fmt: skip
+
+
+def test_exit_numbers_reach_the_instructions(tiles):
+    fork, one_way = (10.0, 1.01), [deny(heading="backward")]
+    travel = tiles(
+        mine=[
+            road("before", [A, fork], [("a", 0.0), ("f", 1.0)], cls="motorway",
+                 access_restrictions=one_way),
+            road("after", [fork, (10.0, 1.03)], [("f", 0.0), ("z", 1.0)], cls="motorway",
+                 access_restrictions=one_way),
+            road("ramp", [fork, (10.002, 1.02)], [("f", 0.0), ("r", 1.0)], cls="motorway",
+                 subclass="link", access_restrictions=one_way),
+        ],
+        points=[point("motorway_junction", fork, ref="11")],
+    )  # fmt: skip
+    trip = travel((10.0, 1.005), (10.0015, 1.0175), full=True)["trip"]
+    assert any("exit 11" in m["instruction"] for m in trip["legs"][0]["maneuvers"])

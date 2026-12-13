@@ -1,8 +1,9 @@
 import pytest
-from conftest import parquet, road, tsv, when
+from conftest import parquet, point, road, tsv, when
 
 from overture_valhalla.graph import TURNING
 from overture_valhalla.loader import SchemaError, build
+from overture_valhalla.points import ALL, BOLLARD, GATE, MOTORWAY_JUNCTION, read
 from overture_valhalla.rules import (
     BIKE,
     BUS,
@@ -463,3 +464,48 @@ def test_driving_side_must_be_chosen(project):
     cfg, out = project(side="", mine=[road("x", LINE, ENDS)])
     with pytest.raises(SchemaError, match="driving_side"):
         build(cfg, out)
+
+
+def test_points_sit_on_the_vertex_at_the_same_spot(project):
+    road_ = road("r", LINE, ENDS)
+    on, off = point("stop", (0.001, 0), direction="backward"), point("stop", (0.0015, 0))
+    out = result(project, road_, points=[on, off])
+    (found,) = table(out, "points")
+    middle = next(n for n in table(out, "waynodes") if n["shape_index"] == "1")
+    assert found["node_id"] == middle["node_id"]
+    assert (found["control"], found["forward"], found["backward"]) == ("2", "0", "1")
+    assert len(ways(out)) == 1
+
+
+def test_a_barrier_cuts_the_road(project):
+    assert len(ways(result(project, road("r", LINE, ENDS), points=[point("gate", LINE[1])]))) == 2
+
+
+def test_later_source_replaces_a_point(project):
+    out = result(
+        project, road("r", LINE, ENDS),
+        a=[point("bollard", LINE[1])], b=[point("gate", LINE[1], access="no")],
+    )  # fmt: skip
+    (found,) = table(out, "points")
+    assert (int(found["type"]), int(found["access"])) == (GATE, 0)
+
+
+@pytest.mark.parametrize("kind, tags, node_type, access", [
+    ("gate", {}, GATE, ALL),
+    ("gate", {"access": "no", "foot": "yes"}, GATE, read("gate", {"access": "no"}).access | 258),
+    ("gate", {"motor_vehicle": "no"}, GATE, FOOT | BIKE | 256 | 16),
+    ("bollard", {}, BOLLARD, FOOT | BIKE | 256),
+    ("bollard", {"bus": "yes"}, BOLLARD, FOOT | BIKE | 256 | BUS),
+    ("bollard", {"access": "yes"}, BOLLARD, ALL),
+    ("jersey_barrier", {"access": "yes"}, 0, 0),
+])  # fmt: skip
+def test_who_may_pass_a_barrier(kind, tags, node_type, access):
+    found = read(kind, tags)
+    assert (found.type, found.access) == (node_type, access)
+    assert found.splits
+
+
+def test_signs_that_face_a_compass_direction_are_ignored():
+    assert read("stop", {"highway": "stop", "direction": "NE"}) is None
+    assert read("traffic_signals", {"traffic_signals:direction": "forward"}).forward
+    assert read("motorway_junction", {"ref": "11"}).type == MOTORWAY_JUNCTION

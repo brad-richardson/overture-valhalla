@@ -2,8 +2,8 @@
 // that `valhalla_build_tiles -s constructedges` can build tiles with no OSM input.
 //
 // Reads the TSV files from src/overture_valhalla/graph.py. Uses Valhalla's own structs, which are
-// internal and change between versions, so this only compiles against the version it was
-// written for.
+// internal and change between versions, so it has to be compiled against the release that will build
+// the tiles, and refuses any release it has not been tested with.
 
 #include <valhalla/baldr/conditional_speed_limit.h>
 #include <valhalla/baldr/graphconstants.h>
@@ -34,8 +34,10 @@ using namespace valhalla::baldr;
 using namespace valhalla::mjolnir;
 using valhalla::midgard::sequence;
 
-static_assert(std::string_view(VALHALLA_VERSION) == "3.9.3",
-              "Valhalla's intermediate structs are internal: check them before changing version");
+constexpr std::string_view kSupported[] = {"3.9.0", "3.9.1", "3.9.2", "3.9.3"};
+static_assert(std::ranges::find(kSupported, std::string_view(VALHALLA_VERSION)) !=
+                  std::end(kSupported),
+              "Not tested with this Valhalla: check its intermediate structs, then add it");
 
 namespace {
 
@@ -184,7 +186,57 @@ void write(const std::string& in, const std::string& out) {
     signs[number<uint64_t>(c[0])] = {text(1), text(2), text(3), text(4), text(5)};
   });
 
+  struct Point {
+    uint8_t control;
+    bool forward, backward, minor, tagged_access, is_private;
+    NodeType type;
+    uint16_t access;
+    uint32_t ref, name;
+  };
+  std::unordered_map<uint64_t, Point> points;
+  read_table(in, "points",
+             "node_id control forward backward minor type access tagged_access private exit_number "
+             "exit_name",
+             [&](const auto& c) {
+               auto flag = [&](int i) { return c[i] == "1"; };
+               points[number<uint64_t>(c[0])] = {number<uint8_t>(c[1]),
+                                                 flag(2),
+                                                 flag(3),
+                                                 flag(4),
+                                                 flag(7),
+                                                 flag(8),
+                                                 static_cast<NodeType>(number<int>(c[5])),
+                                                 number<uint16_t>(c[6]),
+                                                 osmdata.node_names.index(c[9]),
+                                                 osmdata.node_names.index(c[10])};
+             });
+  auto describe = [&](OSMNode& n) {
+    auto it = points.find(n.osmid_);
+    if (it == points.end())
+      return;
+    const Point& p = it->second;
+    n.set_type(p.type);
+    n.set_access(p.access);
+    n.set_tagged_access(p.tagged_access);
+    n.set_private_access(p.is_private);
+    n.set_ref_index(p.ref);
+    n.set_name_index(p.name);
+    if (p.control == 1) {
+      n.set_traffic_signal(true);
+      n.set_forward_signal(p.forward), n.set_backward_signal(p.backward);
+    } else if (p.control == 2) {
+      n.set_stop_sign(true);
+      n.set_forward_stop(p.forward), n.set_backward_stop(p.backward);
+    } else if (p.control == 3) {
+      n.set_yield_sign(true);
+      n.set_forward_yield(p.forward), n.set_backward_yield(p.backward);
+    }
+    n.set_minor(p.minor);
+    n.set_direction(p.control > 1 && (p.forward || p.backward));
+  };
+
   std::vector<uint64_t> way_ids;
+  uint64_t max_way_id = 0, max_node_id = 0;
   {
     sequence<OSMWay> ways(out + "ways.bin", true);
     read_table(in, "ways",
@@ -201,7 +253,7 @@ void write(const std::string& in, const std::string& out) {
                    w.set_destination_forward_index(it->second.forward);
                    w.set_destination_backward_index(it->second.backward);
                  }
-                 osmdata.max_way_id = std::max(osmdata.max_way_id, w.way_id());
+                 max_way_id = std::max(max_way_id, w.way_id());
                  ++osmdata.osm_way_count;
                  way_ids.push_back(w.way_id());
                  ways.push_back(w);
@@ -209,7 +261,7 @@ void write(const std::string& in, const std::string& out) {
   }
   if (!osmdata.osm_way_count)
     throw std::runtime_error("no roads to build");
-  if (osmdata.max_way_id > kMaxOSMWayId)
+  if (max_way_id > kMaxOSMWayId)
     throw std::runtime_error("more ways than Valhalla can number");
   {
     // Nodes come in the same order as ways. Each way starts at shape index 0.
@@ -241,6 +293,7 @@ void write(const std::string& in, const std::string& out) {
       n.set_latlng(std::stod(c[2]), std::stod(c[3]));
       n.access_ = kAllAccess;
       n.intersection_ = intersection;
+      describe(n);
       way_nodes.push_back({n, static_cast<uint32_t>(way_index), shape_index});
       ++osmdata.osm_way_node_count;
       // Only intersections are shared between ways.
@@ -248,13 +301,15 @@ void write(const std::string& in, const std::string& out) {
       osmdata.osm_node_count += first;
       osmdata.node_count += intersection && first;
       osmdata.edge_count += intersection;
-      osmdata.max_node_id = std::max(osmdata.max_node_id, node_id);
+      max_node_id = std::max(max_node_id, node_id);
     });
     finish_way();
     if (way_index + 1 != static_cast<int64_t>(way_ids.size()))
       throw std::runtime_error("way nodes do not match the ways");
   }
-  osmdata.max_changeset_id_ = osmdata.max_node_id;
+  osmdata.max_changeset_id_ = max_node_id;
+  osmdata.max_way_id = max_way_id;
+  osmdata.max_node_id = max_node_id;
 
   read_table(in, "access", "way_id type value modes direction except_destination during",
              [&](const auto& c) {
@@ -337,7 +392,8 @@ void write(const std::string& in, const std::string& out) {
   std::cerr << osmdata.osm_way_count << " ways, " << osmdata.node_count << " intersections, "
             << osmdata.restrictions.size() << " simple and " << complex_count
             << " complex turn restrictions, " << osmdata.access_restrictions.size()
-            << " access limits, " << signs.size() << " signs\n";
+            << " access limits, " << signs.size() << " signs, " << points.size()
+            << " signals, stops, gates and exits\n";
   for (const auto& [during, n] : times.unusable)
     std::cerr << "ignored " << n << " rule(s): Valhalla cannot represent the time '" << during
               << "'\n";

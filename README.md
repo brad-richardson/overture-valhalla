@@ -6,7 +6,8 @@ OSM-format conversion involved, and routes can be traced back to Overture segmen
 
 It covers car, truck, bus, bicycle and walking routes, and every field of the Overture segment type
 that Valhalla has a counterpart for: access rules, size and time limits, turn restrictions, speeds,
-names, route numbers, signs, levels and ferries. [Schema coverage](docs/coverage.md) lists them all.
+names, route numbers, signs, levels and ferries. Traffic signals, stop signs, gates and exit numbers come
+from Overture's `infrastructure` points. [Schema coverage](docs/coverage.md) lists them all.
 
 ## Try it
 
@@ -42,6 +43,9 @@ times of day need. Use `TIMEZONES=0 docker compose up -d` to do without.
 
 After changing inputs, run `build` again, then `docker compose down` and `up -d`.
 
+To use another Valhalla release, set `VALHALLA_VERSION` for `docker compose up`, with `--build` the first
+time. Releases 3.9.0 to 3.9.3 are supported. [The Dockerfile](docker/Dockerfile) says how to add one.
+
 ## Input
 
 Segments need `id`, `class`, `geometry` and `connectors`. Every other column is optional, and what
@@ -50,7 +54,8 @@ only where both list the same connector id. Lines that merely cross do not join,
 a bridge.
 
 The config lists one or more sources, each a GeoParquet `path` or a DuckDB `query`. If sources share
-a segment id, the later one wins.
+a segment id, the later one wins. A source with `type = "infrastructure"` has points instead, with
+`class`, `geometry` and preferably `source_tags`.
 
 | Setting | |
 |---|---|
@@ -74,9 +79,9 @@ Anything left out is counted in the build output and listed by id in `build/skip
 
 ## Results: Massachusetts, Overture 2026-11-18.0
 
-1,813,588 segments become routing tiles in 53 seconds on a 20-core desktop. On 1,000 random car trips
-across the state, the median difference from a Valhalla built from OSM is 1.3% in time and 0.0% in
-distance. This suggests the transform loses little. It does not say which data is better.
+1,813,588 segments become routing tiles in about a minute and a half on a 20-core desktop. On 1,000
+random car trips across the state, the median difference from a Valhalla built from OSM is 0.9% in time
+and 0.0% in distance. This suggests the transform loses little. It does not say which data is better.
 [Findings](docs/findings.md) has the other modes, larger areas, and what we learned about the data.
 
 ## Background

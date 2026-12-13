@@ -5,3 +5,8 @@ driving_side = "right"
 name = "overture"
 type = "segment"
 path = "../data/massachusetts.parquet"
+
+[[source]]
+name = "overture-points"
+type = "infrastructure"
+path = "../data/massachusetts_points.parquet"

@@ -22,6 +22,11 @@ def road(id, coords, connectors, **kw):
             "connectors": [{"connector_id": c, "at": a} for c, a in connectors], **kw}  # fmt: skip
 
 
+def point(kind, at, **tags):
+    """An infrastructure point. Write `:` in a tag as `__`."""
+    return {"kind": kind, "at": at, "tags": {k.replace("__", ":"): v for k, v in tags.items()}}
+
+
 @pytest.fixture
 def project(tmp_path):
     """Write rows as GeoParquet sources and a config. Returns (config path, output path)."""
@@ -34,6 +39,18 @@ def project(tmp_path):
     def make(side="right", options="", **sources):
         text = f'driving_side = "{side}"\n{options}\n'
         for name, rows in sources.items():
+            if rows and "kind" in rows[0]:  # infrastructure points
+                con.execute("""CREATE OR REPLACE TABLE t (class VARCHAR, source_tags
+                               MAP(VARCHAR, VARCHAR), geometry GEOMETRY)""")
+                for r in rows:
+                    con.execute(
+                        "INSERT INTO t VALUES (?, MAP(?, ?), ST_Point(?, ?))",
+                        [r["kind"], [*r["tags"]], [*r["tags"].values()], *r["at"]],
+                    )
+                con.execute(f"COPY t TO '{tmp_path / name}.parquet'")
+                text += f'[[source]]\nname = "{name}"\ntype = "infrastructure"\n'
+                text += f'path = "{name}.parquet"\n'
+                continue
             cols = [c for c in types if any(c in r for r in rows)]
             columns = ", ".join(f'"{c}" {types[c]}' for c in cols)
             con.execute(f"CREATE OR REPLACE TABLE t ({columns}, geometry GEOMETRY)")

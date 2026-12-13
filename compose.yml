@@ -1,7 +1,10 @@
 services:
   tiles:                 # runs once per `up`, then exits
-    build: docker
-    image: overture-valhalla-builder:3.9.3
+    build:
+      context: docker
+      args:
+        VALHALLA_VERSION: "${VALHALLA_VERSION:-3.9.3}"   # supported ones are in docker/Dockerfile
+    image: overture-valhalla-builder:${VALHALLA_VERSION:-3.9.3}
     environment:
       TIMEZONES: "${TIMEZONES:-1}"   # 0 ignores rules for certain times of day
       THREADS: "${THREADS:-}"        # default: all cores. Fewer threads need less memory.
@@ -9,7 +12,7 @@ services:
       - ./build:/load:ro
       - tiles:/tiles
   valhalla:
-    image: ghcr.io/valhalla/valhalla:3.9.3   # stock image, nothing rebuilt
+    image: ghcr.io/valhalla/valhalla:${VALHALLA_VERSION:-3.9.3}   # stock image, nothing rebuilt
     depends_on:
       tiles: {condition: service_completed_successfully}
     entrypoint: ["valhalla_service", "/tiles/valhalla.json", "4"]
