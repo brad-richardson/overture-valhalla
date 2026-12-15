@@ -8,7 +8,7 @@ import pytest
 from conftest import deny, point, road, when
 
 from overture_valhalla.compare import BUILDER, STOCK
-from overture_valhalla.loader import build
+from overture_valhalla.loader import SchemaError, build
 from overture_valhalla.lookup import ValhallaError, route
 
 pytestmark = [
@@ -34,8 +34,12 @@ def tiles(project, image, zones, tmp_path):
     """Build tiles from roads. Returns a function that travels between points."""
     volume = f"overture-valhalla-test-{tmp_path.name}"
 
-    def start(*roads, options="", **sources):
+    def start(*roads, options="", make=(), **sources):
         cfg, out = project(options=options, **(sources or {"mine": list(roads)}))
+        text = cfg.read_text()
+        for name in make:
+            text = text.replace(f'name = "{name}"\n', f'name = "{name}"\nmake_connectors = true\n')
+        cfg.write_text(text)
         build(cfg, out)
         subprocess.run(
             ["docker", "run", "--rm", "-v", f"{out}:/load:ro", "-v", f"{volume}:/tiles",
@@ -93,6 +97,15 @@ def test_sources_join_at_shared_connectors_and_keep_their_ids(tiles):
     other = [road("west/road 1", [A, D], [("a", 0.0), ("d", 1.0)], cls="service")]
     travel = tiles(public=block(), other=other)
     assert travel(NEAR_A, NEAR_D) == ["south", "west/road 1", "north"]
+
+
+def test_made_connectors_join_roads_to_an_earlier_source(tiles):
+    # The west side has no connectors, and ends where the block has them.
+    west = {k: v for k, v in road("west", [A, D], []).items() if k != "connectors"}
+    with pytest.raises(SchemaError, match="connectors"):
+        tiles(public=block(), mine=[west])
+    travel = tiles(public=block(), mine=[west], make=["mine"])
+    assert travel(NEAR_A, NEAR_D) == SHORT
 
 
 def test_an_overlay_can_close_a_road(tiles):

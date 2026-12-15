@@ -7,17 +7,15 @@ Two things stay fixed. The Overture schema is the interface, and there is no OSM
 
 ## Next
 
-1. **Run the release check on GitHub.** It has only run on a desktop so far. The first scheduled run is
-   on December 25.
-2. **Report the access rule order to Overture.** The schema says how overlapping rules combine, but
+1. **Report the access rule order to Overture.** The schema says how overlapping rules combine, but
    releases write some of them in an order that gives another result, such as trucks allowed the wrong
    way down one-way streets. [Findings](findings.md#overture-data) has what we saw.
-3. **Generate connectors.** Segments join only where they share a connector id, which most people's own
-   roads do not have. Propose them from shared end points, and leave crossings alone because one road may
-   be a bridge.
 
 ## Later
 
+- **Join to an earlier source between its connectors.** `make_connectors` joins your roads to
+  Overture's only where Overture already has a connector. Adding one to the earlier segment would join
+  the rest.
 - **A demo map.** Click two points, see the route and the Overture segments behind it.
 - **Extension fields.** Let a column that is not in the schema yet, such as lanes or ferry travel time,
   feed a Valhalla attribute. This depends on how Overture settles extensions

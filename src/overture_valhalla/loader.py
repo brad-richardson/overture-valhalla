@@ -145,14 +145,102 @@ def _load_points(con, rank: int, src: dict, base: Path) -> list[str]:
     return []
 
 
-def _load_source(con, rank: int, src: dict, base: Path) -> list[str]:
+def _vertices(table: str, where: str = "true") -> str:
+    """Every vertex of the segments in `table`, with its length fraction measured as graph.py does."""
+    return f"""(
+        SELECT id, i, n, x, y, round(x, 7) AS kx, round(y, 7) AS ky,
+               CASE WHEN i = n THEN 1.0 ELSE coalesce(d / nullif(max(d) OVER (PARTITION BY id), 0), 0)
+               END AS frac,
+               max(d) OVER (PARTITION BY id) AS length
+        FROM (
+          SELECT *, coalesce(sum(step) OVER (PARTITION BY id ORDER BY i), 0) AS d FROM (
+            SELECT *, sqrt(((x - lag(x) OVER w) * 111320.0 * cos(radians((y + lag(y) OVER w) / 2)))
+                           ** 2 + ((y - lag(y) OVER w) * 110540.0) ** 2) AS step
+            FROM (
+              SELECT id, i, n, ST_X(ST_PointN(geometry, i::INT)) AS x, ST_Y(ST_PointN(geometry, i::INT)) AS y
+              FROM (SELECT id, geometry, ST_NPoints(geometry) AS n,
+                           unnest(range(1, ST_NPoints(geometry)::BIGINT + 1)) AS i
+                    FROM {table}
+                    WHERE ST_GeometryType(geometry)::VARCHAR = 'LINESTRING' AND {where}))
+            WINDOW w AS (PARTITION BY id ORDER BY i))))"""
+
+
+def _make_connectors(con, rank: int, label: str, earlier: list[int]) -> dict[str, int]:
+    """Give src_<rank> connectors at its ends and where its segments share a vertex.
+
+    Where one lands on a connector of an earlier source, that connector's id is used, so the two
+    sources join. Lines that cross without a shared vertex are not joined: one may be a bridge.
+    """
+    con.execute(f"CREATE TEMP TABLE v_{rank} AS SELECT * FROM {_vertices(f'src_{rank}')}")
+    con.execute(
+        f"""CREATE TEMP TABLE made_{rank} AS
+            SELECT id, i, frac, kx, ky FROM v_{rank}
+            WHERE i = 1 OR i = n OR (kx, ky) IN (
+              SELECT (kx, ky) FROM v_{rank} GROUP BY ALL HAVING count(DISTINCT id) > 1)"""
+    )
+    con.execute(
+        f"CREATE TEMP TABLE found_{rank} (kx DOUBLE, ky DOUBLE, connector_id VARCHAR, rank INT)"
+    )
+    touching = 0
+    keys = f"SELECT DISTINCT kx, ky FROM made_{rank}"
+    for e in earlier:
+        # Only the segments of the earlier source that touch one of the new points.
+        near = f"""id IN (SELECT id FROM (
+                     SELECT id, unnest(ST_Dump(ST_Points(geometry))).geom AS p FROM src_{e})
+                   WHERE (round(ST_X(p), 7), round(ST_Y(p), 7)) IN (SELECT (kx, ky) FROM ({keys})))"""
+        con.execute(
+            f"CREATE OR REPLACE TEMP TABLE near AS SELECT * FROM {_vertices(f'src_{e}', near)}"
+        )
+        con.execute(
+            f"""INSERT INTO found_{rank}
+                SELECT DISTINCT v.kx, v.ky, c.connector_id, {e} FROM near v
+                JOIN (SELECT id, unnest(connectors, recursive := true) FROM src_{e}) c USING (id)
+                WHERE abs(c."at" - v.frac) * v.length <= 1
+                  AND (v.kx, v.ky) IN (SELECT (kx, ky) FROM ({keys}))"""
+        )
+        touching += con.execute(
+            f"""SELECT count(*) FROM (SELECT DISTINCT kx, ky FROM near
+                WHERE (kx, ky) IN (SELECT (kx, ky) FROM ({keys}))
+                AND (kx, ky) NOT IN (SELECT (kx, ky) FROM found_{rank}))"""
+        ).fetchone()[0]
+    con.execute(
+        f"""CREATE OR REPLACE TEMP TABLE src_{rank} AS
+            SELECT s.* REPLACE (c.connectors::{columns()["connectors"]} AS connectors)
+            FROM src_{rank} s LEFT JOIN (
+              SELECT id, list({{'connector_id': coalesce(f.connector_id,
+                                  {_quote(label)} || printf('@%.7f,%.7f', m.kx, m.ky)),
+                                'at': m.frac}} ORDER BY m.i) AS connectors
+              FROM made_{rank} m LEFT JOIN (
+                SELECT kx, ky, arg_max(connector_id, rank) AS connector_id FROM found_{rank}
+                GROUP BY ALL) f USING (kx, ky)
+              GROUP BY id) c USING (id)"""
+    )
+    made, shared = con.execute(
+        f"""SELECT count(DISTINCT (kx, ky)),
+                   count(DISTINCT (kx, ky)) FILTER ((kx, ky) IN (SELECT (kx, ky) FROM found_{rank}))
+            FROM made_{rank}"""
+    ).fetchone()
+    for table in (f"v_{rank}", f"made_{rank}", f"found_{rank}", "near"):
+        con.execute(f"DROP TABLE IF EXISTS {table}")
+    return {
+        f"connectors made for {label}": made,
+        "  joined to an earlier source's connector": shared,
+        "  touching an earlier source's road between its connectors": touching,
+    }
+
+
+def _load_source(con, rank: int, src: dict, base: Path, earlier: list[int] = ()) -> list[str]:
     """Create src_<rank> with every column we use. Returns the problems found."""
     label = src["name"]
+    make = src.get("make_connectors", False)
+    if not isinstance(make, bool):
+        return [f"{label}: make_connectors is true or false"]
     try:
         rel, present = _read(con, src, base, ("geometry", *USED))
     except duckdb.Error as exc:
         return [f"{label}: cannot read source: {exc}"]
-    missing = [c for c in ("id", "geometry", *REQUIRED) if c not in present]
+    needed = ("id", "geometry", *(c for c in REQUIRED if not (make and c == "connectors")))
+    missing = [c for c in needed if c not in present]
     if missing:
         return [f"{label}: missing required column(s): {', '.join(missing)}"]
     if present["geometry"].startswith("GEOMETRY"):
@@ -176,6 +264,8 @@ def _load_source(con, rank: int, src: dict, base: Path) -> list[str]:
         )
     except duckdb.Error as exc:
         return [f"{label}: a column does not match the Overture type: {exc}"]
+    if make:
+        src["made"] = _make_connectors(con, rank, label, list(earlier))
 
     counts = ", ".join(f"count(*) FILTER ({check})" for check in CHECKS.values())
     dups, *bad = con.execute(
@@ -352,10 +442,11 @@ def _build(config, sources, base: Path, options: Options, work: Path, out: Path)
 
     errors = []
     for rank, src in enumerate(sources):
-        load = {"infrastructure": _load_points, "overlay": _load_overlay}.get(
-            src.get("type"), _load_source
-        )
-        errors += load(con, rank, src, base)
+        if src.get("type") in ("infrastructure", "overlay"):
+            load = _load_points if src["type"] == "infrastructure" else _load_overlay
+            errors += load(con, rank, src, base)
+        else:
+            errors += _load_source(con, rank, src, base, _ranks(sources[:rank], "segment"))
     if errors:
         raise SchemaError("input does not match the Overture schema:\n  - " + "\n  - ".join(errors))
 
@@ -420,4 +511,5 @@ def _build(config, sources, base: Path, options: Options, work: Path, out: Path)
             GROUP BY ALL ORDER BY 2 DESC, 1"""
     ).fetchall()
     con.close()
-    return {"rows": rows, "skipped": skipped, "replaced": total - kept, **changed, **counts}
+    made = {k: v for s in sources for k, v in s.get("made", {}).items()}
+    return {"rows": rows, "skipped": skipped, "replaced": total - kept, **made, **changed, **counts}
