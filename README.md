@@ -73,12 +73,24 @@ a column or a DuckDB expression:
 name = "my-roads"
 path = "roads.parquet"
 columns = { id = "road_no", class = "lower(road_type)", names = "{'primary': street}" }
+make_connectors = true
 
 [[source]]
 name = "closures"
 type = "overlay"
 path = "closures.parquet"    # id and access_restrictions
 ```
+
+Roads without `connectors` can have them made with `make_connectors = true`. Each segment gets one at
+both ends and wherever it shares a vertex with another segment of the same source, to 7 decimal places.
+Lines that cross without a shared vertex stay apart, because one may be a bridge. Where a point lands on
+a connector of an earlier source, that connector is used, so your roads join the Overture network
+there. The summary counts points that touch an earlier road between its connectors, which do not join.
+A made connector's id is the source's name, `@` and its position, such as `my-roads@-71.0589000,42.3601000`,
+which is what turn restrictions in that source must use.
+
+Tried on Boston without Overture's connectors, this made 219,791 where Overture has 225,015, and 399 of
+400 trips came out the same. The other lost turn restrictions that named Overture's connector ids.
 
 | Setting | |
 |---|---|

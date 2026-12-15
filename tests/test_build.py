@@ -509,3 +509,64 @@ def test_signs_that_face_a_compass_direction_are_ignored():
     assert read("stop", {"highway": "stop", "direction": "NE"}) is None
     assert read("traffic_signals", {"traffic_signals:direction": "forward"}).forward
     assert read("motorway_junction", {"ref": "11"}).type == MOTORWAY_JUNCTION
+
+
+def _joins(out):
+    """Pairs of segments that share a node in the output."""
+    ways = [w["way_id"] for w in tsv(out / "ways.0000.tsv")]
+    segment = {str(r["way_id"]): r["segment_id"] for r in parquet(out / "way_map.parquet")}
+    at: dict[str, set[str]] = {}
+    way = -1
+    for n in tsv(out / "waynodes.0000.tsv"):
+        way += n["shape_index"] == "0"
+        at.setdefault(n["node_id"], set()).add(segment[ways[way]])
+    return {tuple(sorted(s)) for s in at.values() if len(s) > 1}
+
+
+def _make(cfg, *names):
+    text = cfg.read_text()
+    for name in names:
+        text = text.replace(f'name = "{name}"\n', f'name = "{name}"\nmake_connectors = true\n')
+    cfg.write_text(text)
+
+
+def test_connectors_are_made_where_roads_share_a_point(project):
+    def plain(id, coords):
+        return {k: v for k, v in road(id, coords, []).items() if k != "connectors"}
+
+    mine = [
+        plain("main", [(0, 0), (0.001, 0), (0.002, 0)]),
+        plain("side", [(0.001, 0), (0.001, 0.001)]),  # ends on the middle of main
+        plain("bridge", [(0.0015, -0.001), (0.0015, 0.001)]),  # crosses main, no shared point
+        plain("on", [(0.002, 0), (0.003, 0)]),  # continues main
+    ]
+    cfg, out = project(mine=mine)
+    _make(cfg, "mine")
+    summary = build(cfg, out)
+    assert _joins(out) == {("main", "side"), ("main", "on")}
+    assert summary["connectors made for mine"] == 7  # 5 on main, side and on; 2 on bridge
+
+
+def test_made_connectors_join_an_earlier_source(project):
+    def plain(id, coords):
+        return {k: v for k, v in road(id, coords, []).items() if k != "connectors"}
+
+    theirs = [road("t", [(0, 0), (0.001, 0), (0.002, 0)], [("x", 0.0), ("y", 0.5), ("z", 1.0)]),
+              road("u", [(0, 0.002), (0.001, 0.002), (0.002, 0.002)], [("p", 0.0), ("q", 1.0)])]  # fmt: skip
+    mine = [plain("m", [(0.001, 0), (0.001, 0.001)]),  # ends on connector y
+            plain("n", [(0.001, 0.001), (0.001, 0.002)])]  # ends on u between its connectors  # fmt: skip
+    cfg, out = project(theirs=theirs, mine=mine)
+    _make(cfg, "mine")
+    summary = build(cfg, out)
+    assert _joins(out) == {("m", "t"), ("m", "n")}
+    assert summary["  joined to an earlier source's connector"] == 1
+    assert summary["  touching an earlier source's road between its connectors"] == 1
+
+
+def test_make_connectors_must_be_true_or_false(project):
+    cfg, out = project(mine=[road("a", [(0, 0), (0.001, 0)], [("a", 0.0), ("b", 1.0)])])
+    cfg.write_text(
+        cfg.read_text().replace('name = "mine"\n', 'name = "mine"\nmake_connectors = "yes"\n')
+    )
+    with pytest.raises(SchemaError, match="make_connectors"):
+        build(cfg, out)
