@@ -116,6 +116,10 @@ random car trips across the state, the median difference from a Valhalla built f
 and 0.0% in distance. This suggests the transform loses little. It does not say which data is better.
 [Findings](docs/findings.md) has the other modes, larger areas, and what we learned about the data.
 
+## What's next
+
+See the [roadmap](docs/roadmap.md).
+
 ## Background
 
 This enters Valhalla at the point proposed in the RFC from Overture's archived
