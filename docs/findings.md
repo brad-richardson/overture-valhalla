@@ -143,18 +143,26 @@ state that includes parts of its neighbors. `overture-valhalla build` prints how
 |---|---|---|---|
 | Segments | 1.87 million | 7.13 million | 58 million |
 | Input file | 0.5 GB | 1.8 GB | 15 GB |
-| Transform | 27 s | 68 s | 10 to 35 min |
+| Transform | 16 s | 52 s | 7 to 30 min |
 | Valhalla's stages, with our writer | 46 s | 2 min | 20 to 30 min |
-| Memory, transform | 13 GB | 28 GB, or 9 GB if limited | whatever DuckDB is given |
+| Memory, transform | 9 GB | 19 GB, or 9 GB if limited | whatever DuckDB is given |
 | Memory, Valhalla's stages | 4 GB | 16 GB, or 5 GB with 4 threads | about 1 GB per thread |
 | Scratch disk, transform | 2 GB | 8 GB, or 30 GB with memory limited | 65 to 250 GB |
 | Scratch disk, Valhalla's stages | 4 GB | 12 GB | 100 GB |
 | Finished tiles | 0.65 GB | 2.3 GB | 18 GB |
 
-Every stage grows about in line with the number of segments: from Massachusetts to Texas, 3.8 times
-the segments took 2.2 to 3.6 times as long in each stage. Making ways and nodes takes longest (26 s
-for Texas), then finding roundabouts (15 s) and numbering connectors (13 s). Memory peaks while
-numbering connectors, when DuckDB uses what it is allowed: about 80% of the machine unless limited.
+From Massachusetts to Texas, 3.8 times the segments took 2.7 to 3.5 times as long in each stage,
+except finding roundabouts, which took 6.5 times as long but is still only 6 s. Making ways and nodes takes longest (27 s for
+Texas, in 20 processes), then reading the sources (8 s), finding roundabouts and giving connectors
+node ids (6 s each). DuckDB uses what memory it is allowed: about 80% of the machine unless limited.
+
+Two changes took the Texas transform from 68 to 52 seconds, with the same routes:
+
+- **Node ids from a hash of the connector id**, instead of numbering every connector in order, which
+  needed a sort and a join. If two connectors hash the same, the build hashes again with another seed.
+  The same goes for splitting segments into parts for the processes: by hash, not by sorting them all.
+- **Roundabouts:** only one-way segments that could be on a loop are read in full. Those that nothing
+  leads into, or out of without a sharp bend, are left out first, using just the points at each end.
 
 The estimate multiplies Texas by the number of segments and has not been tested. It suggests that a
 country needs no more than a desktop, but does need about 300 GB of free disk.

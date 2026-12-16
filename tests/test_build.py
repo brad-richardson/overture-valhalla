@@ -3,6 +3,7 @@ import math
 import pytest
 from conftest import parquet, point, road, tsv, when
 
+from overture_valhalla import loader
 from overture_valhalla.graph import TURNING
 from overture_valhalla.loader import SchemaError, build
 from overture_valhalla.points import ALL, BOLLARD, GATE, MOTORWAY_JUNCTION, read
@@ -411,13 +412,16 @@ def test_batches_in_parallel_give_the_same_network(project, monkeypatch):
     ]
     rows[0]["prohibited_transitions"] = [ban(("c1", "s1"), ("c2", "s2"), ("c3", "s3"))]
     whole = result(project, *rows)
-    chain = [ends(whole)[w["way_id"]] for w in ways(whole)]
     restrictions = len(table(whole, "restrictions"))
     monkeypatch.setattr("overture_valhalla.loader.PART", 2)
     split = result(project, *rows)
     assert len(list(split.glob("ways.*.tsv"))) == 4
-    assert [w["segment_id"] for w in ways(split)] == [f"s{i}" for i in range(7)]
-    assert [ends(split)[w["way_id"]] for w in ways(split)] == chain
+
+    def by_segment(out):  # a connector's node id is the same however the work is split
+        return {w["segment_id"]: ends(out)[int(w["way_id"])] for w in ways(out)}
+
+    assert by_segment(split) == by_segment(whole)
+    assert sorted(by_segment(split)) == [f"s{i}" for i in range(7)]
     assert len(table(split, "restrictions")) == restrictions == 1
 
 
@@ -614,3 +618,20 @@ def test_finding_roundabouts_can_be_turned_off(project):
     cfg, out = project(options="infer_roundabouts = false", mine=_ring())
     build(cfg, out)
     assert {w["roundabout"] for w in ways(out)} == {"0"}
+
+
+def test_connectors_that_hash_the_same_are_hashed_again(project, monkeypatch):
+    monkeypatch.setattr(loader, "CONNECTOR_NODES", 4)  # 4 connectors in 4 ids: most seeds collide
+    out = result(
+        project,
+        road("ground", LINE, ENDS),
+        road("bridge", [(0.001, -0.001), (0.001, 0), (0.001, 0.001)], [("c", 0.0), ("d", 1.0)]),
+    )
+    ids = {n["node_id"] for n in table(out, "waynodes") if n["intersection"] == "1"}
+    assert sorted(int(i) for i in ids) == [1, 2, 3, 4]
+
+
+def test_connectors_that_cannot_have_their_own_ids_stop_the_build(project, monkeypatch):
+    monkeypatch.setattr(loader, "CONNECTOR_NODES", 1)
+    with pytest.raises(RuntimeError, match="same node id"):
+        result(project, road("ground", LINE, ENDS))
