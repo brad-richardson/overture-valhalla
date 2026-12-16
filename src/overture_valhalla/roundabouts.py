@@ -32,67 +32,118 @@ NOT_FOR_CARS = ("footway", "cycleway", "steps", "path", "pedestrian", "bridleway
 def find(con, drive_on_right: bool) -> set[str]:
     """Ids of the segments in the `segments` table that make up roundabouts."""
     con.execute(
-        f"""CREATE OR REPLACE TEMP TABLE car_roads AS
-            SELECT id, subclass, connectors, geometry, access_restrictions FROM segments
-            WHERE subtype = 'road' AND class NOT IN {NOT_FOR_CARS}"""
+        f"""CREATE OR REPLACE TEMP VIEW car_roads AS
+            SELECT * FROM segments WHERE subtype = 'road' AND class NOT IN {NOT_FOR_CARS}"""
     )
-    meets = dict(
-        con.execute(
-            """SELECT c.connector_id, count(*) FROM
-               (SELECT unnest(connectors) AS c FROM car_roads) GROUP BY 1"""
-        ).fetchall()
-    )
-    # One way for everyone, which is how the conversion from OSM writes oneway=yes and -1.
-    rows = con.execute(
-        """WITH ruled AS (
-             SELECT id, subclass, connectors, geometry, list_filter(access_restrictions,
+    # One way for everyone, which is how the conversion from OSM writes oneway=yes and -1. Only
+    # what it takes to find the possible loops: the end connectors, the points at each end, and a
+    # length no longer than the real one. Most are left out before their shape is read.
+    kx = "111320 * cos(radians(greatest(abs(ST_YMin(geometry)), abs(ST_YMax(geometry)))))"
+    end_points = ", ".join(f"ST_X(ST_PointN(geometry, {i})), ST_Y(ST_PointN(geometry, {i}))"
+                     for i in ("1", "2", "ST_NPoints(geometry)::INT - 1", "ST_NPoints(geometry)::INT"))  # fmt: skip
+    con.execute(
+        f"""CREATE OR REPLACE TEMP TABLE one_way AS
+            WITH ruled AS (
+             SELECT id, list_transform(list_sort(list_transform(connectors,
+                      lambda c: {{'at': c.at, 'id': c.connector_id}})), lambda c: c.id) AS ends,
+                    [{end_points}] AS points, ST_Length(geometry) * least(110540, {kx}) AS shortest,
+                    list_filter(access_restrictions,
                lambda r: r.access_type = 'denied' AND r.between IS NULL
                  AND r."when".heading IS NOT NULL AND r."when".mode IS NULL
                  AND r."when".vehicle IS NULL AND r."when"."using" IS NULL
                  AND r."when".recognized IS NULL AND r."when".during IS NULL) AS one_way
-             FROM car_roads WHERE len(connectors) >= 2)
-           SELECT id, subclass, connectors, one_way[1]."when".heading,
-                  ST_AsText(ST_Force2D(geometry))
-           FROM ruled WHERE len(one_way) = 1"""
+             FROM car_roads WHERE len(connectors) >= 2 AND ST_NPoints(geometry) >= 2
+               AND coalesce(subclass, '') NOT IN {NOT_THROUGH})
+           SELECT id, ends, one_way[1]."when".heading = 'forward' AS backward, points
+           FROM ruled WHERE len(one_way) = 1 AND shortest <= {LONGEST_M}"""
+    )
+    # Each one's first connector, last connector, and two points at each end, the way it goes.
+    links = {}
+    for sid, connectors, backward, (x1, y1, x2, y2, x3, y3, x4, y4) in con.execute(
+        "FROM one_way"
+    ).fetchall():
+        ends = [(x1, y1), (x2, y2), (x3, y3), (x4, y4)]
+        a, b = connectors[0], connectors[-1]
+        links[sid] = (b, a, ends[::-1]) if backward else (a, b, ends)
+    starting = defaultdict(list)
+    for sid, (a, _, _) in links.items():
+        starting[a].append(sid)
+    # The roads each one may go on to without a sharp bend.
+    nexts = {sid: [after for after in starting[b]
+                   if abs(_bend(*_metres(p[2], p[3], links[after][2][1]))) <= SHARPEST]
+             for sid, (_, b, p) in links.items()}  # fmt: skip
+    kept = sorted(_on_loops(nexts))
+
+    con.execute("CREATE OR REPLACE TEMP TABLE kept AS SELECT unnest(?::VARCHAR[]) AS id", [kept])
+    rows = con.execute(
+        """SELECT id, ends, backward, ST_AsText(ST_Force2D(geometry))
+           FROM one_way JOIN kept USING (id) JOIN segments USING (id)"""
     ).fetchall()
-    con.execute("DROP TABLE car_roads")
+    meets = dict(
+        con.execute(
+            """WITH wanted AS (SELECT DISTINCT unnest(ends) AS c FROM one_way JOIN kept USING (id))
+               SELECT c.connector_id, count(*) FROM (SELECT unnest(connectors) AS c FROM car_roads)
+               WHERE c.connector_id IN (FROM wanted) GROUP BY 1"""
+        ).fetchall()
+    )
+    for table in ("kept", "one_way"):
+        con.execute(f"DROP TABLE {table}")
+    con.execute("DROP VIEW car_roads")
 
     edges: dict[str, tuple[str, str, list[tuple[float, float]], float]] = {}
-    starting: dict[str, list[str]] = defaultdict(list)
-    ends: dict[str, list[str]] = {}
-    avoid = set()
-    for sid, subclass, connectors, denied, wkt in rows:
+    on_loop: dict[str, list[str]] = {}
+    for sid, connectors, backward, wkt in rows:
         line = _points(wkt)
-        connectors = [c["connector_id"] for c in sorted(connectors, key=lambda c: c["at"])]
-        start, end = connectors[0], connectors[-1]
-        if denied == "forward":
-            line, start, end = line[::-1], end, start
-        edges[sid] = (start, end, line, _length(line))
-        starting[start].append(sid)
-        ends[sid] = connectors
-        if subclass in NOT_THROUGH:
-            avoid.add(sid)
-
+        if backward:
+            line = line[::-1]
+        edges[sid] = (links[sid][0], links[sid][1], line, _length(line))
+        on_loop[sid] = connectors
     found: set[str] = set()
-    for first in edges:
-        if first in found or first in avoid:
+    for first in kept:
+        if first in found:
             continue
         stack = [(first, [first], edges[first][3])]
         while stack:
             sid, path, meters = stack.pop()
             if edges[sid][1] == edges[first][0]:
-                if _is_roundabout(path, meters, edges, ends, meets, drive_on_right):
+                if _is_roundabout(path, meters, edges, on_loop, meets, drive_on_right):
                     found.update(path)
                     break
                 continue
-            line = edges[sid][2]
-            for after in starting[edges[sid][1]]:
+            for after in nexts[sid]:
+                if after not in edges:
+                    continue
                 more = meters + edges[after][3]
-                if (after not in path and after not in avoid and more <= LONGEST_M
-                        and len(path) < MOST_SEGMENTS
-                        and abs(_bend(*_metres(line[-2], line[-1], edges[after][2][1]))) <= SHARPEST):  # fmt: skip
+                if after not in path and more <= LONGEST_M and len(path) < MOST_SEGMENTS:
                     stack.append((after, [*path, after], more))
     return found
+
+
+def _on_loops(nexts: dict[str, list[str]]) -> set[str]:
+    """The segments that may be on a loop, given the ones each may go on to: leave out, over and
+    over, those that nothing left leads into or out of."""
+    before = defaultdict(list)
+    for sid, afters in nexts.items():
+        for after in afters:
+            before[after].append(sid)
+    ins = {sid: len(before[sid]) for sid in nexts}
+    outs = {sid: len(afters) for sid, afters in nexts.items()}
+    left = set(nexts)
+    stack = [sid for sid in nexts if not ins[sid] or not outs[sid]]
+    while stack:
+        sid = stack.pop()
+        if sid not in left:
+            continue
+        left.discard(sid)
+        for after in nexts[sid]:
+            ins[after] -= 1
+            if not ins[after]:
+                stack.append(after)
+        for earlier in before[sid]:
+            outs[earlier] -= 1
+            if not outs[earlier]:
+                stack.append(earlier)
+    return left
 
 
 def _is_roundabout(path, meters, edges, ends, meets, drive_on_right) -> bool:

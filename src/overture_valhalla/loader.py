@@ -21,6 +21,9 @@ from .schema import REQUIRED, USED, columns, problem
 PART = 100_000  # segments flattened by one process at a time
 BATCH = 5_000
 MAX_WAY_ID = 2**32  # Valhalla keeps way ids in 32 bits in places
+# Node ids: a connector's is a hash of its id, from 1 to CONNECTOR_NODES. Vertices that become nodes
+# count up from above that, 2**40 for each part. Both stay below 2**63, leaving Valhalla room above.
+CONNECTOR_NODES = 2**62
 TYPES = ("segment", "overlay", "infrastructure", "division_area", "division")
 FIXED = ("geometry", "connectors", "subtype")  # what an overlay cannot change
 # Checked in SQL, the first two because nearly every row has its own value.
@@ -373,17 +376,34 @@ def _overlay(con, sources: list[dict]) -> dict[str, int]:
     return counts
 
 
-def _export(con, work: Path, found: set[str]) -> tuple[int, int]:
-    """Write segments to parquet files of PART rows each, with numbered connectors, and those
-    `found` to be roundabouts marked.
+def _node_ids(con) -> None:
+    """Define node_of(connector_id), a node id for each connector without numbering them all.
 
-    Returns the number of files and of connectors.
+    Two connectors may hash the same. If any do, hash again with another seed.
+    """
+    for seed in range(100):
+        # The hash's low bits are its weakest, so drop those. Another seed hashes another string.
+        key = "c" if seed == 0 else f"c || '#{seed}'"
+        con.execute(f"""CREATE OR REPLACE MACRO node_of(c) AS
+                        (hash({key}) >> 2) % {CONNECTOR_NODES} + 1""")
+        same = con.execute(
+            """SELECT count(*) FROM (
+                 SELECT node_of(c.connector_id) FROM (SELECT unnest(connectors) AS c FROM segments)
+                 GROUP BY 1 HAVING min(c.connector_id) <> max(c.connector_id))"""
+        ).fetchone()[0]
+        if not same:
+            return
+    raise RuntimeError("connectors keep hashing to the same node id")
+
+
+def _export(con, work: Path, found: set[str]) -> int:
+    """Write segments to parquet files of PART rows each, with node ids for their connectors, and
+    those `found` to be roundabouts marked.
+
+    Returns the number of files.
     """
     con.execute("CREATE TABLE roundabouts AS SELECT unnest(?::VARCHAR[]) AS id", [sorted(found)])
-    con.execute(
-        """CREATE TABLE nodes AS SELECT connector_id, row_number() OVER (ORDER BY connector_id) AS id
-           FROM (SELECT DISTINCT unnest(connectors).connector_id AS connector_id FROM segments)"""
-    )
+    _node_ids(con)
     # Turn restrictions and signs need to find the ways of the segments they mention.
     con.execute(
         """CREATE TABLE referenced AS
@@ -402,41 +422,40 @@ def _export(con, work: Path, found: set[str]) -> tuple[int, int]:
            JOIN points USING (x, y) GROUP BY id"""
     )
     total = con.execute("SELECT count(*) FROM segments").fetchone()[0]
+    parts = -(-total // PART)
+    # Parts by hash, not by order: sorting every segment with all its columns took longer than the
+    # rest of this. Each part is sorted when it is read.
     con.execute(
         f"""COPY (
-              WITH numbered AS (
-                SELECT s.id, list(n.id ORDER BY s.pos) AS nodes FROM (
-                  SELECT id, unnest(connectors).connector_id AS connector_id,
-                         generate_subscripts(connectors, 1) AS pos FROM segments) s
-                JOIN nodes n USING (connector_id) GROUP BY s.id)
-              SELECT s.* EXCLUDE (geometry), ST_AsWKB(ST_Force2D(geometry))::BLOB AS wkb, nodes,
-                     points,
+              SELECT s.* EXCLUDE (geometry), ST_AsWKB(ST_Force2D(geometry))::BLOB AS wkb,
+                     list_transform(connectors, lambda c: node_of(c.connector_id)) AS nodes, points,
                      s.id IN (SELECT id FROM referenced WHERE id IS NOT NULL) AS referenced,
                      s.id IN (SELECT id FROM roundabouts) AS roundabout,
-                     row_number() OVER (ORDER BY rank, s.id) - 1 AS pos, pos // {PART} AS part
-              FROM segments s JOIN numbered USING (id) LEFT JOIN placed USING (id))
+                     hash(s.id) % {parts} AS part
+              FROM segments s LEFT JOIN placed USING (id))
             TO {_quote(work / "parts")} (FORMAT parquet, PARTITION_BY (part))"""
     )
-    nodes = con.execute("SELECT count(*) FROM nodes").fetchone()[0]
-    return -(-total // PART), nodes
+    return parts
 
 
 def _rows(path: Path) -> Iterator[dict]:
+    if not path.exists():  # a part the hash gave no segments
+        return
     with duckdb.connect(config={"threads": 1}) as con:
         con.execute("SET enable_progress_bar = false")
-        cur = con.execute(f"SELECT * FROM read_parquet({_quote(path / '*.parquet')}) ORDER BY pos")
+        cur = con.execute(
+            f"SELECT * FROM read_parquet({_quote(path / '*.parquet')}) ORDER BY rank, id"
+        )
         keys = [d[0] for d in cur.description]
         while batch := cur.fetchmany(BATCH):
             for row in batch:
                 yield dict(zip(keys, row))
 
 
-def _flatten_part(
-    part: int, parts: int, nodes: int, work: Path, out: Path, options: Options
-) -> Batch:
+def _flatten_part(part: int, parts: int, work: Path, out: Path, options: Options) -> Batch:
     """Each part has its own range of way and node ids, so parts do not have to wait."""
     first_way = part * (MAX_WAY_ID // parts) + 1
-    first_node = nodes + part * 2**40 + 1
+    first_node = CONNECTOR_NODES + part * 2**40 + 1
     rows = _rows(work / "parts" / f"part={part}")
     return flatten(rows, out, part, first_way, first_node, options)
 
@@ -445,8 +464,7 @@ def _connector_ids(con, batches: list[Batch]):
     """A lookup from connector id to node id, for the connectors turn restrictions mention."""
     wanted = {s["connector_id"] for b in batches for *_, t in b.transitions for s in t["sequence"]}
     found = con.execute(
-        "SELECT connector_id, id FROM nodes WHERE connector_id IN (SELECT unnest(?::VARCHAR[]))",
-        [sorted(wanted)],
+        "SELECT c, node_of(c) FROM (SELECT unnest(?::VARCHAR[]) AS c)", [sorted(wanted)]
     ).fetchall()
     return dict(found).__getitem__
 
@@ -538,11 +556,11 @@ def _build(config, sources, base: Path, options: Options, work: Path, out: Path)
     con.execute("DELETE FROM segments WHERE subtype = 'rail'")
     found = roundabouts.find(con, options.drive_on_right) if options.roundabouts else set()
     lap("find roundabouts")
-    parts, nodes = _export(con, work, found)
+    parts = _export(con, work, found)
     con.execute("DROP TABLE segments")
-    lap("number connectors and place points")
+    lap("give connectors node ids and place points")
 
-    job = partial(_flatten_part, parts=parts, nodes=nodes, work=work, out=out, options=options)
+    job = partial(_flatten_part, parts=parts, work=work, out=out, options=options)
     if parts == 1:
         batches = [job(0)]
     else:
