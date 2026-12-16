@@ -33,12 +33,16 @@ def _build(args) -> int:
     for source, n in result.pop("rows"):
         print(f"  {source:<50}{n:>12,}")
     skipped = result.pop("skipped")
+    seconds = result.pop("seconds")
     for label, value in result.items():
         print(f"{label:<52}{value:>12,}")
     if skipped:
         print(f"segments with something left out (ids in {args.out / 'skipped.parquet'})")
         for reason, n in skipped:
             print(f"  {reason:<50}{n:>12,}")
+    print("seconds")
+    for stage, n in seconds.items():
+        print(f"  {stage:<50}{n:>12,.1f}")
     return 0
 
 

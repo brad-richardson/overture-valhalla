@@ -133,9 +133,10 @@ if a release breaks more than 2% of a city's trips by one mode, or slows more th
 
 ## Results: Massachusetts, Overture 2026-11-18.0
 
-1,813,588 segments become routing tiles in about a minute and a half on a 20-core desktop. On 1,000
-random car trips across the state, the median difference from a Valhalla built from OSM is 0.9% in time
-and 0.0% in distance. This suggests the transform loses little. It does not say which data is better.
+1,820,160 segments become routing tiles in about a minute and a quarter on a 20-core desktop. Of 400
+trips across the state by car, truck, bike and on foot, 386 take the same route in about the same time
+as on a Valhalla built from OSM. This suggests the transform loses little. It does not say which data
+is better.
 [Findings](docs/findings.md) has the other modes, larger areas, and what we learned about the data.
 [Gaps](docs/gaps.md) lists what Overture data can't tell a router, and what this build does about each.
 

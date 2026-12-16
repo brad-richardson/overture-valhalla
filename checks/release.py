@@ -120,7 +120,8 @@ def main() -> int:
     old, new = releases
     image()
     results: dict[str, list[Change]] = {}
-    for city in args.city or regions():
+    checked = [c for c, r in regions().items() if r.get("release_check", True)]
+    for city in args.city or checked:
         print(f"{city}: {old} and {new}", file=sys.stderr, flush=True)
         results[city] = compare(
             built(old, city), built(new, city), read_trips(HERE / "trips" / f"{city}.csv")

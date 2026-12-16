@@ -6,7 +6,9 @@ shape and joins the way ids to way_map.parquet.
 
 from __future__ import annotations
 
+import itertools
 import json
+import math
 import urllib.error
 import urllib.request
 from collections.abc import Callable
@@ -27,6 +29,10 @@ class NoRoute(ValhallaError):
 
 # https://valhalla.github.io/valhalla/api/turn-by-turn/api-reference/#http-status-codes-and-conditions
 NO_ROUTE = {170, 171, 442}
+# trace_attributes refuses a shape over 200 km or 16,000 points unless the server allows more, so a
+# longer route is asked about in pieces this size.
+PIECE_KM = 100
+PIECE_POINTS = 4000
 
 
 def http(url: str) -> Call:
@@ -56,17 +62,55 @@ def ways(call: Call, route: dict, costing: str = "auto") -> list[int]:
     """The way ids a /route response travels, in order."""
     way_ids: list[int] = []
     for leg in route["trip"]["legs"]:
-        trace = call(
-            "trace_attributes",
-            {
-                "encoded_polyline": leg["shape"],
-                "costing": costing,
-                "shape_match": "walk_or_snap",
-                "filters": {"attributes": ["edge.way_id"], "action": "include"},
-            },
-        )
-        way_ids += [edge["way_id"] for edge in trace["edges"]]
+        for piece in _pieces(_decode(leg["shape"])):
+            trace = call(
+                "trace_attributes",
+                {
+                    "shape": [{"lon": x, "lat": y} for x, y in piece],
+                    "costing": costing,
+                    "shape_match": "walk_or_snap",
+                    "filters": {"attributes": ["edge.way_id"], "action": "include"},
+                },
+            )
+            for edge in trace["edges"]:
+                # Pieces share an end, so the way there may come twice.
+                if not way_ids or way_ids[-1] != edge["way_id"]:
+                    way_ids.append(edge["way_id"])
     return way_ids
+
+
+def _decode(shape: str) -> list[tuple[float, float]]:
+    """Valhalla's encoded polyline, 6 decimal places, as (lon, lat) points."""
+    points, value, shift, pair = [], 0, 0, []
+    lat = lon = 0
+    for char in shape:
+        byte = ord(char) - 63
+        value |= (byte & 0x1F) << shift
+        shift += 5
+        if byte >= 0x20:
+            continue
+        pair.append(~(value >> 1) if value & 1 else value >> 1)
+        value = shift = 0
+        if len(pair) == 2:
+            lat, lon = lat + pair[0], lon + pair[1]
+            points.append((lon / 1e6, lat / 1e6))
+            pair = []
+    return points
+
+
+def _pieces(points: list[tuple[float, float]]) -> list[list[tuple[float, float]]]:
+    """Cut a line into pieces of at most PIECE_KM and PIECE_POINTS, each starting where the last
+    ended."""
+    pieces, piece, km = [], points[:1], 0.0
+    for a, b in itertools.pairwise(points):
+        step = 6371 * math.hypot(math.radians(b[0] - a[0]) * math.cos(math.radians(a[1])),
+                                 math.radians(b[1] - a[1]))  # fmt: skip
+        if len(piece) > 1 and (km + step > PIECE_KM or len(piece) >= PIECE_POINTS):
+            pieces.append(piece)
+            piece, km = [a], 0.0
+        piece.append(b)
+        km += step
+    return [*pieces, piece]
 
 
 def segments(call: Call, way_map: Path, route: dict, costing: str = "auto") -> list[dict]:

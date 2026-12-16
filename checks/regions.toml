@@ -19,3 +19,12 @@ driving_side = "right"
 [nairobi]
 bbox = [36.68, -1.40, 36.98, -1.18]
 driving_side = "left"
+
+# A whole state, to see how the build scales and to make long trips across many tiles. Left out of
+# the release check unless asked for with --city.
+[massachusetts]
+bbox = [-73.55, 41.20, -69.85, 42.90]
+driving_side = "right"
+release_check = false
+# mode = [trips, shortest and longest straight line in km]
+trips = { auto = [200, 10, 200], truck = [60, 10, 200], bicycle = [70, 2, 30], pedestrian = [70, 0.5, 5] }

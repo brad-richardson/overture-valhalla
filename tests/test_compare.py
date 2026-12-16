@@ -1,3 +1,4 @@
+import itertools
 import shutil
 import tomllib
 from pathlib import Path
@@ -5,6 +6,7 @@ from pathlib import Path
 import pytest
 from conftest import deny, road
 
+from overture_valhalla import lookup
 from overture_valhalla.compare import (
     BROKEN,
     BUILDER,
@@ -159,3 +161,36 @@ def test_trips_on_two_builds(builds, image):
     assert (drive.kind, drive.new) == (BROKEN, None)
     assert ("west", ("no longer in the data",)) in drive.causes
     assert [c.kind for c in compare(new, old, trips)] == [REPAIRED, REPAIRED]
+
+
+def _encode(points):
+    """The inverse of Valhalla's polyline6, for the test below."""
+    out, last = [], (0, 0)
+    for lon, lat in points:
+        now = (round(lat * 1e6), round(lon * 1e6))
+        for d in (now[0] - last[0], now[1] - last[1]):
+            v = ~(d << 1) if d < 0 else d << 1
+            while v >= 0x20:
+                out.append(chr((0x20 | (v & 0x1F)) + 63))
+                v >>= 5
+            out.append(chr(v + 63))
+        last = now
+    return "".join(out)
+
+
+def test_a_long_route_is_traced_in_pieces():
+    # Points about 1.1 km apart along the equator, 270 km in all.
+    line = [(round(i * 0.01, 2), 0.0) for i in range(244)]
+    assert lookup._decode(_encode(line)) == line
+    pieces = lookup._pieces(line)
+    assert [len(p) for p in pieces] == [90, 90, 66]  # 89 steps of 1.11 km fit in 100 km
+    assert all(a[-1] == b[0] for a, b in itertools.pairwise(pieces))
+    asked = []
+
+    def call(action, body):
+        asked.append(len(body["shape"]))
+        return {"edges": [{"way_id": 7}, {"way_id": len(asked)}]}
+
+    route = {"trip": {"legs": [{"shape": _encode(line)}]}}
+    assert lookup.ways(call, route) == [7, 1, 7, 2, 7, 3]
+    assert asked == [90, 90, 66]

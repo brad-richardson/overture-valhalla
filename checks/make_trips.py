@@ -1,6 +1,7 @@
 """Choose the trips the release check makes. Run once: the trips must stay the same to be comparable.
 
-    uv run python checks/make_trips.py 2026-10-21.0
+    uv run python checks/make_trips.py 2026-10-21.0               # every city
+    uv run python checks/make_trips.py 2026-10-21.0 massachusetts
 
 Each trip starts and ends on roads its mode can use, picked at random, and was possible on the
 release it was chosen from.
@@ -17,7 +18,7 @@ from release import HERE, built, image, regions
 
 from overture_valhalla.compare import BIT, Trip, serve, travel
 
-# mode: trips per city, shortest and longest straight line in km
+# mode: trips per city, shortest and longest straight line in km. regions.toml can say otherwise.
 WANTED = {
     "auto": (200, 2, 15),
     "truck": (60, 3, 15),
@@ -46,13 +47,14 @@ def candidates(out: Path, mode: str) -> list[tuple[float, float]]:
     ).fetchall()
 
 
-def main(release: str) -> None:
+def main(release: str, cities: list[str]) -> None:
     image()
-    for city in regions():
+    for city in cities or regions():
+        wanted = {m: tuple(v) for m, v in regions()[city].get("trips", WANTED).items()}
         out = built(release, city)
         rng = random.Random(city)
         trips: list[Trip] = []
-        for mode, (n, low, high) in WANTED.items():
+        for mode, (n, low, high) in wanted.items():
             places = candidates(out, mode)
             picked = 0
             while picked < n * 1.5:  # some will not be possible
@@ -63,7 +65,7 @@ def main(release: str) -> None:
         with serve(out) as call:
             made = travel(call, out / "way_map.parquet", trips)
         kept = []
-        for mode, (n, *_) in WANTED.items():
+        for mode, (n, *_) in wanted.items():
             possible = [t for t in trips if t.mode == mode and made[t.id]]
             print(city, mode, f"{len(possible)} of {sum(t.mode == mode for t in trips)} possible")
             kept += [t._replace(id=f"{city}-{mode}-{i + 1}") for i, t in enumerate(possible[:n])]
@@ -76,4 +78,4 @@ def main(release: str) -> None:
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    main(sys.argv[1], sys.argv[2:])
