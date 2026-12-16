@@ -13,11 +13,12 @@ import argparse
 import math
 import sys
 import tomllib
+from functools import partial
 from pathlib import Path
 from typing import NamedTuple
 
 import duckdb
-from release import WORK, built, image, newest
+from release import WORK, built, image, newest, regions
 
 from overture_valhalla.compare import serve, serve_osm
 from overture_valhalla.lookup import Call, NoRoute
@@ -131,7 +132,8 @@ def main() -> int:
         builds = [("Overture", serve, folder)]
         pbf = OSM / f"{city}.osm.pbf"
         if args.osm and pbf.exists():
-            builds.append(("OSM", serve_osm, pbf))
+            right = regions()[city]["driving_side"] == "right"
+            builds.append(("OSM", partial(serve_osm, drive_on_right=right), pbf))
         elif args.osm:
             print(f"{city}: no {pbf}, so no OSM comparison", file=sys.stderr)
         for label, start, what in builds:

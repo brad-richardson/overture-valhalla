@@ -84,22 +84,31 @@ def serve(built: Path) -> Iterator[Call]:
         yield call
 
 
-# The same settings as docker/build_tiles.sh, so the two builds differ only in their data.
+# The same settings as docker/build_tiles.sh, so the two builds differ only in their data. Valhalla
+# takes the driving side only from an admin database, so where traffic keeps left, one is built from
+# the boundaries in the OSM file. Its country rules for who may use what are left off, as here.
 _OSM = """mkdir -p /tiles/graph
-valhalla_build_config --mjolnir-tile-dir /tiles/graph --mjolnir-tile-extract '' \
-  --mjolnir-traffic-extract '' --mjolnir-admin '' --mjolnir-timezone '' \
+valhalla_build_config --mjolnir-tile-dir /tiles/graph --mjolnir-tile-extract '' \\
+  --mjolnir-traffic-extract '' --mjolnir-admin {admin} --mjolnir-timezone '' \\
+  --mjolnir-data-processing-apply-country-overrides False \\
   --mjolnir-concurrency "$(nproc)" > /tiles/valhalla.json
-valhalla_build_tiles -c /tiles/valhalla.json /osm.pbf"""
+{admins}valhalla_build_tiles -c /tiles/valhalla.json /osm.pbf"""
 
 
 @contextmanager
-def serve_osm(pbf: Path) -> Iterator[Call]:
+def serve_osm(pbf: Path, drive_on_right: bool = True) -> Iterator[Call]:
     """Make tiles with Valhalla's own build from an OSM file, and run Valhalla on them until done.
 
     For comparison only: this is how Valhalla is usually built, which Overture data should match.
+    Where traffic keeps left, the file needs the country's boundary, complete.
     """
     name = f"overture-valhalla-compare-{uuid.uuid4().hex[:8]}"
-    make = ["-v", f"{pbf.resolve()}:/osm.pbf:ro", "--entrypoint", "bash", STOCK, "-c", _OSM]
+    if drive_on_right:
+        script = _OSM.format(admin="''", admins="")
+    else:
+        script = _OSM.format(admin="/tiles/admin.sqlite",
+                             admins="valhalla_build_admins -c /tiles/valhalla.json /osm.pbf\n")  # fmt: skip
+    make = ["-v", f"{pbf.resolve()}:/osm.pbf:ro", "--entrypoint", "bash", STOCK, "-c", script]
     with _service(name, make) as call:
         yield call
 

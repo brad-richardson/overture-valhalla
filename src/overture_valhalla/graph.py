@@ -57,7 +57,7 @@ CLASSES = {
     "residential": (6, ROAD, 35, EVERYONE, 0),
     "living_street": (7, LIVING_STREET, 25, EVERYONE, 0),
     "service": (7, SERVICE, 25, EVERYONE, 0),
-    "track": (7, TRACK, 5, EVERYONE, 4),
+    "track": (7, TRACK, 15, EVERYONE, 4),
     "pedestrian": (7, PEDESTRIAN, 25, FOOT, 3),
     "footway": (7, FOOTWAY, 25, FOOT, 3),
     "steps": (7, STEPS, 25, FOOT | BIKE, 1),
