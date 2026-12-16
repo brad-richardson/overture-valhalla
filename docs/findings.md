@@ -135,29 +135,34 @@ and loses timed speed limits. A version counts as supported once `tests/test_til
 
 ## Scale
 
-Measured on one desktop with 20 cores and 62 GB of memory. "Texas" is a box around the state that
-includes parts of its neighbors. These runs had no infrastructure points. With them, and with
-roundabouts and admin areas, Massachusetts took 27 s for the transform and 46 s for Valhalla's stages,
-on a machine busy with other work. `overture-valhalla build` prints how long each stage took.
+Measured on one desktop with 20 cores and 62 GB of memory, busy with other work, on release
+2026-11-18.0 with infrastructure points, roundabouts and admin areas. "Texas" is a box around the
+state that includes parts of its neighbors. `overture-valhalla build` prints how long each stage took.
 
 | | Massachusetts | Texas | Lower 48 states (estimate) |
 |---|---|---|---|
-| Segments | 1.87 million | 7.07 million | 58 million |
+| Segments | 1.87 million | 7.13 million | 58 million |
 | Input file | 0.5 GB | 1.8 GB | 15 GB |
-| Transform | 13 s | 47 s | 10 to 35 min |
-| Valhalla's stages | 40 s | 3 min | 25 to 30 min |
-| Memory, transform | 13 GB | 23 GB, or 9 GB if limited | whatever DuckDB is given |
+| Transform | 27 s | 68 s | 10 to 35 min |
+| Valhalla's stages, with our writer | 46 s | 2 min | 20 to 30 min |
+| Memory, transform | 13 GB | 28 GB, or 9 GB if limited | whatever DuckDB is given |
 | Memory, Valhalla's stages | 4 GB | 16 GB, or 5 GB with 4 threads | about 1 GB per thread |
 | Scratch disk, transform | 2 GB | 8 GB, or 30 GB with memory limited | 65 to 250 GB |
 | Scratch disk, Valhalla's stages | 4 GB | 12 GB | 100 GB |
-| Finished tiles | 0.6 GB | 2.2 GB | 18 GB |
+| Finished tiles | 0.65 GB | 2.3 GB | 18 GB |
+
+Every stage grows about in line with the number of segments: from Massachusetts to Texas, 3.8 times
+the segments took 2.2 to 3.6 times as long in each stage. Making ways and nodes takes longest (26 s
+for Texas), then finding roundabouts (15 s) and numbering connectors (13 s). Memory peaks while
+numbering connectors, when DuckDB uses what it is allowed: about 80% of the machine unless limited.
 
 The estimate multiplies Texas by the number of segments and has not been tested. It suggests that a
 country needs no more than a desktop, but does need about 300 GB of free disk.
 
 To use less memory, add `setup = ["SET memory_limit = '8GB'"]` to the config for the transform, and
 run `THREADS=4 docker compose up -d` for the tiles. With those limits Texas took 4 minutes instead of
-47 seconds to transform, and Valhalla's stages about 20 seconds longer.
+47 seconds to transform (both before points and roundabouts were added), and Valhalla's stages about
+20 seconds longer.
 
 ## Not handled yet
 
