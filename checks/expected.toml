@@ -1,0 +1,104 @@
+# Trips with a known right answer. Each one travels along part of a single segment, from one
+# fraction of its length to another; going from a higher fraction to a lower one is against the
+# segment's direction. `expect` says whether the trip should stay on the segment ("use") or must
+# find another way ("avoid").
+#
+# `options` go to Valhalla as costing options for the mode, for example a truck's height in meters.
+# `issue` names a known problem in Overture's data or schema that the case is about: a link, or a
+# few words where there is nothing to link to yet. A case with one may fail without failing the run.
+#
+# Run them with: uv run python checks/expected.py
+
+[[case]]
+name = "Cars keep to the direction of a one-way street"
+city = "boston"
+mode = "auto"
+segment = "7290f470-180c-4573-ab93-4444acbad9b4"  # Taylor Street, oneway=yes
+along = [0.9, 0.1]
+expect = "avoid"
+
+[[case]]
+name = "Cars drive a one-way street the right way"
+city = "boston"
+mode = "auto"
+segment = "7290f470-180c-4573-ab93-4444acbad9b4"
+along = [0.1, 0.9]
+expect = "use"
+
+[[case]]
+name = "People walk both ways on a one-way street"
+city = "boston"
+mode = "pedestrian"
+segment = "7290f470-180c-4573-ab93-4444acbad9b4"
+along = [0.9, 0.1]
+expect = "use"
+issue = "https://github.com/OvertureMaps/tf-data-platform/issues/6746"
+
+[[case]]
+name = "Trucks for local delivery still keep to the direction of a one-way street"
+city = "boston"
+mode = "truck"
+segment = "ff6f6a94-3efc-4391-ad39-de55551634df"  # Mount Vernon Street, oneway=yes, hgv=destination
+along = [0.9, 0.1]
+expect = "avoid"
+issue = "https://github.com/OvertureMaps/tf-data-platform/issues/6746"
+
+[[case]]
+name = "Trucks for local delivery may use a street closed to through trucks"
+city = "boston"
+mode = "truck"
+segment = "ff6f6a94-3efc-4391-ad39-de55551634df"
+along = [0.1, 0.9]
+expect = "use"
+
+[[case]]
+name = "Cars may use Storrow Drive"
+city = "boston"
+mode = "auto"
+segment = "d83b4c4e-119f-4a30-97ad-84db9ce9c7c4"  # Storrow Drive, hgv=no
+along = [0.1, 0.45]
+expect = "use"
+
+[[case]]
+name = "Trucks keep off Storrow Drive"
+city = "boston"
+mode = "truck"
+segment = "d83b4c4e-119f-4a30-97ad-84db9ce9c7c4"
+along = [0.1, 0.45]
+expect = "avoid"
+
+[[case]]
+name = "Low trucks fit under a low bridge"
+city = "boston"
+mode = "truck"
+segment = "4896329c-0729-4c85-8ec8-41cd3d789951"  # Webster Street, maxheight 11 ft on part of it
+along = [0.5, 0.98]
+options = { height = 3.0 }
+expect = "use"
+
+[[case]]
+name = "Tall trucks go around a low bridge"
+city = "boston"
+mode = "truck"
+segment = "4896329c-0729-4c85-8ec8-41cd3d789951"
+along = [0.5, 0.98]
+options = { height = 4.0 }
+expect = "avoid"
+
+[[case]]
+name = "Bikes ride both ways where a one-way street allows them to"
+city = "boston"
+mode = "bicycle"
+segment = "6b46167a-1468-423b-b1d2-588368968d4c"  # Marshall Street, oneway=yes, oneway:bicycle=no
+along = [0.9, 0.1]
+expect = "use"
+issue = "https://github.com/OvertureMaps/tf-data-platform/issues/6746"
+
+[[case]]
+name = "Bikes may be walked along a path that says to dismount"
+city = "boston"
+mode = "bicycle"
+segment = "841d1bf9-a718-4e83-8a4c-8677abe7d284"  # footway, bicycle=dismount
+along = [0.15, 0.85]
+expect = "use"
+issue = "The schema has no way to say bicycle=dismount"
