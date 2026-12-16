@@ -78,10 +78,36 @@ def _docker(*args: str | Path) -> str:
 def serve(built: Path) -> Iterator[Call]:
     """Make tiles from the files `build` wrote, and run Valhalla on them until done."""
     name = f"overture-valhalla-compare-{uuid.uuid4().hex[:8]}"
+    # Trips are made without a time of day, so rules about one do not need time zones.
+    make = ["-e", "TIMEZONES=0", "-v", f"{built.resolve()}:/load:ro", BUILDER]
+    with _service(name, make) as call:
+        yield call
+
+
+# The same settings as docker/build_tiles.sh, so the two builds differ only in their data.
+_OSM = """mkdir -p /tiles/graph
+valhalla_build_config --mjolnir-tile-dir /tiles/graph --mjolnir-tile-extract '' \
+  --mjolnir-traffic-extract '' --mjolnir-admin '' --mjolnir-timezone '' \
+  --mjolnir-concurrency "$(nproc)" > /tiles/valhalla.json
+valhalla_build_tiles -c /tiles/valhalla.json /osm.pbf"""
+
+
+@contextmanager
+def serve_osm(pbf: Path) -> Iterator[Call]:
+    """Make tiles with Valhalla's own build from an OSM file, and run Valhalla on them until done.
+
+    For comparison only: this is how Valhalla is usually built, which Overture data should match.
+    """
+    name = f"overture-valhalla-compare-{uuid.uuid4().hex[:8]}"
+    make = ["-v", f"{pbf.resolve()}:/osm.pbf:ro", "--entrypoint", "bash", STOCK, "-c", _OSM]
+    with _service(name, make) as call:
+        yield call
+
+
+@contextmanager
+def _service(name: str, make: list[str]) -> Iterator[Call]:
     try:
-        # Trips are made without a time of day, so rules about one do not need time zones.
-        _docker("run", "--rm", "--name", name, "-e", "TIMEZONES=0", "-v",
-                f"{built.resolve()}:/load:ro", "-v", f"{name}:/tiles", BUILDER)  # fmt: skip
+        _docker("run", "--rm", "--name", name, "-v", f"{name}:/tiles", *make)
         _docker("run", "-d", "--name", name, "-p", "127.0.0.1::8002", "-v", f"{name}:/tiles:ro",
                 "--entrypoint", "valhalla_service", STOCK, "/tiles/valhalla.json",
                 str(os.cpu_count() or 1))  # fmt: skip
