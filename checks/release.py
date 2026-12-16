@@ -46,7 +46,7 @@ def newest() -> list[str]:
 
 
 def fetch(release: str, city: str) -> Path:
-    """Download a city's roads and points, once."""
+    """Download a city's roads, points and the countries and states around them, once."""
     folder = WORK / release / city
     folder.mkdir(parents=True, exist_ok=True)
     west, south, east, north = regions()[city]["bbox"]
@@ -61,13 +61,19 @@ def fetch(release: str, city: str) -> Path:
         ("segments", "*", "theme=transportation/type=segment", "subtype IN ('road', 'water')"),
         ("points", "id, class, names, source_tags, geometry", "theme=base/type=infrastructure",
          "subtype IN ('transportation', 'barrier')"),
+        ("division_areas", "*", "theme=divisions/type=division_area",
+         "subtype IN ('country', 'dependency', 'region')"),
+        # Divisions are points, so find them by the areas above.
+        ("divisions", "id, subtype, country, region, norms", "theme=divisions/type=division",
+         f"id IN (SELECT division_id FROM '{folder / 'division_areas.parquet'}') AND true"),
     ):  # fmt: skip
         path = folder / f"{name}.parquet"
         if not path.exists():
             part = path.with_suffix(".part")
             con.execute(
                 f"""COPY (SELECT {columns} FROM read_parquet('{BUCKET}/{release}/{files}/*')
-                    WHERE {wanted} AND {inside}) TO '{part}' (FORMAT parquet)"""
+                    WHERE {wanted} AND {"true" if name == "divisions" else inside})
+                    TO '{part}' (FORMAT parquet)"""
             )
             part.rename(path)
     return folder
@@ -85,6 +91,14 @@ path = "segments.parquet"
 name = "overture-points"
 type = "infrastructure"
 path = "points.parquet"
+[[source]]
+name = "overture-division-areas"
+type = "division_area"
+path = "division_areas.parquet"
+[[source]]
+name = "overture-divisions"
+type = "division"
+path = "divisions.parquet"
 """
     )
     build(config, folder / "out")

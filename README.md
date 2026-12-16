@@ -62,8 +62,17 @@ The config lists one or more sources, each a GeoParquet `path` or a DuckDB `quer
 | `segment` (default) | whole segments | replaces the segment |
 | `overlay` | `id` and any columns except `geometry`, `connectors` and `subtype` | changes only those columns |
 | `infrastructure` | points: `class`, `geometry` and preferably `source_tags` | replaces the point on the same spot |
+| `division_area` | countries and states: `division_id`, `subtype`, `country`, `geometry`, and `region` for states | replaces the area |
+| `division` | `id` and `norms`, for the side traffic keeps to | replaces the division |
 
 In an overlay, an empty value leaves the segment as it is, and an empty list clears the column.
+
+Countries and states from Overture's divisions theme become Valhalla's admin database, which
+Valhalla's own build makes from OSM boundaries. Every road then has its country and state codes, and
+traffic keeps to the side its country's `division` gives. Valhalla also uses the country for a few
+naming rules. It charges for crossing a border only at a border control point, not where areas meet. `driving_side` is used where
+divisions don't say. Only areas around the roads are kept. Valhalla's
+per-country defaults for who may use which roads are left out, since access comes from the data.
 
 If your columns have other names or another form, say how to get ours with `columns`. Each is the name of
 a column or a DuckDB expression:
@@ -94,7 +103,7 @@ Tried on Boston without Overture's connectors, this made 219,791 where Overture 
 
 | Setting | |
 |---|---|
-| `driving_side` | `"right"` or `"left"`. Required. |
+| `driving_side` | `"right"` or `"left"`. Required. With divisions, used only where they don't say. |
 | `cars_on_ferries` | Default `false`, because Overture does not say which ferries take cars. |
 | `alternate_names` | Default `false`, as in Valhalla. |
 | `infer_roundabouts` | Default `true`. The schema has no way to mark a roundabout, so the build finds them from the shape of the roads. See [gaps](docs/gaps.md#inferred-roundabouts). |

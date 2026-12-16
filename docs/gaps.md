@@ -10,14 +10,15 @@ release 2026-11-18.0 (OSM data up to 2026-10-31) against OSM of 2026-11-30, 400 
 by car, 60 by truck, 70 walking and 70 by bike. Where a gap is described with an example, it's from
 Boston unless it says otherwise. `checks/expected.toml` has a known-answer trip for several of them.
 
-Trips that took the same route on both:
+Trips that took the same route on both, with each build's countries and driving side from its own
+boundaries (Overture's divisions, and OSM's):
 
 | | Car | Truck | Walking | Bike | All |
 |---|---|---|---|---|---|
-| Boston | 191 | 57 | 68 | 58 | 374 |
+| Boston | 193 | 55 | 68 | 57 | 373 |
 | London | 190 | 55 | 70 | 60 | 375 |
-| Zurich | 185 | 53 | 66 | 51 | 355 |
-| São Paulo | 195 | 59 | 68 | 65 | 387 |
+| Zurich | 182 | 52 | 66 | 53 | 353 |
+| São Paulo | 194 | 57 | 68 | 63 | 382 |
 | Nairobi | 185 | 51 | 69 | 68 | 373 |
 
 Bikes differ most everywhere, mostly for the bike lanes and `bicycle=dismount` below: in London,

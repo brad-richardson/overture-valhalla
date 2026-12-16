@@ -48,6 +48,18 @@ road a point belongs to, so we use those on exactly the same spot as a road vert
 | `toll_booth`, `border_control` | same | |
 | `motorway_junction` | exit number | From `ref` in `source_tags`. |
 
+### Divisions
+
+Countries and states from the `divisions` theme, with `type = "division_area"` and `type = "division"`
+in the config. They become Valhalla's admin database.
+
+| Overture | Valhalla | Notes |
+|---|---|---|
+| `division_area` with `subtype` `country` or `dependency` | admin level 2, `iso_code` from `country` | Where a division has a shape that takes in its waters (`is_territorial`), that one is used, as OSM's boundaries do. |
+| `division_area` with `subtype` `region` | admin level 4, `iso_code` from `region` after the `-` | Its parent is the country with the same `country`. |
+| `names` `primary`, and `common` `en` | `name`, `name_en` | |
+| `division` `norms` `driving_side` | `drive_on_right` | A state without one takes its country's. |
+
 ## No equivalent in Valhalla
 
 | Overture | |
@@ -60,7 +72,7 @@ road a point belongs to, so we use those on exactly the same spot as a road vert
 | `width_rules` | Valhalla knows width limits for vehicles, not how wide a road is. |
 | `road_flags` `is_covered` | |
 | `routes` `name`, `symbol`, `wikidata` | Only the number is used in instructions. |
-| `names` translations | They need an admin database that says which languages to use where. Without it, every translation would be read out. |
+| `names` translations | They need an admin database that says which languages to use where. Ours, from Overture's divisions, has no default language for a country. Without one, every translation would be read out. |
 | `access_restrictions` with two `vehicle` conditions at once, or a minimum size | |
 | `access_restrictions` `denied` only for some purposes or people | |
 | A closed road that `during` opens at certain times | Valhalla ignores time rules if a request has no time, so the road would always be open. We keep it closed. |

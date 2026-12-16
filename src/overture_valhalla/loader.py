@@ -13,14 +13,14 @@ from pathlib import Path
 
 import duckdb
 
-from . import points, roundabouts
+from . import admins, points, roundabouts
 from .graph import CLASSES, Batch, Options, connect, flatten
 from .schema import REQUIRED, USED, columns, problem
 
 PART = 100_000  # segments flattened by one process at a time
 BATCH = 5_000
 MAX_WAY_ID = 2**32  # Valhalla keeps way ids in 32 bits in places
-TYPES = ("segment", "overlay", "infrastructure")
+TYPES = ("segment", "overlay", "infrastructure", "division_area", "division")
 FIXED = ("geometry", "connectors", "subtype")  # what an overlay cannot change
 # Checked in SQL, the first two because nearly every row has its own value.
 IN_SQL = ("id", "connectors", "subtype")
@@ -140,6 +140,36 @@ def _load_points(con, rank: int, src: dict, base: Path) -> list[str]:
                 FROM {rel} WHERE class IN ({", ".join(map(_quote, points.CLASSES))})
                 AND ST_GeometryType(geometry)::VARCHAR = 'POINT'"""
         )
+    except duckdb.Error as exc:
+        return [f"{label}: cannot read source: {exc}"]
+    return []
+
+
+def _load_divisions(con, rank: int, src: dict, base: Path) -> list[str]:
+    """Create src_<rank> from Overture's division_area or division rows. Returns the problems found."""
+    label, kind = src["name"], src["type"]
+    if kind == "division_area":
+        need = ("division_id", "subtype", "country", "geometry")
+        known = (*need, "region", "names", "is_territorial")
+    else:
+        need = known = ("id", "norms")
+    try:
+        rel, present = _read(con, src, base, known)
+        if missing := set(need) - set(present):
+            return [f"{label}: missing required column(s): {', '.join(sorted(missing))}"]
+        if kind == "division":
+            select = "id, norms.driving_side::VARCHAR AS driving_side"
+            where = "norms.driving_side IS NOT NULL"
+        else:
+            region = "region" if "region" in present else "NULL"
+            name = 'names."primary"' if "names" in present else "NULL"
+            name_en = "names.common['en']" if "names" in present else "NULL"
+            territorial = "is_territorial" if "is_territorial" in present else "false"
+            select = f"""division_id, subtype, country, {region}::VARCHAR AS region,
+                         {name}::VARCHAR AS name, {name_en}::VARCHAR AS name_en,
+                         {territorial}::BOOLEAN AS is_territorial, geometry"""
+            where = f"subtype IN ({', '.join(map(_quote, admins.LEVELS))})"
+        con.execute(f"CREATE TEMP TABLE src_{rank} AS SELECT {select} FROM {rel} WHERE {where}")
     except duckdb.Error as exc:
         return [f"{label}: cannot read source: {exc}"]
     return []
@@ -447,7 +477,9 @@ def _build(config, sources, base: Path, options: Options, work: Path, out: Path)
 
     errors = []
     for rank, src in enumerate(sources):
-        if src.get("type") in ("infrastructure", "overlay"):
+        if src.get("type") in ("division_area", "division"):
+            errors += _load_divisions(con, rank, src, base)
+        elif src.get("type") in ("infrastructure", "overlay"):
             load = _load_points if src["type"] == "infrastructure" else _load_overlay
             errors += load(con, rank, src, base)
         else:
@@ -476,6 +508,11 @@ def _build(config, sources, base: Path, options: Options, work: Path, out: Path)
     total = con.execute(f"SELECT count(*) FROM ({union})").fetchone()[0]
     kept = con.execute("SELECT count(*) FROM segments").fetchone()[0]
     changed = _overlay(con, sources)
+    out.mkdir(parents=True, exist_ok=True)
+    for old in out.glob("*.tsv"):
+        old.unlink()
+    areas = admins.export(con, out, _ranks(sources, "division_area"), _ranks(sources, "division"),
+                          options.drive_on_right)  # fmt: skip
     for i in range(len(sources)):
         con.execute(f"DROP TABLE src_{i}")
     con.execute(
@@ -484,9 +521,6 @@ def _build(config, sources, base: Path, options: Options, work: Path, out: Path)
     parts, nodes, circles = _export(con, work, options)
     con.execute("DROP TABLE segments")
 
-    out.mkdir(parents=True, exist_ok=True)
-    for old in out.glob("*.tsv"):
-        old.unlink()
     job = partial(_flatten_part, parts=parts, nodes=nodes, work=work, out=out, options=options)
     if parts == 1:
         batches = [job(0)]
@@ -518,4 +552,4 @@ def _build(config, sources, base: Path, options: Options, work: Path, out: Path)
     con.close()
     made = {k: v for s in sources for k, v in s.get("made", {}).items()}
     return {"rows": rows, "skipped": skipped, "replaced": total - kept, **made, **changed, **counts,
-            "segments found to be roundabouts": circles}  # fmt: skip
+            "segments found to be roundabouts": circles, "countries and states": areas}  # fmt: skip
