@@ -13,7 +13,7 @@ from pathlib import Path
 
 import duckdb
 
-from . import points
+from . import points, roundabouts
 from .graph import CLASSES, Batch, Options, connect, flatten
 from .schema import REQUIRED, USED, columns, problem
 
@@ -329,12 +329,14 @@ def _overlay(con, sources: list[dict]) -> dict[str, int]:
     return counts
 
 
-def _export(con, work: Path) -> tuple[int, int]:
+def _export(con, work: Path, options: Options) -> tuple[int, int, int]:
     """Write segments to parquet files of PART rows each, with numbered connectors.
 
-    Returns the number of files and of connectors.
+    Returns the number of files, of connectors and of segments found to be roundabouts.
     """
     con.execute("DELETE FROM segments WHERE subtype = 'rail'")
+    found = roundabouts.find(con, options.drive_on_right) if options.roundabouts else set()
+    con.execute("CREATE TABLE roundabouts AS SELECT unnest(?::VARCHAR[]) AS id", [sorted(found)])
     con.execute(
         """CREATE TABLE nodes AS SELECT connector_id, row_number() OVER (ORDER BY connector_id) AS id
            FROM (SELECT DISTINCT unnest(connectors).connector_id AS connector_id FROM segments)"""
@@ -367,11 +369,13 @@ def _export(con, work: Path) -> tuple[int, int]:
               SELECT s.* EXCLUDE (geometry), ST_AsWKB(ST_Force2D(geometry))::BLOB AS wkb, nodes,
                      points,
                      s.id IN (SELECT id FROM referenced WHERE id IS NOT NULL) AS referenced,
+                     s.id IN (SELECT id FROM roundabouts) AS roundabout,
                      row_number() OVER (ORDER BY rank, s.id) - 1 AS pos, pos // {PART} AS part
               FROM segments s JOIN numbered USING (id) LEFT JOIN placed USING (id))
             TO {_quote(work / "parts")} (FORMAT parquet, PARTITION_BY (part))"""
     )
-    return -(-total // PART), con.execute("SELECT count(*) FROM nodes").fetchone()[0]
+    nodes = con.execute("SELECT count(*) FROM nodes").fetchone()[0]
+    return -(-total // PART), nodes, len(found)
 
 
 def _rows(path: Path) -> Iterator[dict]:
@@ -426,6 +430,7 @@ def build(config_path: Path, out: Path) -> dict:
         side == "right",
         bool(config.get("cars_on_ferries", False)),
         bool(config.get("alternate_names", False)),
+        bool(config.get("infer_roundabouts", True)),
     )
 
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -476,7 +481,7 @@ def _build(config, sources, base: Path, options: Options, work: Path, out: Path)
     con.execute(
         "CREATE TABLE rail AS SELECT id, source, 'rail segment' FROM segments WHERE subtype = 'rail'"
     )
-    parts, nodes = _export(con, work)
+    parts, nodes, circles = _export(con, work, options)
     con.execute("DROP TABLE segments")
 
     out.mkdir(parents=True, exist_ok=True)
@@ -512,4 +517,5 @@ def _build(config, sources, base: Path, options: Options, work: Path, out: Path)
     ).fetchall()
     con.close()
     made = {k: v for s in sources for k, v in s.get("made", {}).items()}
-    return {"rows": rows, "skipped": skipped, "replaced": total - kept, **made, **changed, **counts}
+    return {"rows": rows, "skipped": skipped, "replaced": total - kept, **made, **changed, **counts,
+            "segments found to be roundabouts": circles}  # fmt: skip

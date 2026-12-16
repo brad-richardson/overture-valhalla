@@ -97,6 +97,7 @@ Tried on Boston without Overture's connectors, this made 219,791 where Overture 
 | `driving_side` | `"right"` or `"left"`. Required. |
 | `cars_on_ferries` | Default `false`, because Overture does not say which ferries take cars. |
 | `alternate_names` | Default `false`, as in Valhalla. |
+| `infer_roundabouts` | Default `true`. The schema has no way to mark a roundabout, so the build finds them from the shape of the roads. See [gaps](docs/gaps.md#inferred-roundabouts). |
 
 ## How it works
 
@@ -127,6 +128,7 @@ if a release breaks more than 2% of a city's trips by one mode, or slows more th
 random car trips across the state, the median difference from a Valhalla built from OSM is 0.9% in time
 and 0.0% in distance. This suggests the transform loses little. It does not say which data is better.
 [Findings](docs/findings.md) has the other modes, larger areas, and what we learned about the data.
+[Gaps](docs/gaps.md) lists what Overture data can't tell a router, and what this build does about each.
 
 ## What's next
 

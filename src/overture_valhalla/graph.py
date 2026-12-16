@@ -86,7 +86,7 @@ TABLES = {
     "ways": "way_id name name_left name_right official_name alt_name ref road_class use link "
     "modes_forward modes_backward destination destination_truck truck_route speed speed_forward "
     "speed_backward speed_limit truck_forward truck_backward surface tunnel bridge indoor layer "
-    "cycle_lane ferry drive_on_right",
+    "cycle_lane ferry roundabout drive_on_right",
     "waynodes": "shape_index node_id lon lat intersection",
     "points": "node_id control forward backward minor type access tagged_access private exit_number "
     "exit_name",
@@ -106,6 +106,7 @@ class Options(NamedTuple):
     drive_on_right: bool
     cars_on_ferries: bool = False
     alternate_names: bool = False
+    roundabouts: bool = True
 
 
 class Piece(NamedTuple):
@@ -402,6 +403,7 @@ def _way(seg: dict, t: float, options: Options, skip):
         round(ahead.truck or 0, 1), round(back.truck or 0, 1),
         surface, int("is_tunnel" in flags), int("is_bridge" in flags), int("is_indoor" in flags),
         value_at(seg["level_rules"], t, default=0), cycle_lane, int(ferry),
+        int(bool(seg.get("roundabout"))),
     ]  # fmt: skip
     cars = bool(forward.modes & CAR), bool(backward.modes & CAR)
     return columns, restrictions, sorted(timed.pop()) if timed else [], cars
