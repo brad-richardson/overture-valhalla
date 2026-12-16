@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import tempfile
+import time
 import tomllib
 from collections.abc import Iterator
 from concurrent.futures import ProcessPoolExecutor
@@ -28,6 +29,19 @@ IN_SQL = ("id", "connectors", "subtype")
 
 class SchemaError(ValueError):
     """Input does not follow the parts of the Overture schema we rely on."""
+
+
+class Laps:
+    """Seconds each stage of a build took, to see where the time goes in a large one."""
+
+    def __init__(self) -> None:
+        self.seconds: dict[str, float] = {}
+        self._last = time.monotonic()
+
+    def __call__(self, stage: str) -> None:
+        now = time.monotonic()
+        self.seconds[stage] = round(now - self._last, 1)
+        self._last = now
 
 
 def _quote(value: str) -> str:
@@ -359,13 +373,12 @@ def _overlay(con, sources: list[dict]) -> dict[str, int]:
     return counts
 
 
-def _export(con, work: Path, options: Options) -> tuple[int, int, int]:
-    """Write segments to parquet files of PART rows each, with numbered connectors.
+def _export(con, work: Path, found: set[str]) -> tuple[int, int]:
+    """Write segments to parquet files of PART rows each, with numbered connectors, and those
+    `found` to be roundabouts marked.
 
-    Returns the number of files, of connectors and of segments found to be roundabouts.
+    Returns the number of files and of connectors.
     """
-    con.execute("DELETE FROM segments WHERE subtype = 'rail'")
-    found = roundabouts.find(con, options.drive_on_right) if options.roundabouts else set()
     con.execute("CREATE TABLE roundabouts AS SELECT unnest(?::VARCHAR[]) AS id", [sorted(found)])
     con.execute(
         """CREATE TABLE nodes AS SELECT connector_id, row_number() OVER (ORDER BY connector_id) AS id
@@ -405,7 +418,7 @@ def _export(con, work: Path, options: Options) -> tuple[int, int, int]:
             TO {_quote(work / "parts")} (FORMAT parquet, PARTITION_BY (part))"""
     )
     nodes = con.execute("SELECT count(*) FROM nodes").fetchone()[0]
-    return -(-total // PART), nodes, len(found)
+    return -(-total // PART), nodes
 
 
 def _rows(path: Path) -> Iterator[dict]:
@@ -469,6 +482,7 @@ def build(config_path: Path, out: Path) -> dict:
 
 
 def _build(config, sources, base: Path, options: Options, work: Path, out: Path) -> dict:
+    lap = Laps()
     con = duckdb.connect(work / "work.duckdb")  # on disk, so it may be larger than memory
     con.execute("INSTALL spatial; LOAD spatial; INSTALL httpfs; LOAD httpfs;")
     con.execute("SET s3_region = 'us-west-2'; SET enable_progress_bar = false")
@@ -486,6 +500,7 @@ def _build(config, sources, base: Path, options: Options, work: Path, out: Path)
             errors += _load_source(con, rank, src, base, _ranks(sources[:rank], "segment"))
     if errors:
         raise SchemaError("input does not match the Overture schema:\n  - " + "\n  - ".join(errors))
+    lap("read and check the sources")
 
     union = " UNION ALL ".join(f"SELECT * FROM src_{i}" for i in _ranks(sources, "segment"))
     # One point per spot, from the last source that has one there.
@@ -508,18 +523,24 @@ def _build(config, sources, base: Path, options: Options, work: Path, out: Path)
     total = con.execute(f"SELECT count(*) FROM ({union})").fetchone()[0]
     kept = con.execute("SELECT count(*) FROM segments").fetchone()[0]
     changed = _overlay(con, sources)
+    lap("combine the sources")
     out.mkdir(parents=True, exist_ok=True)
     for old in out.glob("*.tsv"):
         old.unlink()
     areas = admins.export(con, out, _ranks(sources, "division_area"), _ranks(sources, "division"),
                           options.drive_on_right)  # fmt: skip
+    lap("countries and states")
     for i in range(len(sources)):
         con.execute(f"DROP TABLE src_{i}")
     con.execute(
         "CREATE TABLE rail AS SELECT id, source, 'rail segment' FROM segments WHERE subtype = 'rail'"
     )
-    parts, nodes, circles = _export(con, work, options)
+    con.execute("DELETE FROM segments WHERE subtype = 'rail'")
+    found = roundabouts.find(con, options.drive_on_right) if options.roundabouts else set()
+    lap("find roundabouts")
+    parts, nodes = _export(con, work, found)
     con.execute("DROP TABLE segments")
+    lap("number connectors and place points")
 
     job = partial(_flatten_part, parts=parts, nodes=nodes, work=work, out=out, options=options)
     if parts == 1:
@@ -530,7 +551,9 @@ def _build(config, sources, base: Path, options: Options, work: Path, out: Path)
         with ProcessPoolExecutor(workers, mp_context=get_context("spawn")) as pool:
             batches = list(pool.map(job, range(parts)))
     counts = {k: sum(b.counts[k] for b in batches) for k in batches[0].counts} if batches else {}
+    lap("make ways and nodes")
     counts |= connect(batches, _connector_ids(con, batches), out)
+    lap("turn restrictions and signs")
 
     for name, extra in (("way_map", ""), ("skipped", "UNION ALL FROM rail")):
         con.execute(
@@ -550,6 +573,8 @@ def _build(config, sources, base: Path, options: Options, work: Path, out: Path)
             GROUP BY ALL ORDER BY 2 DESC, 1"""
     ).fetchall()
     con.close()
+    lap("way map and report")
     made = {k: v for s in sources for k, v in s.get("made", {}).items()}
     return {"rows": rows, "skipped": skipped, "replaced": total - kept, **made, **changed, **counts,
-            "segments found to be roundabouts": circles, "countries and states": areas}  # fmt: skip
+            "segments found to be roundabouts": len(found), "countries and states": areas,
+            "seconds": lap.seconds}  # fmt: skip

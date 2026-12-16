@@ -6,8 +6,9 @@ up to date: anyone building from Overture data runs into the same gaps.
 
 Most of these came from building the same area twice, once from an Overture release and once with
 Valhalla's own build from OSM, and comparing the routes (`checks/osm.py`). The figures are for
-release 2026-11-18.0 (OSM data up to 2026-10-31) against OSM of 2026-11-30, 400 trips per city: 200
-by car, 60 by truck, 70 walking and 70 by bike. Where a gap is described with an example, it's from
+release 2026-11-18.0 (OSM data up to 2026-10-31) against OSM of 2026-11-30, 400 trips per area: 200
+by car, 60 by truck, 70 walking and 70 by bike. In the cities, car trips are up to 15 km in a straight
+line; across Massachusetts, up to 200 km. Where a gap is described with an example, it's from
 Boston unless it says otherwise. `checks/expected.toml` has a known-answer trip for several of them.
 
 Trips that took the same route on both, with each build's countries and driving side from its own
@@ -20,6 +21,7 @@ boundaries (Overture's divisions, and OSM's):
 | Zurich | 182 | 52 | 66 | 53 | 353 |
 | São Paulo | 194 | 57 | 68 | 63 | 382 |
 | Nairobi | 185 | 51 | 69 | 68 | 373 |
+| Massachusetts | 194 | 57 | 68 | 67 | 386 |
 
 Bikes differ most everywhere, mostly for the bike lanes and `bicycle=dismount` below: in London,
 every way our build closed to bikes on a route OSM's build took is tagged `bicycle=dismount`.
@@ -36,7 +38,7 @@ These can't be fixed in a build: the schema has nowhere to put them.
 | **Painted bike lanes** (OSM `cycleway=lane` and its variants) | Valhalla strongly prefers roads with a bike lane. Without them, a road like Commonwealth Avenue looks like any busy road, and bike routes avoid it. | Most of the 12 bike differences | Nothing. A separate cycleway is a segment of its own and is not affected. |
 | **Walk your bike** (OSM `bicycle=dismount`) | Valhalla lets bikes use such paths at walking speed. The conversion drops the tag, so the path is left to the default for its class, which for footways is no bikes. One test trip went 6.6 km around a 30 m path. | 766 ways | Nothing. Mapping it to `allowed` would let bikes ride at full speed where signs say to walk. |
 | **Ferry crossing times** (OSM `duration`) | Valhalla uses a default ferry speed instead of the timetable. | A walking trip took a different harbor ferry | Nothing. |
-| **How rough a track is** (OSM `tracktype`) | Valhalla drives a track at 20 km/h for grade 1 down to 10 for grade 4, and 5 without a grade. | Zurich: 92% of its 12,800 tracks have a grade, most often grade 2 (15 km/h). With 5 km/h, 32 car trips there took much longer detours than on OSM, some over twice as long. | Drives every track at 15 km/h. That matched 23 more car trips in Zurich, and 3 fewer in Nairobi, where most tracks have no grade. |
+| **How rough a track is** (OSM `tracktype`) | Valhalla drives a track at 20 km/h for grade 1 down to 10 for grade 4, and 5 without a grade. | Zurich: 92% of its 12,800 tracks have a grade, most often grade 2 (15 km/h). With 5 km/h, 32 car trips there took much longer detours than on OSM, some over twice as long. | Drives every track at 15 km/h. That matched 23 more car trips in Zurich, and 3 fewer in Nairobi, where most tracks have no grade. Across Massachusetts, 5 of the 6 car and truck trips that took less time on Overture start or end on a track without a grade, which OSM's build drives at 2 km/h once it is slowed for dirt. |
 
 ## Lost when converting from OSM
 

@@ -84,9 +84,18 @@ cars, OSM has a lane count for 83%, bike lanes for 7%, turn lanes for 1.8%, and 
 
 ## Compared with OSM
 
-`tests/compare_osm.py` makes the same 1,000 random trips here and on a stock Valhalla 3.9.3 built
-from OSM data of 2026-11-01. Close agreement suggests the transform loses little. It does not say which
-data is better.
+`checks/osm.py` makes the same trips here and on Valhalla's own build from OSM, and lists the ways
+only one of the two routes takes. Close agreement suggests the transform loses little. It does not say
+which data is better. [Gaps](gaps.md) has the results for five cities and Massachusetts, and what
+each difference comes from.
+
+Across Massachusetts, 386 of 400 trips took the same route in about the same time (within 10% or a
+minute, and half a km), with car and truck trips up to 200 km in a straight line. Of the 9 car and
+truck trips that differ, 5 start or end on a track, which the two builds drive at different speeds
+(see [tracktype](gaps.md#not-in-the-schema)), one goes over roads edited in OSM since Overture's
+release, and 3 take another route of about the same time.
+
+An earlier comparison, 1,000 random trips against OSM of 2026-11-01 with no admin areas on either side:
 
 | | Routed here / OSM | Median time difference | without points | Time more than 10% apart | without points |
 |---|---|---|---|---|---|
@@ -127,8 +136,9 @@ and loses timed speed limits. A version counts as supported once `tests/test_til
 ## Scale
 
 Measured on one desktop with 20 cores and 62 GB of memory. "Texas" is a box around the state that
-includes parts of its neighbors. These runs had no infrastructure points. With them, Massachusetts took
-17 s for the transform and 57 to 86 s for Valhalla's stages, on a busier machine.
+includes parts of its neighbors. These runs had no infrastructure points. With them, and with
+roundabouts and admin areas, Massachusetts took 27 s for the transform and 46 s for Valhalla's stages,
+on a machine busy with other work. `overture-valhalla build` prints how long each stage took.
 
 | | Massachusetts | Texas | Lower 48 states (estimate) |
 |---|---|---|---|
