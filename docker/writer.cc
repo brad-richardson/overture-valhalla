@@ -156,7 +156,8 @@ OSMWay make_way(const std::vector<std::string>& c, OSMData& osmdata) {
   w.set_cyclelane_right(static_cast<CycleLane>(number<int>(c[26])));
   w.set_cyclelane_left(static_cast<CycleLane>(number<int>(c[26])));
   w.set_ferry(flag(27));
-  w.set_drive_on_right(flag(28));
+  w.set_roundabout(flag(28));
+  w.set_drive_on_right(flag(29));
   return w;
 }
 
@@ -243,7 +244,7 @@ void write(const std::string& in, const std::string& out) {
                "way_id name name_left name_right official_name alt_name ref road_class use link "
                "modes_forward modes_backward destination destination_truck truck_route speed "
                "speed_forward speed_backward speed_limit truck_forward truck_backward surface "
-               "tunnel bridge indoor layer cycle_lane ferry drive_on_right",
+               "tunnel bridge indoor layer cycle_lane ferry roundabout drive_on_right",
                [&](const auto& c) {
                  OSMWay w = make_way(c, osmdata);
                  if (auto it = signs.find(w.way_id()); it != signs.end()) {
