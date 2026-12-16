@@ -20,8 +20,10 @@ Two things stay fixed. The Overture schema is the interface, and there is no OSM
 - **Extension fields.** Let a column that is not in the schema yet, such as lanes or ferry travel time,
   feed a Valhalla attribute. This depends on how Overture settles extensions
   ([schema#655](https://github.com/OvertureMaps/schema/pull/655), a draft). A trial with it worked.
-- **Admin areas** from Overture's divisions theme: driving side by country, border crossings and
-  translated names. Today each build has one driving side.
+- **Names in the local language.** Valhalla picks a name's language from the country's default
+  language, which Overture's divisions don't have yet, so translated names aren't used.
+- **Per-country access defaults,** such as bikes on trunk roads in some countries. Valhalla's OSM
+  build has a table of them. Here access comes only from the data.
 - **Whole countries.** Texas is the largest area built so far. We estimate that the lower 48 states need
   one desktop and about 300 GB of disk. See [Scale](findings.md#scale).
 - **A wider release check:** more cities, and trips at set times to cover timed rules.

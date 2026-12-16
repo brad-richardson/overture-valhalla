@@ -17,8 +17,8 @@ RUN g++ -std=c++20 -O2 -o /usr/local/bin/overture-valhalla-writer /src/writer.cc
     $(pkg-config --cflags libvalhalla) -L/usr/local/lib -lvalhalla -lprotobuf-lite -lz -llz4 -lcurl \
     -lcrypto -lssl -lexpat -lbz2 -lspatialite -lsqlite3 -lgeos_c -lluajit-5.1 -ltiff -lpthread
 
-# The stock image plus one program and one script.
+# The stock image plus one program and two scripts.
 FROM valhalla-${VALHALLA_VERSION}
 COPY --from=compile /usr/local/bin/overture-valhalla-writer /usr/local/bin/
-COPY build_tiles.sh /usr/local/bin/
+COPY build_tiles.sh build_admins.py /usr/local/bin/
 ENTRYPOINT ["build_tiles.sh"]

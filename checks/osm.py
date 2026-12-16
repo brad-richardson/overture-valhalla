@@ -4,12 +4,11 @@
 
 Needs build/osm/{city}.osm.pbf, cut from an OSM planet from near the release's date, such as:
 
-    osmium extract -b -71.25,42.25,-70.95,42.45 --strategy complete_ways \\
-        planet.osm.pbf -o build/osm/boston.osm.pbf
+    osmium extract -b -71.25,42.25,-70.95,42.45 --strategy smart \\
+        -S types=multipolygon,boundary planet.osm.pbf -o build/osm/boston.osm.pbf
 
-Where traffic keeps left, Valhalla needs the country's boundary to know it, so keep boundaries
-whole with `--strategy smart -S types=multipolygon,boundary`. One run can cut every city: see
-osmium's `--config`.
+Valhalla's own build needs whole boundaries for the country and state the city is in, which is
+what `--strategy smart` keeps. One run can cut every city: see osmium's `--config`.
 
 Both builds use the same Valhalla settings, so differences come from the data. Routes are compared
 as OSM ways, since each Overture segment names the OSM way it came from. Ways edited in OSM between
@@ -159,7 +158,7 @@ def main() -> int:
     trips = read_trips(HERE / "trips" / f"{args.city}.csv")
     with serve(folder) as call:
         ours = travel(call, trips)
-    with serve_osm(pbf, regions()[args.city]["driving_side"] == "right") as call:
+    with serve_osm(pbf) as call:
         theirs = travel(call, trips)
 
     of, versions, names, made_from = overture_ways(folder)

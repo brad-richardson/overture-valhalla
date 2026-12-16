@@ -4,6 +4,7 @@ import json
 import shutil
 import subprocess
 
+import duckdb
 import pytest
 from conftest import deny, point, road, when
 
@@ -34,8 +35,8 @@ def tiles(project, image, zones, tmp_path):
     """Build tiles from roads. Returns a function that travels between points."""
     volume = f"overture-valhalla-test-{tmp_path.name}"
 
-    def start(*roads, options="", make=(), **sources):
-        cfg, out = project(options=options, **(sources or {"mine": list(roads)}))
+    def start(*roads, options="", make=(), side="right", **sources):
+        cfg, out = project(side=side, options=options, **(sources or {"mine": list(roads)}))
         text = cfg.read_text()
         for name in make:
             text = text.replace(f'name = "{name}"\n', f'name = "{name}"\nmake_connectors = true\n')
@@ -311,3 +312,55 @@ def test_exit_numbers_reach_the_instructions(tiles):
     )  # fmt: skip
     trip = travel((10.0, 1.005), (10.0015, 1.0175), full=True)["trip"]
     assert any("exit 11" in m["instruction"] for m in trip["legs"][0]["maneuvers"])
+
+
+@pytest.mark.parametrize("side", ["right", "left"])
+def test_driving_side_comes_from_the_config(tiles, side):
+    travel = tiles(*block(), west(), side=side)
+    shape = [{"lon": x, "lat": y} for x, y in ((10.0, 1.003), A, B)]
+    body = {"shape": shape, "costing": "auto", "shape_match": "map_snap"}
+    edges = travel.call("trace_attributes", body)["edges"]
+    assert [e["drive_on_right"] for e in edges] == [side == "right"] * 2
+
+
+def test_countries_states_and_driving_side_come_from_divisions(tiles, tmp_path):
+    # Country AA, which keeps right, west of 10.005; BB, which keeps left, east of it, with a state.
+    con = duckdb.connect()
+    con.execute("INSTALL spatial; LOAD spatial")
+
+    def box(west, east):
+        return f"ST_GeomFromText('POLYGON(({west} 0.9, {east} 0.9, {east} 1.1, {west} 1.1, {west} 0.9))')"
+
+    con.execute(
+        f"""COPY (SELECT * FROM (VALUES
+              ('aa', 'country', 'AA', NULL, {{'primary': 'Aa', 'common': MAP {{}}}}, {box(9.9, 10.005)}),
+              ('bb', 'country', 'BB', NULL, {{'primary': 'Bb', 'common': MAP {{}}}}, {box(10.005, 10.1)}),
+              ('bx', 'region', 'BB', 'BB-XX', {{'primary': 'Xx', 'common': MAP {{}}}},
+               {box(10.005, 10.1)})
+            ) t(division_id, subtype, country, region, names, geometry))
+            TO '{tmp_path / "areas.parquet"}'"""
+    )  # fmt: skip
+    con.execute(
+        f"""COPY (SELECT * FROM (VALUES ('aa', {{'driving_side': 'right'}}),
+                                        ('bb', {{'driving_side': 'left'}})) t(id, norms))
+            TO '{tmp_path / "divisions.parquet"}'"""
+    )
+    sources = """[[source]]
+name = "areas"
+type = "division_area"
+path = "areas.parquet"
+[[source]]
+name = "divisions"
+type = "division"
+path = "divisions.parquet"
+"""
+    travel = tiles(*block(), west(), options=sources)
+    shape = [{"lon": x, "lat": y} for x, y in ((10.0, 1.003), A, B, (10.01, 1.005))]
+    body = {"shape": shape, "costing": "auto", "shape_match": "map_snap"}
+    reply = travel.call("trace_attributes", body)
+    places = [reply["admins"][e["end_node"]["admin_index"]] for e in reply["edges"]]
+    assert [(p["country_code"], p.get("state_code", "")) for p in places] == [
+        ("AA", ""), ("BB", "XX"), ("BB", "XX"),
+    ]  # fmt: skip
+    # Each edge keeps to the side of the country it starts in.
+    assert [e["drive_on_right"] for e in reply["edges"]] == [True, True, False]

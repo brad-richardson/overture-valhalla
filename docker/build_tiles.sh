@@ -13,9 +13,19 @@ elif [ ! -s "$zones" ]; then
   (cd "$(mktemp -d)" && valhalla_build_timezones > "$zones.new" && mv "$zones.new" "$zones")
 fi
 
-# No admin database, so Valhalla takes the driving side from the data.
+# Countries and states, if the build had Overture's divisions. Without them, Valhalla must be told
+# not to look for an admin database: if it does, it finds none and keeps left everywhere, instead of
+# taking the driving side from the data.
+admin= use_admin=False
+if [ -s /load/admins.tsv ]; then
+  admin=/tiles/admin.sqlite use_admin=True
+  rm -f "$admin"
+  build_admins.py /load/admins.tsv "$admin"
+fi
+
 valhalla_build_config --mjolnir-tile-dir /tiles/graph --mjolnir-tile-extract '' \
-  --mjolnir-traffic-extract '' --mjolnir-admin '' --mjolnir-timezone "$zones" \
+  --mjolnir-traffic-extract '' --mjolnir-admin "$admin" --mjolnir-timezone "$zones" \
+  --mjolnir-data-processing-use-admin-db "$use_admin" \
   --mjolnir-concurrency "${THREADS:-$(nproc)}" > /tiles/valhalla.json
 overture-valhalla-writer /load /tiles/graph
 valhalla_build_tiles -c /tiles/valhalla.json -s constructedges -e cleanup
