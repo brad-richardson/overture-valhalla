@@ -24,6 +24,17 @@ MAX_WAY_ID = 2**32  # Valhalla keeps way ids in 32 bits in places
 # Node ids: a connector's is a hash of its id, from 1 to CONNECTOR_NODES. Vertices that become nodes
 # count up from above that, 2**40 for each part. Both stay below 2**63, leaving Valhalla room above.
 CONNECTOR_NODES = 2**62
+
+
+def cores() -> int:
+    """The cores this process may use, which taskset or a container can limit."""
+    if hasattr(os, "process_cpu_count"):  # Python 3.13
+        return os.process_cpu_count() or 1
+    if hasattr(os, "sched_getaffinity"):
+        return len(os.sched_getaffinity(0))
+    return os.cpu_count() or 1
+
+
 TYPES = ("segment", "overlay", "infrastructure", "division_area", "division")
 FIXED = ("geometry", "connectors", "subtype")  # what an overlay cannot change
 # Checked in SQL, the first two because nearly every row has its own value.
@@ -564,7 +575,7 @@ def _build(config, sources, base: Path, options: Options, work: Path, out: Path)
     if parts == 1:
         batches = [job(0)]
     else:
-        workers = min(parts, os.cpu_count() or 1)
+        workers = min(parts, cores())
         # DuckDB has threads running, which a forked process would inherit in a broken state.
         with ProcessPoolExecutor(workers, mp_context=get_context("spawn")) as pool:
             batches = list(pool.map(job, range(parts)))
