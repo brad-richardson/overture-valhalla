@@ -190,6 +190,14 @@ def test_size_limits(project):
         "allowed", "greater_than", 2.5, "st", "weight", mode=["hgv"], using=["at_destination"]
     )
     axles = size("denied", "greater_than", 3, None, "axle_count")
+    # Too tall or too long: the conversion from OSM merges the two into one rule.
+    parkway = rule(
+        "denied",
+        vehicle=[
+            {"dimension": "height", "comparison": "greater_than", "value": 8, "unit": "ft"},
+            {"dimension": "length", "comparison": "greater_than", "value": 24, "unit": "ft"},
+        ],
+    )
     out = result(
         project,
         # A truck route under a low bridge is still under a low bridge.
@@ -197,16 +205,19 @@ def test_size_limits(project):
         road("heavy", LINE, ENDS, access_restrictions=[heavy]),
         road("local", LINE, ENDS, access_restrictions=[local]),
         road("axles", LINE, ENDS, access_restrictions=[axles]),
+        road("parkway", LINE, ENDS, access_restrictions=[parkway]),
     )
     names = {w["way_id"]: w["segment_id"] for w in ways(out)}
-    got = {names[int(r["way_id"])]: (r["type"], r["value"], int(r["modes"]), r["except_destination"])
-           for r in table(out, "access")}  # fmt: skip
-    assert got == {
-        "low": ("1", "366", LIMITED, "0"),
-        "heavy": ("4", "499", TRUCK, "0"),
-        "local": ("4", "227", TRUCK, "1"),
-        "axles": ("9", "3", TRUCK, "0"),
-    }
+    got = sorted((names[int(r["way_id"])], r["type"], r["value"], int(r["modes"]), r["except_destination"])
+                 for r in table(out, "access"))  # fmt: skip
+    assert got == [
+        ("axles", "9", "3", TRUCK, "0"),
+        ("heavy", "4", "499", TRUCK, "0"),
+        ("local", "4", "227", TRUCK, "1"),
+        ("low", "1", "366", LIMITED, "0"),
+        ("parkway", "1", "244", LIMITED, "0"),
+        ("parkway", "3", "732", LIMITED, "0"),
+    ]
 
 
 def test_time_rules(project):

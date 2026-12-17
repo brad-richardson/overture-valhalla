@@ -111,11 +111,22 @@ def access(rules, default: int, t: float, heading: str, skip) -> Access:
         purposes = {*(when.get("using") or []), *(when.get("recognized") or [])}
 
         if vehicle := when.get("vehicle"):
-            found = _limit(vehicle[0]) if len(vehicle) == 1 else None
+            # Read as the schema says, "denied when taller than 8 ft and longer than 24 ft" lets in
+            # a vehicle that is only one of those. But the conversion from OSM merges separate
+            # tags into one rule like this (as on the Merritt Parkway), so each is its own limit.
+            each = [_limit(v) for v in vehicle]
+            if (len(vehicle) > 1 and denied and not purposes and not when.get("during") and all(each)
+                    and all(v["comparison"].startswith("greater") for v in vehicle)):  # fmt: skip
+                for found in each:
+                    limits.setdefault(found, [0, 0])[0] |= modes
+                continue
+            found = each[0] if len(vehicle) == 1 else None
             too_big = vehicle[0]["comparison"].startswith("greater")
             small_enough = vehicle[0]["comparison"].startswith("less")
-            if not found or when.get("during"):
+            if not found:
                 skip("access rule: combined vehicle conditions")
+            elif when.get("during"):
+                skip("access rule: size limit at certain times")
             elif denied and too_big and not purposes:
                 limits.setdefault(found, [0, 0])[0] |= modes
             elif not denied and small_enough and not purposes:

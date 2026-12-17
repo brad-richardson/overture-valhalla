@@ -22,6 +22,7 @@ from typing import NamedTuple
 
 import duckdb
 
+from .loader import cores
 from .lookup import Call, NoRoute, ValhallaError, http, ways
 from .rules import BIKE, BUS, CAR, FOOT, TRUCK
 
@@ -115,7 +116,7 @@ def _service(name: str, make: list[str]) -> Iterator[Call]:
         _docker("run", "--rm", "--name", name, "-v", f"{name}:/tiles", *make)
         _docker("run", "-d", "--name", name, "-p", "127.0.0.1::8002", "-v", f"{name}:/tiles:ro",
                 "--entrypoint", "valhalla_service", STOCK, "/tiles/valhalla.json",
-                str(os.cpu_count() or 1))  # fmt: skip
+                str(cores()))  # fmt: skip
         call = http(f"http://{_docker('port', name, '8002').splitlines()[0]}")
         for _ in range(60):
             try:
@@ -143,7 +144,7 @@ def travel(call: Call, way_map: Path, trips: list[Trip]) -> dict[str, Made | Non
             return None
         return found["trip"]["summary"], ways(call, found, trip.mode)
 
-    with ThreadPoolExecutor(os.cpu_count()) as pool:
+    with ThreadPoolExecutor(cores()) as pool:
         made = list(pool.map(one, trips))
     wanted = sorted({w for m in made if m for w in m[1]})
     segment_of = dict(

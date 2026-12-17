@@ -139,17 +139,17 @@ Measured on one desktop with 20 cores and 62 GB of memory, busy with other work,
 2026-11-18.0 with infrastructure points, roundabouts and admin areas. "Texas" is a box around the
 state that includes parts of its neighbors. `overture-valhalla build` prints how long each stage took.
 
-| | Massachusetts | Texas | Lower 48 states (estimate) |
+| | Massachusetts | Texas | Lower 48 states |
 |---|---|---|---|
-| Segments | 1.87 million | 7.13 million | 58 million |
-| Input file | 0.5 GB | 1.8 GB | 15 GB |
-| Transform | 16 s | 52 s | 7 to 30 min |
-| Valhalla's stages, with our writer | 46 s | 2 min | 20 to 30 min |
-| Memory, transform | 9 GB | 19 GB, or 9 GB if limited | whatever DuckDB is given |
-| Memory, Valhalla's stages | 4 GB | 16 GB, or 5 GB with 4 threads | about 1 GB per thread |
-| Scratch disk, transform | 2 GB | 8 GB, or 30 GB with memory limited | 65 to 250 GB |
-| Scratch disk, Valhalla's stages | 4 GB | 12 GB | 100 GB |
-| Finished tiles | 0.65 GB | 2.3 GB | 18 GB |
+| Segments | 1.87 million | 7.13 million | 61.9 million |
+| Input file | 0.5 GB | 1.8 GB | 17.5 GB, downloaded in 5 min |
+| Transform | 16 s | 52 s | 74 min, on 8 cores with DuckDB held to 12 GB |
+| Valhalla's stages, with our writer | 46 s | 2 min | 5 h 40 min, on 8 cores in 20 GB |
+| Memory, transform | 9 GB | 19 GB, or 9 GB if limited | 16 GB |
+| Memory, Valhalla's stages | 4 GB | 16 GB, or 5 GB with 4 threads | 20 GB, the most it was given |
+| Scratch disk, transform | 2 GB | 8 GB, or 30 GB with memory limited | 41 GB written out |
+| Scratch disk, Valhalla's stages | 4 GB | 12 GB | under 100 GB |
+| Finished tiles | 0.65 GB | 2.3 GB | 21 GB |
 
 From Massachusetts to Texas, 3.8 times the segments took 2.7 to 3.5 times as long in each stage,
 except finding roundabouts, which took 6.5 times as long but is still only 6 s. Making ways and nodes takes longest (27 s for
@@ -164,8 +164,23 @@ Two changes took the Texas transform from 68 to 52 seconds, with the same routes
 - **Roundabouts:** only one-way segments that could be on a loop are read in full. Those that nothing
   leads into, or out of without a sharp bend, are left out first, using just the points at each end.
 
-The estimate multiplies Texas by the number of segments and has not been tested. It suggests that a
-country needs no more than a desktop, but does need about 300 GB of free disk.
+The lower 48 states were a box from 124.8° W to 66.9° W and 24.4° N to 49.4° N, which takes in
+southern Canada and northern Mexico. On the same box, Valhalla's own build from an OSM extract took
+2 h 50 min with the same limits, and made 22 GB of tiles. A desktop is enough, but two stages
+grew much faster than the data:
+
+- **Giving connectors node ids and placing points** took 48 of the transform's 74 minutes. Held to
+  12 GB, DuckDB spilled about 745 GB to disk.
+- **Valhalla's `BuildLocalTiles`** took 3 h 51 min, against 5 s for Texas and 18 min on OSM data.
+  Valhalla reads its working files tile by tile, in node id order. OSM's ids keep a tile's nodes
+  close together, but ours are hashes, so each tile reads from all over files larger than the
+  memory it has. Node ids that keep nearby connectors together should fix this; not yet tried.
+
+Routes agree. Of 520 random trips, 300 by car (a median of 1,950 km), 100 by truck, 60 by bike
+and 60 on foot, 440 took within 2% of the time on OSM's tiles and 510 within 10%. Of the trips picked, five found a
+route only on OSM's tiles, all to or from a ferry or a border crossing (Vancouver Island, Martha's
+Vineyard, Mexicali). Valhalla's statistics put every road class in the US within 0.7% of OSM's
+length.
 
 To use less memory, add `setup = ["SET memory_limit = '8GB'"]` to the config for the transform, and
 run `THREADS=4 docker compose up -d` for the tiles. With those limits Texas took 4 minutes instead of
