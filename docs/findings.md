@@ -144,9 +144,9 @@ state that includes parts of its neighbors. `overture-valhalla build` prints how
 | Segments | 1.87 million | 7.13 million | 61.9 million |
 | Input file | 0.5 GB | 1.8 GB | 17.5 GB, downloaded in 5 min |
 | Transform | 16 s | 52 s | 74 min, on 8 cores with DuckDB held to 12 GB |
-| Valhalla's stages, with our writer | 46 s | 2 min | 5 h 40 min, on 8 cores in 20 GB |
+| Valhalla's stages, with our writer | 46 s | 2 min | 1 h 41 min on 8 cores in 40 GB, or 5 h 40 min in 20 GB |
 | Memory, transform | 9 GB | 19 GB, or 9 GB if limited | 16 GB |
-| Memory, Valhalla's stages | 4 GB | 16 GB, or 5 GB with 4 threads | 20 GB, the most it was given |
+| Memory, Valhalla's stages | 4 GB | 16 GB, or 5 GB with 4 threads | 40 GB, most of it to cache its working files |
 | Scratch disk, transform | 2 GB | 8 GB, or 30 GB with memory limited | 41 GB written out |
 | Scratch disk, Valhalla's stages | 4 GB | 12 GB | under 100 GB |
 | Finished tiles | 0.65 GB | 2.3 GB | 21 GB |
@@ -166,15 +166,18 @@ Two changes took the Texas transform from 68 to 52 seconds, with the same routes
 
 The lower 48 states were a box from 124.8° W to 66.9° W and 24.4° N to 49.4° N, which takes in
 southern Canada and northern Mexico. On the same box, Valhalla's own build from an OSM extract took
-2 h 50 min with the same limits, and made 22 GB of tiles. A desktop is enough, but two stages
+2 h 50 min on 8 cores in 14 GB, and made 22 GB of tiles. A desktop is enough, but two stages
 grew much faster than the data:
 
 - **Giving connectors node ids and placing points** took 48 of the transform's 74 minutes. Held to
   12 GB, DuckDB spilled about 745 GB to disk.
-- **Valhalla's `BuildLocalTiles`** took 3 h 51 min, against 5 s for Texas and 18 min on OSM data.
-  Valhalla reads its working files tile by tile, in node id order. OSM's ids keep a tile's nodes
-  close together, but ours are hashes, so each tile reads from all over files larger than the
-  memory it has. Node ids that keep nearby connectors together should fix this; not yet tried.
+- **Valhalla's `BuildLocalTiles`** took 3 h 51 min in 20 GB, against 5 s for Texas and 18 min on
+  OSM data. It reads Valhalla's working files tile by tile. In 40 GB, with the machine less busy,
+  it took 46 min, and all of Valhalla's stages 1 h 30 min rather than 5 h 16 min: the files no
+  longer fit in memory. They are larger than for OSM because we write one way per edge, 126.6
+  million ways against OSM's 56.3 million for about the same 127 million edges, and our ways are
+  in no order of place. Numbering nodes in order of place alone changed little: on Texas in 6 GB,
+  41 s rather than 47 s. Fewer, longer ways should close most of the remaining gap; not yet tried.
 
 Routes agree. Of 520 random trips, 300 by car (a median of 1,950 km), 100 by truck, 60 by bike
 and 60 on foot, 440 took within 2% of the time on OSM's tiles and 510 within 10%. Of the trips picked, five found a
