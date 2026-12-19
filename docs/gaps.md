@@ -59,7 +59,7 @@ private roads and road numbers have been reported to Overture; the others haven'
 | **Separate size limits are merged into one rule.** `maxheight=8'0"` with `maxlength=24'0"` becomes `denied` when height is over 8 ft *and* length is over 24 ft. | Read as the schema says, a vehicle that is only too tall, or only too long, may pass. | Massachusetts: 56 segments, nearly all on the Merritt Parkway, and 6 rules pairing weight with height or length | Applies each condition as its own limit. With this, Valhalla's statistics count 179 edges with a length limit, against 106 before and 193 in OSM's build. |
 | **One-way for everyone, people on foot included.** `oneway=yes` becomes `denied: backward` with no mode. | Nobody may walk against the traffic. | Nearly every one-way street | Lets people on foot walk both ways, unless a rule names them. |
 | **`oneway:bicycle=no` is dropped**, so streets that are two-way for bikes are one-way. | Contraflow bike lanes, a quick way through many neighborhoods. | Marshall Street, Beacon Street, Columbus Avenue and others | Nothing: the data doesn't say. |
-| **One-way that OSM only implies is dropped.** `junction=roundabout`, `junction=circular` and `highway=motorway` are one-way in OSM unless tagged otherwise, but only an explicit `oneway` tag is converted. | Cars may go round those roundabouts the wrong way. These roundabouts also aren't found [below](#inferred-roundabouts), because the loop isn't one-way. | 51 roundabout segments in Boston; 2 of 725 motorway segments | Nothing yet. |
+| **One-way that OSM only implies is dropped.** `junction=roundabout`, `junction=circular` and `highway=motorway` are one-way in OSM unless tagged otherwise, but only an explicit `oneway` tag is converted. | Cars may go round those roundabouts the wrong way. These roundabouts also aren't found [below](#inferred-roundabouts), because the loop isn't one-way. | 51 roundabout segments in Boston; in the lower 48, 64,000 of the 142,000 segments that are roundabouts in OSM; 2 of 725 motorway segments in Boston | Nothing yet. |
 | **Private roads read as open to all.** `access=private` becomes a single rule, `allowed` when `recognized: as_private`, with nothing denying anyone else. | Read literally, a private road is a public one. | About 4,200 such rules in Boston | Treats such a road as open only to trips that start or end on it, as Valhalla does with OSM. |
 | **A road's own number is dropped** where no route relation carries it: OSM `ref` on forest, BLM and county roads. | Guidance says "turn right" rather than "turn right onto FR 672", and the road can't be searched for by number. | Lower 48: 77,000 km with a number in OSM's build and none in ours, half of it tracks | Nothing. |
 | **Bare ground becomes "unpaved"**: OSM `surface=ground`, `dirt` and `earth` all come out as `unpaved`, as does `compacted`. | Valhalla reads `unpaved` as gravel, so a dirt path looks smoother than it is to bikes. | Massachusetts: 5,246 km of dirt and 1,100 km of compacted road read as gravel; lower 48: 203,000 km and 102,000 km | Nothing: the data doesn't say. |
@@ -85,11 +85,19 @@ These aren't gaps, but they do show up as differences when comparing with OSM.
 
 The build looks for loops of one-way roads that are close to a circle, with no sharp bend, that
 turn the way traffic goes round (left where it drives on the right), and that at least three other
-roads join. It doesn't follow driveways, parking aisles or link roads, so circular drives and
-highway junctions aren't taken for roundabouts. Set `infer_roundabouts = false` to turn this off.
+roads join, not counting driveways, parking aisles and service roads. It doesn't follow those or
+link roads, so circular drives, loops of houses and highway junctions aren't taken for roundabouts.
+Set `infer_roundabouts = false` to turn this off.
 
 In Boston, 94% of the segments it marks are roundabouts in OSM, and most of the rest are traffic
 circles that OSM doesn't tag, such as Oak Square. It finds 81% of OSM's roundabout segments. Most
 of the ones it misses are among the 51 that the conversion leaves two-way (see above). Marking
 roundabouts made three more car and truck trips match OSM. Two others changed: one goes round a
 roundabout the conversion left two-way, and the other is a near tie.
+
+Across the lower 48 states, 84% of the segments it marks are roundabouts in OSM (78% by length),
+and it finds 48% of OSM's roundabout segments. Of those it misses, 87% are two-way in the data, so
+it finds about 88% of the roundabouts that are one-way. Most of the rest it marks are small
+residential loops, some of them traffic circles that OSM doesn't tag. Counting driveways and
+service roads as joining roads, as it did before, marked more loops of houses: 76% were
+roundabouts. A roundabout flag in the schema would make all of this unnecessary.

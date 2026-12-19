@@ -647,7 +647,7 @@ def test_make_connectors_must_be_true_or_false(project):
         build(cfg, out)
 
 
-def _ring(clockwise=False, square=False):
+def _ring(clockwise=False, square=False, ring_cls="primary", joining=None):
     """A one-way loop of four segments around (0, 0), 40 m across, and three roads that join it."""
     corners = [(0.0002, 0), (0, 0.0002), (-0.0002, 0), (0, -0.0002)]
     if square:
@@ -661,22 +661,31 @@ def _ring(clockwise=False, square=False):
             line = [(0.0002 * math.cos(a + (b - a) * k / 6), 0.0002 * math.sin(a + (b - a) * k / 6))
                     for k in range(7)]  # fmt: skip
         ends = [(f"c{i}", 0.0), (f"c{(i + 1) % 4}", 1.0)]
-        rows.append(road(f"ring{i}", line, ends, cls="primary", access_restrictions=[
+        rows.append(road(f"ring{i}", line, ends, cls=ring_cls, access_restrictions=[
             rule("denied", heading="forward" if clockwise else "backward")]))  # fmt: skip
     for i in range(3):
         x, y = corners[i]
-        rows.append(road(f"in{i}", [(x, y), (x * 3, y * 3)], [(f"c{i}", 0.0), (f"far{i}", 1.0)]))
+        rows.append(
+            road(
+                f"in{i}",
+                [(x, y), (x * 3, y * 3)],
+                [(f"c{i}", 0.0), (f"far{i}", 1.0)],
+                **({"cls": "service", "subclass": joining} if joining else {}),
+            )
+        )
     return rows
 
 
-@pytest.mark.parametrize("side, clockwise, square, found", [
-    ("right", False, False, True),
-    ("right", True, False, False),  # the wrong way round where traffic drives on the right
-    ("left", True, False, True),
-    ("right", False, True, False),  # a block of one-way streets
+@pytest.mark.parametrize("side, clockwise, square, kind, found", [
+    ("right", False, False, {}, True),
+    ("right", True, False, {}, False),  # the wrong way round where traffic drives on the right
+    ("left", True, False, {}, True),
+    ("right", False, True, {}, False),  # a block of one-way streets
+    ("right", False, False, {"ring_cls": "service"}, False),  # a drive round a building
+    ("right", False, False, {"joining": "driveway"}, False),  # a loop of houses
 ])  # fmt: skip
-def test_roundabouts_are_found(project, side, clockwise, square, found):
-    cfg, out = project(side=side, mine=_ring(clockwise, square))
+def test_roundabouts_are_found(project, side, clockwise, square, kind, found):
+    cfg, out = project(side=side, mine=_ring(clockwise, square, **kind))
     summary = build(cfg, out)
     marked = {w["segment_id"] for w in ways(out) if w["roundabout"] == "1"}
     assert marked == ({f"ring{i}" for i in range(4)} if found else set())
