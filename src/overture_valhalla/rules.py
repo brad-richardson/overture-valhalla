@@ -158,6 +158,11 @@ def access(rules, default: int, t: float, heading: str, skip) -> Access:
             allowed &= ~modes
             destination &= ~modes
         else:
+            if default and not when.get("mode"):
+                # Allowed with no mode, from OSM's access=yes, access=private and the like, says
+                # which of the road's usual users may use it. As in Valhalla's own build, it doesn't
+                # let cars onto a footpath.
+                modes &= default | allowed
             allowed |= modes
             if when.get("heading"):
                 wrong_way &= ~modes

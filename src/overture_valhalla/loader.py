@@ -262,7 +262,7 @@ def _make_connectors(con, rank: int, label: str, earlier: list[int]) -> dict[str
                 AND (kx, ky) NOT IN (SELECT (kx, ky) FROM found_{rank}))"""
         ).fetchone()[0]
     con.execute(
-        f"""CREATE OR REPLACE TEMP TABLE src_{rank} AS
+        f"""CREATE OR REPLACE TABLE src_{rank} AS
             SELECT s.* REPLACE (c.connectors::{columns()["connectors"]} AS connectors)
             FROM src_{rank} s LEFT JOIN (
               SELECT id, list({{'connector_id': coalesce(f.connector_id,
@@ -316,7 +316,7 @@ def _load_source(con, rank: int, src: dict, base: Path, earlier: list[int] = ())
     subtype = "coalesce(subtype::VARCHAR, 'road')" if "subtype" in present else "'road'"
     try:
         con.execute(
-            f"CREATE TEMP TABLE src_{rank} AS SELECT {select}, {geometry} AS geometry, "
+            f"CREATE TABLE src_{rank} AS SELECT {select}, {geometry} AS geometry, "
             f"{subtype} AS subtype, "
             f"{_quote(label)} AS source, {rank} AS rank FROM {rel}"
         )
@@ -432,30 +432,39 @@ def _export(con, work: Path, found: set[str]) -> int:
                  FROM (SELECT id, unnest(ST_Dump(ST_Points(geometry))) AS p FROM segments))
            JOIN points USING (x, y) GROUP BY id"""
     )
-    total = con.execute("SELECT count(*) FROM segments").fetchone()[0]
-    parts = -(-total // PART)
-    # Parts by hash, not by order: sorting every segment with all its columns took longer than the
-    # rest of this. Each part is sorted when it is read.
+    # Valhalla builds its tiles one at a time, reading the ways of each from files far larger than
+    # memory, so ways that are near each other should be written near each other. Releases are in
+    # spatial order already, and the table keeps it, so each part is a run of rows. One file is
+    # written, as DuckDB took four times as long to write a file per part; a part is read back by
+    # the row groups' statistics, and sorted by Valhalla tile then.
+    last = con.execute("SELECT coalesce(max(rowid), -1) FROM segments").fetchone()[0]
+    parts = -(-(last + 1) // PART)
     con.execute(
         f"""COPY (
               SELECT s.* EXCLUDE (geometry), ST_AsWKB(ST_Force2D(geometry))::BLOB AS wkb,
                      list_transform(connectors, lambda c: node_of(c.connector_id)) AS nodes, points,
                      s.id IN (SELECT id FROM referenced WHERE id IS NOT NULL) AS referenced,
                      s.id IN (SELECT id FROM roundabouts) AS roundabout,
-                     hash(s.id) % {parts} AS part
+                     s.id IN (SELECT id FROM short_tons) AS short_tons, {_TILE} AS tile,
+                     s.rowid // {PART} AS part
               FROM segments s LEFT JOIN placed USING (id))
-            TO {_quote(work / "parts")} (FORMAT parquet, PARTITION_BY (part))"""
+            TO {_quote(work / "segments.parquet")} (FORMAT parquet, ROW_GROUP_SIZE 10000)"""
     )
     return parts
 
 
-def _rows(path: Path) -> Iterator[dict]:
-    if not path.exists():  # a part the hash gave no segments
-        return
+# Valhalla's tile at its local level (0.25 degrees) where a segment begins, numbered as Valhalla does:
+# by row from the south, then by column from the west.
+_TILE = """coalesce(floor((ST_Y(ST_StartPoint(geometry)) + 90) / 0.25)::BIGINT * 1440
+                     + floor((ST_X(ST_StartPoint(geometry)) + 180) / 0.25)::BIGINT, 0)"""
+
+
+def _rows(path: Path, part: int) -> Iterator[dict]:
     with duckdb.connect(config={"threads": 1}) as con:
         con.execute("SET enable_progress_bar = false")
         cur = con.execute(
-            f"SELECT * FROM read_parquet({_quote(path / '*.parquet')}) ORDER BY rank, id"
+            f"""SELECT * EXCLUDE (part) FROM read_parquet({_quote(path)}) WHERE part = {part}
+                ORDER BY tile, rank, id"""
         )
         keys = [d[0] for d in cur.description]
         while batch := cur.fetchmany(BATCH):
@@ -467,7 +476,7 @@ def _flatten_part(part: int, parts: int, work: Path, out: Path, options: Options
     """Each part has its own range of way and node ids, so parts do not have to wait."""
     first_way = part * (MAX_WAY_ID // parts) + 1
     first_node = CONNECTOR_NODES + part * 2**40 + 1
-    rows = _rows(work / "parts" / f"part={part}")
+    rows = _rows(work / "segments.parquet", part)
     return flatten(rows, out, part, first_way, first_node, options)
 
 
@@ -531,7 +540,14 @@ def _build(config, sources, base: Path, options: Options, work: Path, out: Path)
         raise SchemaError("input does not match the Overture schema:\n  - " + "\n  - ".join(errors))
     lap("read and check the sources")
 
-    union = " UNION ALL ".join(f"SELECT * FROM src_{i}" for i in _ranks(sources, "segment"))
+    ranks = _ranks(sources, "segment")
+    union = " UNION ALL ".join(f"SELECT * FROM src_{i}" for i in ranks)
+    # A segment from a later source replaces one with the same id. Releases come in spatial order,
+    # which the export keeps, so this keeps the order of each source (a window function would not).
+    newest = " UNION ALL ".join(
+        f"SELECT * FROM src_{i}" + "".join(f" ANTI JOIN src_{j} USING (id)" for j in ranks if j > i)
+        for i in ranks
+    )
     # One point per spot, from the last source that has one there.
     all_points = "".join(
         f" UNION ALL SELECT *, {i} FROM src_{i}" for i in _ranks(sources, "infrastructure")
@@ -545,11 +561,11 @@ def _build(config, sources, base: Path, options: Options, work: Path, out: Path)
             QUALIFY row_number() OVER (PARTITION BY round(x, 7), round(y, 7)
                                        ORDER BY rank DESC, kind) = 1"""
     )
-    con.execute(
-        f"""CREATE TABLE segments AS SELECT * FROM ({union}) WHERE true
-            QUALIFY row_number() OVER (PARTITION BY id ORDER BY rank DESC) = 1"""
-    )
     total = con.execute(f"SELECT count(*) FROM ({union})").fetchone()[0]
+    if len(ranks) == 1:  # nothing to replace, so no need to copy
+        con.execute(f"ALTER TABLE src_{ranks[0]} RENAME TO segments")
+    else:
+        con.execute(f"CREATE TABLE segments AS {newest}")
     kept = con.execute("SELECT count(*) FROM segments").fetchone()[0]
     changed = _overlay(con, sources)
     lap("combine the sources")
@@ -560,7 +576,7 @@ def _build(config, sources, base: Path, options: Options, work: Path, out: Path)
                           options.drive_on_right)  # fmt: skip
     lap("countries and states")
     for i in range(len(sources)):
-        con.execute(f"DROP TABLE src_{i}")
+        con.execute(f"DROP TABLE IF EXISTS src_{i}")
     con.execute(
         "CREATE TABLE rail AS SELECT id, source, 'rail segment' FROM segments WHERE subtype = 'rail'"
     )
