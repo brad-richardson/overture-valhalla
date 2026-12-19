@@ -13,6 +13,8 @@ LEVELS = {"country": 2, "dependency": 2, "region": 4}  # Valhalla reads levels 2
 # Valhalla names streets at junctions in these, as its own build does.
 INTERSECTION_NAMES = ("JP", "KP", "KR", "NI")
 MARGIN = 0.1  # degrees kept around the roads, so that every junction falls inside
+# Valhalla takes weights on roads in these countries to be in short tons, and converts them.
+SHORT_TONS = ("US", "MM", "LR")
 COLUMNS = "key parent admin_level iso_code name name_en drive_on_right allow_intersection_names wkt"
 
 
@@ -21,9 +23,13 @@ def export(con, out: Path, areas: list[int], norms: list[int], drive_on_right: b
 
     Shapes are cut to the area around the segments. Where a division has both a land shape and
     one that takes in its waters, the second is used, as OSM's boundaries do.
+
+    Also makes the table short_tons: the segments with a weight limit that begin in a country
+    where Valhalla reads weights as short tons.
     """
     path = out / "admins.tsv"
     path.unlink(missing_ok=True)
+    con.execute("CREATE OR REPLACE TABLE short_tons (id VARCHAR)")
     if not areas:
         return 0
     union = " UNION ALL ".join(f"SELECT *, {i} AS rank FROM src_{i}" for i in areas)
@@ -70,6 +76,15 @@ def export(con, out: Path, areas: list[int], norms: list[int], drive_on_right: b
                    ST_AsText(ST_Multi(a.shape))
             FROM admins a ORDER BY a.admin_level, a.key"""
     ).fetchall()
+    con.execute(
+        f"""INSERT INTO short_tons
+            SELECT DISTINCT s.id FROM (
+              SELECT id, ST_StartPoint(geometry) AS start FROM segments
+              WHERE list_contains(flatten(list_transform(access_restrictions,
+                      lambda r: list_transform(r."when".vehicle, lambda v: v.dimension))), 'weight')
+            ) s JOIN admins a ON a.admin_level = 2 AND a.country IN ({", ".join(f"'{c}'" for c in SHORT_TONS)})
+                 AND ST_Intersects(a.shape, s.start)"""
+    )
     con.execute("DROP TABLE admins")
     with path.open("w") as f:
         f.write(COLUMNS.replace(" ", "\t") + "\n")

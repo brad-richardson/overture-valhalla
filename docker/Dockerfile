@@ -12,13 +12,17 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
     g++ pkgconf libboost-dev libcurl4-openssl-dev libczmq-dev libgeos-dev libluajit-5.1-dev \
     liblz4-dev libprotobuf-dev libspatialite-dev libsqlite3-dev libzmq3-dev zlib1g-dev libssl-dev \
     libtiff-dev libexpat1-dev libbz2-dev
-COPY writer.cc /src/
-RUN g++ -std=c++20 -O2 -o /usr/local/bin/overture-valhalla-writer /src/writer.cc \
-    $(pkg-config --cflags libvalhalla) -L/usr/local/lib -lvalhalla -lprotobuf-lite -lz -llz4 -lcurl \
-    -lcrypto -lssl -lexpat -lbz2 -lspatialite -lsqlite3 -lgeos_c -lluajit-5.1 -ltiff -lpthread
+COPY writer.cc edges.cc /src/
+RUN for tool in writer edges; do \
+      g++ -std=c++20 -O2 -o /usr/local/bin/overture-valhalla-$tool /src/$tool.cc \
+      $(pkg-config --cflags libvalhalla) -L/usr/local/lib -lvalhalla -lprotobuf-lite -lz -llz4 \
+      -lcurl -lcrypto -lssl -lexpat -lbz2 -lspatialite -lsqlite3 -lgeos_c -lluajit-5.1 -ltiff \
+      -lpthread || exit 1; \
+    done
 
-# The stock image plus one program and two scripts.
+# The stock image plus two programs and two scripts.
 FROM valhalla-${VALHALLA_VERSION}
-COPY --from=compile /usr/local/bin/overture-valhalla-writer /usr/local/bin/
+COPY --from=compile /usr/local/bin/overture-valhalla-writer /usr/local/bin/overture-valhalla-edges \
+    /usr/local/bin/
 COPY build_tiles.sh build_admins.py /usr/local/bin/
 ENTRYPOINT ["build_tiles.sh"]
