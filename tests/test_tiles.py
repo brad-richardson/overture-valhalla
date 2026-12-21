@@ -364,3 +364,27 @@ path = "divisions.parquet"
     ]  # fmt: skip
     # Each edge keeps to the side of the country it starts in.
     assert [e["drive_on_right"] for e in reply["edges"]] == [True, True, False]
+
+
+def test_weights_in_the_us_are_right_after_valhalla_reads_them_as_short_tons(tiles, tmp_path):
+    # Valhalla converts every weight on US roads from short tons. 10 short tons is 9.07 t.
+    con = duckdb.connect()
+    con.execute("INSTALL spatial; LOAD spatial")
+    con.execute(
+        f"""COPY (SELECT 'us' AS division_id, 'country' AS subtype, 'US' AS country,
+                         NULL::VARCHAR AS region, {{'primary': 'Us', 'common': MAP {{}}}} AS names,
+                         ST_GeomFromText('POLYGON((9.9 0.9, 10.1 0.9, 10.1 1.1, 9.9 1.1, 9.9 0.9))')
+                           AS geometry)
+            TO '{tmp_path / "areas.parquet"}'"""
+    )
+    sources = '[[source]]\nname = "areas"\ntype = "division_area"\npath = "areas.parquet"\n'
+    limit = [{"dimension": "weight", "comparison": "greater_than", "value": 10, "unit": "st"}]
+    truck_route = {"access_type": "designated", "when": when(mode=["hgv"]), "between": None}
+    travel = tiles(*block(), west(access_restrictions=[deny(vehicle=limit), truck_route]),
+                   options=sources)  # fmt: skip
+
+    def truck(weight):
+        return travel(NEAR_A, NEAR_D, mode="truck", costing_options={"truck": {"weight": weight}})
+
+    assert truck(9.0) == SHORT
+    assert truck(9.2) == LONG

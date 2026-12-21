@@ -143,11 +143,11 @@ state that includes parts of its neighbors. `overture-valhalla build` prints how
 |---|---|---|---|
 | Segments | 1.87 million | 7.13 million | 61.9 million |
 | Input file | 0.5 GB | 1.8 GB | 17.5 GB, downloaded in 5 min |
-| Transform | 16 s | 52 s | 74 min, on 8 cores with DuckDB held to 12 GB |
-| Valhalla's stages, with our writer | 46 s | 2 min | 1 h 41 min on 8 cores in 40 GB, or 5 h 40 min in 20 GB |
+| Transform | 16 s | 52 s | 25 min, on 8 cores with DuckDB held to 12 GB |
+| Valhalla's stages, with our writer | 46 s | 2 min | 1 h 13 min on 8 cores in 20 GB |
 | Memory, transform | 9 GB | 19 GB, or 9 GB if limited | 16 GB |
-| Memory, Valhalla's stages | 4 GB | 16 GB, or 5 GB with 4 threads | 40 GB, most of it to cache its working files |
-| Scratch disk, transform | 2 GB | 8 GB, or 30 GB with memory limited | 41 GB written out |
+| Memory, Valhalla's stages | 4 GB | 16 GB, or 5 GB with 4 threads | 20 GB, as much as it was given |
+| Scratch disk, transform | 2 GB | 8 GB, or 30 GB with memory limited | 33 GB written out |
 | Scratch disk, Valhalla's stages | 4 GB | 12 GB | under 100 GB |
 | Finished tiles | 0.65 GB | 2.3 GB | 21 GB |
 
@@ -156,34 +156,47 @@ except finding roundabouts, which took 6.5 times as long but is still only 6 s. 
 Texas, in 20 processes), then reading the sources (8 s), finding roundabouts and giving connectors
 node ids (6 s each). DuckDB uses what memory it is allowed: about 80% of the machine unless limited.
 
-Two changes took the Texas transform from 68 to 52 seconds, with the same routes:
+These changes made the transform faster, with the same routes:
 
 - **Node ids from a hash of the connector id**, instead of numbering every connector in order, which
   needed a sort and a join. If two connectors hash the same, the build hashes again with another seed.
   The same goes for splitting segments into parts for the processes: by hash, not by sorting them all.
 - **Roundabouts:** only one-way segments that could be on a loop are read in full. Those that nothing
   leads into, or out of without a sharp bend, are left out first, using just the points at each end.
+- **Writing segments out in the order they came in**, one file, rather than a file for each process.
+  Overture's files are already in order of place. On Texas held to 6 GB this step went from 143 s
+  to 20 s, and the whole transform from 5 min 5 s to 3 min 6 s.
+- **One way for each run of a segment that is alike all along**, rather than one for each edge. Each
+  way still belongs to one segment, so `way_map` still leads from every edge back to its segment
+  and the part of it the edge covers. Massachusetts went from 3.8 million ways to 2.0 million, and
+  Valhalla's stages from 129 s to 38 s with the same routes.
 
 The lower 48 states were a box from 124.8° W to 66.9° W and 24.4° N to 49.4° N, which takes in
 southern Canada and northern Mexico. On the same box, Valhalla's own build from an OSM extract took
-2 h 50 min on 8 cores in 14 GB, and made 22 GB of tiles. A desktop is enough, but two stages
-grew much faster than the data:
+2 h 50 min on 8 cores in 14 GB, and made 22 GB of tiles; reading the PBF file was 1 h 33 min of it.
+From Overture's files, the transform and the tiles together take 1 h 38 min on a desktop.
 
-- **Giving connectors node ids and placing points** took 48 of the transform's 74 minutes. Held to
-  12 GB, DuckDB spilled about 745 GB to disk.
-- **Valhalla's `BuildLocalTiles`** took 3 h 51 min in 20 GB, against 5 s for Texas and 18 min on
-  OSM data. It reads Valhalla's working files tile by tile. In 40 GB, with the machine less busy,
-  it took 46 min, and all of Valhalla's stages 1 h 30 min rather than 5 h 16 min: the files no
-  longer fit in memory. They are larger than for OSM because we write one way per edge, 126.6
-  million ways against OSM's 56.3 million for about the same 127 million edges, and our ways are
-  in no order of place. Numbering nodes in order of place alone changed little: on Texas in 6 GB,
-  41 s rather than 47 s. Fewer, longer ways should close most of the remaining gap; not yet tried.
+- **The transform** spends 3 min reading the sources, 1 min finding roundabouts, 7 min giving
+  connectors node ids and placing points, and 13 min making ways, the Python part, in 8 processes.
+  Peak memory was 16 GB.
+- **The tiles** take 13 min for our writer to write Valhalla's working files, then 60 min in
+  Valhalla's own stages, against 1 h 19 min for the same stages on OSM data, after its 1 h 33 min
+  reading the PBF file. The way joining above made the difference: 69.1 million ways rather than
+  126.6 million (OSM has 56.3 million), in order of place. Before, Valhalla's stages took 5 h 40 min in 20 GB, nearly 4 h of it in
+  `BuildLocalTiles`, which reads the working files tile by tile and thrashed once they no longer fit
+  in memory; it now takes 5 min.
 
 Routes agree. Of 520 random trips, 300 by car (a median of 1,950 km), 100 by truck, 60 by bike
 and 60 on foot, 440 took within 2% of the time on OSM's tiles and 510 within 10%. Of the trips picked, five found a
 route only on OSM's tiles, all to or from a ferry or a border crossing (Vancouver Island, Martha's
 Vineyard, Mexicali). Valhalla's statistics put every road class in the US within 0.7% of OSM's
-length.
+length. The same trips on the tiles from joined ways gave the same counts within three trips; the
+few that changed are long car trips from Mexico where Valhalla's search, which is not exact over
+1,000 km, settled on another border crossing.
+
+`checks/edges.py` compares the two sets of tiles edge by edge. In the lower 48, 88% of OSM's
+16.3 million km of edges have one with the same two ends in ours. What differs most is listed in
+[gaps](gaps.md); the largest gaps are lane counts, route direction, dirt surfaces and bike networks.
 
 To use less memory, add `setup = ["SET memory_limit = '8GB'"]` to the config for the transform, and
 run `THREADS=4 docker compose up -d` for the tiles. With those limits Texas took 4 minutes instead of

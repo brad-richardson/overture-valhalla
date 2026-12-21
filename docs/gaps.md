@@ -34,17 +34,24 @@ These can't be fixed in a build: the schema has nowhere to put them.
 |---|---|---|---|
 | **Tolls** on roads (OSM `toll=yes`) | Valhalla charges for entering a toll road and can avoid tolls when asked. Without the flag, the Mass Pike looks free, and car and truck routes take it where OSM's routes don't. Avoiding tolls is not possible. | 5 of the 12 car and truck differences | Nothing. Toll booths are points, and we use those, but most tolls today are gantries with no booth. |
 | **Roundabouts** (OSM `junction=roundabout`) | Valhalla drives a roundabout slower, doesn't charge its turns as turns, and says "take the third exit". Without the flag, a roundabout is a ring of sharp turns. | Several routes avoided rotaries that OSM's routes used | Found from the shape of the roads: see [below](#inferred-roundabouts). |
-| **Lane counts** (OSM `lanes`) | Valhalla reads them from OSM. We haven't measured yet what losing them changes. | Every road | Writes one lane. |
+| **Lane counts** (OSM `lanes`) | Valhalla reads them from OSM. We haven't measured yet what losing them changes. | Every road: in the lower 48, 403,000 km that OSM gives more than one lane | Writes one lane. |
 | **Painted bike lanes** (OSM `cycleway=lane` and its variants) | Valhalla strongly prefers roads with a bike lane. Without them, a road like Commonwealth Avenue looks like any busy road, and bike routes avoid it. | Most of the 12 bike differences | Nothing. A separate cycleway is a segment of its own and is not affected. |
 | **Walk your bike** (OSM `bicycle=dismount`) | Valhalla lets bikes use such paths at walking speed. The conversion drops the tag, so the path is left to the default for its class, which for footways is no bikes. One test trip went 6.6 km around a 30 m path. | 766 ways | Nothing. Mapping it to `allowed` would let bikes ride at full speed where signs say to walk. |
 | **Ferry crossing times** (OSM `duration`) | Valhalla uses a default ferry speed instead of the timetable. | A walking trip took a different harbor ferry | Nothing. |
+| **Whether a ferry takes cars** (OSM `motor_vehicle` and the like on the ferry route) | Car and truck routes can't use a car ferry. | Lower 48: 10,900 km of ferry routes that OSM's build opens to cars | Closes ferries to cars and trucks: a passenger ferry open to cars would be worse. |
 | **Hazardous loads and axle load** (OSM `hazmat`, `hazmat:*`, `maxaxleload`) | Valhalla's truck routes can avoid roads closed to hazardous loads, such as tunnels, and roads with an axle-load limit. The schema has no hazmat mode, and limits axle count, not load. | Massachusetts, by `valhalla_build_statistics`: OSM's build closes 139 km to hazardous loads, 116 of them motorway, and has 68 edges with an axle-load limit. Ours has none. | Nothing. |
 | **How rough a track is** (OSM `tracktype`) | Valhalla drives a track at 20 km/h for grade 1 down to 10 for grade 4, and 5 without a grade. | Zurich: 92% of its 12,800 tracks have a grade, most often grade 2 (15 km/h). With 5 km/h, 32 car trips there took much longer detours than on OSM, some over twice as long. | Drives every track at 15 km/h. That matched 23 more car trips in Zurich, and 3 fewer in Nairobi, where most tracks have no grade. Across Massachusetts, 5 of the 6 car and truck trips that took less time on Overture start or end on a track without a grade, which OSM's build drives at 2 km/h once it is slowed for dirt. |
+| **Which way a numbered route runs** (OSM route relations' `direction` and roles) | Valhalla names a highway leg "I 95 North" and says so in its instructions. Overture's routes carry the number but not the direction. | Massachusetts: 2,056 km of motorway, every interstate, named "I 95" where OSM's build says "I 95 North"; lower 48: about 94,000 km | Writes the number alone. |
+| **Bike route networks** (OSM bicycle route relations) | Valhalla's bike routes prefer roads on a signed bike network. | Massachusetts: 2,180 km; lower 48: 171,000 km | Nothing. |
+| **Sidewalks along a road** (OSM `sidewalk`) | Valhalla's walking routes can prefer roads with a sidewalk. Sidewalks mapped as their own lines are segments, and are not affected. | Massachusetts: about 800 km; lower 48: about 50,000 km | Nothing. |
+| **Street lighting** (OSM `lit`) | Valhalla's walking and bike routes can prefer lit ways when asked. | Massachusetts: 3,113 km; lower 48: 90,000 km | Nothing. |
+| **Whether a path is shared** (OSM `segregated`) | Valhalla treats a cycleway as a bike lane of its own unless it is tagged as shared with people on foot. | Massachusetts: 868 km of shared cycleways; lower 48: 35,000 km | Treats cycleways as bike lanes of their own, as Valhalla does without the tag. |
+| **Drive-throughs and emergency access roads** (OSM `service=drive-through`, `service=emergency_access`) | Valhalla keeps through traffic out of drive-throughs, and lets only emergency vehicles use emergency access roads. | Massachusetts: 193 km and 63 km; lower 48: 7,800 km of drive-throughs | Treats them as ordinary service roads. |
 
 ## Lost when converting from OSM
 
-The schema could say these, but Overture's conversion from OSM loses them. The first three have
-been reported to Overture; the last two haven't yet.
+The schema could say these, but Overture's conversion from OSM loses them. The rule order, one-way,
+private roads and road numbers have been reported to Overture; the others haven't yet.
 
 | What happens | What routes lose | Seen | What this build does |
 |---|---|---|---|
@@ -52,8 +59,11 @@ been reported to Overture; the last two haven't yet.
 | **Separate size limits are merged into one rule.** `maxheight=8'0"` with `maxlength=24'0"` becomes `denied` when height is over 8 ft *and* length is over 24 ft. | Read as the schema says, a vehicle that is only too tall, or only too long, may pass. | Massachusetts: 56 segments, nearly all on the Merritt Parkway, and 6 rules pairing weight with height or length | Applies each condition as its own limit. With this, Valhalla's statistics count 179 edges with a length limit, against 106 before and 193 in OSM's build. |
 | **One-way for everyone, people on foot included.** `oneway=yes` becomes `denied: backward` with no mode. | Nobody may walk against the traffic. | Nearly every one-way street | Lets people on foot walk both ways, unless a rule names them. |
 | **`oneway:bicycle=no` is dropped**, so streets that are two-way for bikes are one-way. | Contraflow bike lanes, a quick way through many neighborhoods. | Marshall Street, Beacon Street, Columbus Avenue and others | Nothing: the data doesn't say. |
-| **One-way that OSM only implies is dropped.** `junction=roundabout`, `junction=circular` and `highway=motorway` are one-way in OSM unless tagged otherwise, but only an explicit `oneway` tag is converted. | Cars may go round those roundabouts the wrong way. These roundabouts also aren't found [below](#inferred-roundabouts), because the loop isn't one-way. | 51 roundabout segments in Boston; 2 of 725 motorway segments | Nothing yet. |
+| **One-way that OSM only implies is dropped.** `junction=roundabout`, `junction=circular` and `highway=motorway` are one-way in OSM unless tagged otherwise, but only an explicit `oneway` tag is converted. | Cars may go round those roundabouts the wrong way. These roundabouts also aren't found [below](#inferred-roundabouts), because the loop isn't one-way. | 51 roundabout segments in Boston; in the lower 48, 64,000 of the 142,000 segments that are roundabouts in OSM; 2 of 725 motorway segments in Boston | Nothing yet. |
 | **Private roads read as open to all.** `access=private` becomes a single rule, `allowed` when `recognized: as_private`, with nothing denying anyone else. | Read literally, a private road is a public one. | About 4,200 such rules in Boston | Treats such a road as open only to trips that start or end on it, as Valhalla does with OSM. |
+| **A road's own number is dropped** where no route relation carries it: OSM `ref` on forest, BLM and county roads. | Guidance says "turn right" rather than "turn right onto FR 672", and the road can't be searched for by number. | Lower 48: 77,000 km with a number in OSM's build and none in ours, half of it tracks | Nothing. |
+| **Bare ground becomes "unpaved"**: OSM `surface=ground`, `dirt` and `earth` all come out as `unpaved`, as does `compacted`. | Valhalla reads `unpaved` as gravel, so a dirt path looks smoother than it is to bikes. | Massachusetts: 5,246 km of dirt and 1,100 km of compacted road read as gravel; lower 48: 203,000 km and 102,000 km | Nothing: the data doesn't say. |
+| **Weights in the US without a unit.** `maxweight=10` means 10 tonnes by OSM's rules, and the conversion makes it 10 t. Valhalla's own build reads every US weight as short tons, so the same tag is 9.07 t there. | Our limits on those roads are 10% higher than in OSM's build. Which is right depends on the sign. | Massachusetts: 110 km | Follows the data. |
 
 ## Where Overture does better than Valhalla's OSM build
 
@@ -75,11 +85,19 @@ These aren't gaps, but they do show up as differences when comparing with OSM.
 
 The build looks for loops of one-way roads that are close to a circle, with no sharp bend, that
 turn the way traffic goes round (left where it drives on the right), and that at least three other
-roads join. It doesn't follow driveways, parking aisles or link roads, so circular drives and
-highway junctions aren't taken for roundabouts. Set `infer_roundabouts = false` to turn this off.
+roads join, not counting driveways, parking aisles and service roads. It doesn't follow those or
+link roads, so circular drives, loops of houses and highway junctions aren't taken for roundabouts.
+Set `infer_roundabouts = false` to turn this off.
 
 In Boston, 94% of the segments it marks are roundabouts in OSM, and most of the rest are traffic
 circles that OSM doesn't tag, such as Oak Square. It finds 81% of OSM's roundabout segments. Most
 of the ones it misses are among the 51 that the conversion leaves two-way (see above). Marking
 roundabouts made three more car and truck trips match OSM. Two others changed: one goes round a
 roundabout the conversion left two-way, and the other is a near tie.
+
+Across the lower 48 states, 84% of the segments it marks are roundabouts in OSM (78% by length),
+and it finds 48% of OSM's roundabout segments. Of those it misses, 87% are two-way in the data, so
+it finds about 88% of the roundabouts that are one-way. Most of the rest it marks are small
+residential loops, some of them traffic circles that OSM doesn't tag. Counting driveways and
+service roads as joining roads, as it did before, marked more loops of houses: 76% were
+roundabouts. A roundabout flag in the schema would make all of this unnecessary.

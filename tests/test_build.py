@@ -1,7 +1,7 @@
 import math
 
 import pytest
-from conftest import parquet, point, road, tsv, when
+from conftest import deny, parquet, point, road, tsv, when
 
 from overture_valhalla import loader
 from overture_valhalla.graph import TURNING
@@ -55,6 +55,19 @@ def ends(out):
     return {w: (ids[0], ids[-1]) for w, ids in found.items()}
 
 
+def edges(out):
+    """(way id, first node, last node) of each edge Valhalla makes: ways split at their nodes."""
+    found, rows, edge = [], iter(table(out, "ways")), None
+    for n in table(out, "waynodes"):
+        if n["shape_index"] == "0":
+            way = int(next(rows)["way_id"])
+        elif n["intersection"] == "1":
+            found.append((way, edge, n["node_id"]))
+        if n["intersection"] == "1":
+            edge = n["node_id"]
+    return found
+
+
 def skipped(out):
     return {(r["segment_id"], r["reason"]) for r in parquet(out / "skipped.parquet")}
 
@@ -73,11 +86,12 @@ def test_cut_at_connectors_and_shared_between_sources(project):
         mine=[road("side", [(0.001, 0), (0.001, 0.001)], [("mid", 0.0), ("end", 1.0)])],
     )
     build(cfg, out)
+    # The two halves of base are alike, so they are one way, with a node where side joins it.
     assert [(w["segment_id"], w["from_frac"], w["to_frac"]) for w in ways(out)] == [
-        ("base", 0.0, 0.5), ("base", 0.5, 1.0), ("side", 0.0, 1.0)]  # fmt: skip
-    e = ends(out)
-    assert e[1][1] == e[2][0] == e[3][0]
-    assert len({n for pair in e.values() for n in pair}) == 4
+        ("base", 0.0, 1.0), ("side", 0.0, 1.0)]  # fmt: skip
+    (_, a, mid), (_, mid2, b), (_, mid3, end) = edges(out)
+    assert mid == mid2 == mid3
+    assert len({a, mid, b, end}) == 4
 
 
 def test_crossing_without_a_shared_connector_does_not_join(project):
@@ -97,7 +111,7 @@ def test_later_source_replaces_same_id(project):
         mine=[road("x", LINE, [*ENDS, ("gate", 0.25)], names={"primary": "New"})],
     )
     assert build(cfg, out)["replaced"] == 1
-    assert [(w["name"], w["source"]) for w in ways(out)] == [("New", "mine")] * 2
+    assert [(w["name"], w["source"]) for w in ways(out)] == [("New", "mine")]
     cut = [n for n in table(out, "waynodes") if n["intersection"] == "1"][1]
     assert float(cut["lon"]) == pytest.approx(0.0005)
 
@@ -106,8 +120,8 @@ def test_connectors_close_together_stay_separate(project):
     # 0.0001 of 222 m is 2 cm, well inside the distance at which a cut reuses a vertex.
     out = result(project, road("x", LINE, [*ENDS, ("m", 0.5), ("n", 0.5001)]),
                  road("y", [(0.001, 0), (0.001, 0.001)], [("n", 0.0), ("z", 1.0)]))  # fmt: skip
-    e = ends(out)
-    assert e[3][0] == e[4][0] and e[4][0] != e[2][0]
+    (_, a, m), (_, m2, n), (_, n2, b), (_, n3, z) = edges(out)
+    assert m == m2 and n == n2 == n3 and len({a, m, n, b, z}) == 5
     assert skipped(out) == set()
 
 
@@ -177,6 +191,37 @@ def test_destination_only_and_truck_routes(project):
     got = {w["segment_id"]: (w["destination"], w["destination_truck"], w["truck_route"])
            for w in ways(out)}  # fmt: skip
     assert got == {"private": ("1", "1", "0"), "trucks": ("0", "1", "0"), "route": ("0", "0", "1")}
+
+
+def test_private_paths_stay_closed_to_cars(project):
+    private = [rule("allowed", recognized=["as_private"])]
+    out = result(
+        project,
+        road("path", LINE, ENDS, cls="path", access_restrictions=private),
+        road("closed", LINE, ENDS, cls="footway", access_restrictions=[deny(), *private]),
+        road("street", LINE, ENDS, access_restrictions=[deny(), *private]),
+        road("open", LINE, ENDS, cls="cycleway", access_restrictions=[rule("allowed")]),
+    )
+    got = {w["segment_id"]: (modes(w)[0], w["destination"]) for w in ways(out)}
+    assert got == {
+        "path": (FOOT | BIKE, "0"),
+        "closed": (FOOT, "0"),
+        "street": (EVERYONE, "1"),
+        "open": (BIKE, "0"),
+    }
+
+
+def test_driveways_and_parking_aisles_are_for_destinations(project):
+    out = result(
+        project,
+        *(
+            road(sub, LINE, ENDS, cls="service", subclass=sub)
+            for sub in ("driveway", "parking_aisle")
+        ),
+        road("alley", LINE, ENDS, cls="service", subclass="alley"),
+    )
+    got = {w["segment_id"]: (w["destination"], w["destination_truck"]) for w in ways(out)}
+    assert got == {"driveway": ("1", "1"), "parking_aisle": ("1", "1"), "alley": ("0", "0")}
 
 
 def test_size_limits(project):
@@ -256,10 +301,10 @@ def test_speed_limits(project):
         road("none", LINE, ENDS),
     )
     got = {w["segment_id"]: w for w in ways(out)}
-    assert (got["mph"]["speed_forward"], got["mph"]["speed_limit"]) == ("48.3", "48.3")
-    assert (got["split"]["speed_forward"], got["split"]["speed_backward"]) == ("50.0", "0")
-    assert (got["truck"]["speed"], got["truck"]["truck_forward"]) == ("80.0", "60.0")
-    assert got["timed"]["speed"] == "50.0"
+    assert (got["mph"]["speed_forward"], got["mph"]["speed_limit"]) == ("48", "48")
+    assert (got["split"]["speed_forward"], got["split"]["speed_backward"]) == ("50", "0")
+    assert (got["truck"]["speed"], got["truck"]["truck_forward"]) == ("80", "60")
+    assert got["timed"]["speed"] == "50"
     assert (got["none"]["speed"], got["none"]["speed_forward"]) == ("35", "0")
     (timed,) = table(out, "speeds")
     assert (int(timed["way_id"]), timed["kmh"], timed["during"]) == (
@@ -282,7 +327,7 @@ def test_every_linear_rule_cuts_the_road(project):
     cases = {
         "access_restrictions": ([rule("denied", between=half, mode=["hgv"])], "modes_forward",
                                 [str(EVERYONE & ~TRUCK), str(EVERYONE)]),
-        "speed_limits": ([limit(50, between=half)], "speed_forward", ["50.0", "0"]),
+        "speed_limits": ([limit(50, between=half)], "speed_forward", ["50", "0"]),
         "road_flags": ([{"values": ["is_bridge"], "between": half}], "bridge", ["1", "0"]),
         "road_surface": ([{"value": "gravel", "between": half}], "surface", ["5", "0"]),
         "subclass_rules": ([{"value": "alley", "between": half}], "use", ["5", "0"]),
@@ -344,7 +389,7 @@ def test_names(project):
 @pytest.mark.parametrize(
     "network, ref, expected",
     [("US:I", "95", "I 95"), ("US:US", "1", "US 1"), ("US:MA", "2A", "MA 2A"), ("US:MA", None, ""),
-     ("de:national", "B 2", "B 2"), (None, "A1", "A1")],
+     ("US:MO:Supplemental", "B", "MO B"), ("US:WI:Dane", "Z", "Z"), ("de:national", "B 2", "B 2"), (None, "A1", "A1")],
 )  # fmt: skip
 def test_route_numbers(project, network, ref, expected):
     routes = [{"network": network, "ref": ref, "between": None}]
@@ -495,7 +540,20 @@ def test_points_sit_on_the_vertex_at_the_same_spot(project):
 
 
 def test_a_barrier_cuts_the_road(project):
-    assert len(ways(result(project, road("r", LINE, ENDS), points=[point("gate", LINE[1])]))) == 2
+    out = result(project, road("r", LINE, ENDS), points=[point("gate", LINE[1])])
+    assert (len(ways(out)), len(edges(out))) == (1, 2)
+
+
+def test_pieces_join_only_where_alike(project):
+    # A name in another language changes nothing Valhalla reads, so it leaves no node behind.
+    french = {"primary": "Main", "rules": [{
+        "variant": "common", "language": "fr", "value": "Principale", "between": [0.2, 0.4],
+        "side": None, "perspectives": None}]}  # fmt: skip
+    out = result(project, road("x", LINE, [*ENDS, ("m", 0.5)], names=french,
+                               speed_limits=[limit(30, between=[0.0, 0.5])]))  # fmt: skip
+    assert [(w["from_frac"], w["to_frac"], w["speed_forward"]) for w in ways(out)] == [
+        (0.0, 0.5, "30"), (0.5, 1.0, "0")]  # fmt: skip
+    assert len(edges(out)) == 2
 
 
 def test_later_source_replaces_a_point(project):
@@ -589,7 +647,7 @@ def test_make_connectors_must_be_true_or_false(project):
         build(cfg, out)
 
 
-def _ring(clockwise=False, square=False):
+def _ring(clockwise=False, square=False, ring_cls="primary", joining=None):
     """A one-way loop of four segments around (0, 0), 40 m across, and three roads that join it."""
     corners = [(0.0002, 0), (0, 0.0002), (-0.0002, 0), (0, -0.0002)]
     if square:
@@ -603,22 +661,31 @@ def _ring(clockwise=False, square=False):
             line = [(0.0002 * math.cos(a + (b - a) * k / 6), 0.0002 * math.sin(a + (b - a) * k / 6))
                     for k in range(7)]  # fmt: skip
         ends = [(f"c{i}", 0.0), (f"c{(i + 1) % 4}", 1.0)]
-        rows.append(road(f"ring{i}", line, ends, cls="primary", access_restrictions=[
+        rows.append(road(f"ring{i}", line, ends, cls=ring_cls, access_restrictions=[
             rule("denied", heading="forward" if clockwise else "backward")]))  # fmt: skip
     for i in range(3):
         x, y = corners[i]
-        rows.append(road(f"in{i}", [(x, y), (x * 3, y * 3)], [(f"c{i}", 0.0), (f"far{i}", 1.0)]))
+        rows.append(
+            road(
+                f"in{i}",
+                [(x, y), (x * 3, y * 3)],
+                [(f"c{i}", 0.0), (f"far{i}", 1.0)],
+                **({"cls": "service", "subclass": joining} if joining else {}),
+            )
+        )
     return rows
 
 
-@pytest.mark.parametrize("side, clockwise, square, found", [
-    ("right", False, False, True),
-    ("right", True, False, False),  # the wrong way round where traffic drives on the right
-    ("left", True, False, True),
-    ("right", False, True, False),  # a block of one-way streets
+@pytest.mark.parametrize("side, clockwise, square, kind, found", [
+    ("right", False, False, {}, True),
+    ("right", True, False, {}, False),  # the wrong way round where traffic drives on the right
+    ("left", True, False, {}, True),
+    ("right", False, True, {}, False),  # a block of one-way streets
+    ("right", False, False, {"ring_cls": "service"}, False),  # a drive round a building
+    ("right", False, False, {"joining": "driveway"}, False),  # a loop of houses
 ])  # fmt: skip
-def test_roundabouts_are_found(project, side, clockwise, square, found):
-    cfg, out = project(side=side, mine=_ring(clockwise, square))
+def test_roundabouts_are_found(project, side, clockwise, square, kind, found):
+    cfg, out = project(side=side, mine=_ring(clockwise, square, **kind))
     summary = build(cfg, out)
     marked = {w["segment_id"] for w in ways(out) if w["roundabout"] == "1"}
     assert marked == ({f"ring{i}" for i in range(4)} if found else set())

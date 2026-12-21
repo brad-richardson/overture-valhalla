@@ -6,10 +6,10 @@ that routes avoid, and directions describe each one.
 
 A roundabout is taken to be a loop of one-way roads that is close to a circle, that turns the
 way traffic goes round (left where it drives on the right), with no sharp bend, and that at least
-three other roads meet. Checked against OSM's own junction=roundabout tags in Boston: 92% of what
-this finds is a roundabout in OSM, most of the rest are traffic circles OSM does not tag, and it
-finds 93% of the one-way roundabouts. A roundabout that the data does not make one-way, which
-happens when OSM only implies it, is not found.
+three other roads meet, not counting driveways, parking aisles and service roads. Checked against
+OSM's own junction=roundabout tags across the lower 48 states: 84% of the segments this marks are
+roundabouts in OSM, and it finds 88% of the one-way ones. A roundabout that the data does not make
+one-way, which happens when OSM only implies it, is not found: that is most of those missed.
 """
 
 from __future__ import annotations
@@ -25,6 +25,9 @@ ROUND = 0.9  # 4πA/P², which is 1 for a circle and about 0.79 for a square
 FEWEST_ROADS = 3  # other roads that meet the loop
 # A loop through any of these is a drive, a car park or a highway junction.
 NOT_THROUGH = ("driveway", "parking_aisle", "link")
+# Driveways and the like lead off a loop of houses as often as off a roundabout, so they don't
+# count among the roads that meet one, and a loop of service roads is a drive round a building.
+MINOR = ("driveway", "parking_aisle")
 # Roads that cars can use, which are the ones a roundabout is made of and joined by.
 NOT_FOR_CARS = ("footway", "cycleway", "steps", "path", "pedestrian", "bridleway", "track")
 
@@ -53,7 +56,7 @@ def find(con, drive_on_right: bool) -> set[str]:
                  AND r."when".vehicle IS NULL AND r."when"."using" IS NULL
                  AND r."when".recognized IS NULL AND r."when".during IS NULL) AS one_way
              FROM car_roads WHERE len(connectors) >= 2 AND ST_NPoints(geometry) >= 2
-               AND coalesce(subclass, '') NOT IN {NOT_THROUGH})
+               AND coalesce(subclass, '') NOT IN {NOT_THROUGH} AND class <> 'service')
            SELECT id, ends, one_way[1]."when".heading = 'forward' AS backward, points
            FROM ruled WHERE len(one_way) = 1 AND shortest <= {LONGEST_M}"""
     )
@@ -81,8 +84,9 @@ def find(con, drive_on_right: bool) -> set[str]:
     ).fetchall()
     meets = dict(
         con.execute(
-            """WITH wanted AS (SELECT DISTINCT unnest(ends) AS c FROM one_way JOIN kept USING (id))
-               SELECT c.connector_id, count(*) FROM (SELECT unnest(connectors) AS c FROM car_roads)
+            f"""WITH wanted AS (SELECT DISTINCT unnest(ends) AS c FROM one_way JOIN kept USING (id))
+               SELECT c.connector_id, count(*) FROM (SELECT unnest(connectors) AS c FROM car_roads
+                 WHERE class <> 'service' AND coalesce(subclass, '') NOT IN {MINOR})
                WHERE c.connector_id IN (FROM wanted) GROUP BY 1"""
         ).fetchall()
     )

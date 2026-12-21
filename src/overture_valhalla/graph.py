@@ -1,8 +1,10 @@
 """Flatten Overture segments into ways, way nodes, turn restrictions and signs for Valhalla.
 
 Each segment is cut at every connector and wherever a rule starts or ends, so each piece has
-uniform attributes. A piece becomes one Valhalla way. Segments that list the same connector id
-share a node there, whichever source they came from.
+uniform attributes. Neighbouring pieces of a segment whose attributes are all the same are then
+joined into one Valhalla way, which keeps a node at each connector between them, so Valhalla still
+makes an edge from each piece. Segments that list the same connector id share a node there,
+whichever source they came from.
 
 `flatten` handles one batch of segments on its own, so batches can run in parallel. `connect`
 then adds what links segments together: turn restrictions and signs.
@@ -15,6 +17,7 @@ from __future__ import annotations
 
 import math
 import struct
+from bisect import bisect_left, bisect_right
 from collections.abc import Iterable
 from itertools import pairwise
 from pathlib import Path
@@ -28,6 +31,7 @@ from .rules import (
     EMERGENCY,
     EVERYONE,
     FOOT,
+    MAX_WEIGHT,
     MOPED,
     MOTORCYCLE,
     TAXI,
@@ -68,6 +72,7 @@ CLASSES = {
     "unknown": (7, OTHER, 25, 0, 1),
 }
 DRIVEWAY_KMH = 12
+PRIVATE_USE = ("driveway", "parking_aisle")
 SUBCLASS_USE = {
     "driveway": 4, "alley": 5, "parking_aisle": 6, "sidewalk": SIDEWALK, "crosswalk": CROSSING,
     "cycle_crossing": CYCLEWAY,
@@ -77,6 +82,7 @@ MAX_SPEED = 140  # the fastest Valhalla assumes
 MAX_VIAS = 31
 # Valhalla applies a turn restriction without a mode to these
 TURNING = CAR | MOPED | TAXI | BUS | BIKE | TRUCK | EMERGENCY | MOTORCYCLE
+SHORT_TON = 0.90718474  # tonnes
 SNAP_M = 1.0  # use an existing vertex when a cut falls within this distance of it
 CUT_AT = ("access_restrictions", "speed_limits", "road_flags", "road_surface", "subclass_rules",
           "level_rules", "routes")  # fmt: skip
@@ -158,11 +164,12 @@ def parse_linestring(wkb: bytes) -> list[tuple[float, float]]:
 
 
 class Vertex:
-    __slots__ = ("frac", "lon", "lat", "connector", "cut", "node")
+    __slots__ = ("frac", "lon", "lat", "connector", "cut", "node", "stop")
 
     def __init__(self, frac, lon, lat):
         self.frac, self.lon, self.lat = frac, lon, lat
         self.connector, self.cut, self.node = None, False, 0
+        self.stop = False  # a node even inside a way: at a connector, or a point such as a gate
 
 
 class Line:
@@ -178,10 +185,11 @@ class Line:
         self.vertices = [Vertex(d / total, x, y) for d, (x, y) in zip(dist, coords)]
         self.vertices[0].cut = self.vertices[-1].cut = True
         self.vertices[-1].frac = 1.0
+        self.fracs = [v.frac for v in self.vertices]  # kept in step with vertices
 
     def cut(self, at: float, connector: str | None = None, node: int = 0) -> bool:
         """Cut at `at`. False if a different connector already sits on that exact spot."""
-        near = min(self.vertices, key=lambda v: abs(v.frac - at))
+        near = self.vertices[self._nearest(at)]
         taken = connector and near.connector not in (None, connector)
         if abs(near.frac - at) * self.length > SNAP_M or (taken and near.frac != at):
             near = self._insert(at)
@@ -189,15 +197,27 @@ class Line:
             return False
         near.cut = True
         if connector and near.connector is None:
-            near.connector, near.node = connector, node
+            near.connector, near.node, near.stop = connector, node, True
         return True
 
+    def _nearest(self, at: float) -> int:
+        """The first of the vertices nearest to `at`."""
+        fracs = self.fracs
+        i = bisect_left(fracs, at)
+        best = i if i < len(fracs) else None
+        if i > 0:
+            j = bisect_left(fracs, fracs[i - 1])
+            if best is None or at - fracs[j] <= fracs[best] - at:
+                best = j
+        return best
+
     def _insert(self, at: float) -> Vertex:
-        i = next(i for i, v in enumerate(self.vertices) if v.frac > at)
+        i = bisect_right(self.fracs, at)
         a, b = self.vertices[i - 1], self.vertices[i]
         r = (at - a.frac) / (b.frac - a.frac)
         new = Vertex(at, a.lon + (b.lon - a.lon) * r, a.lat + (b.lat - a.lat) * r)
         self.vertices.insert(i, new)
+        self.fracs.insert(i, at)
         return new
 
     def attach(self, points: list[dict]) -> list[tuple[Vertex, Point]]:
@@ -210,6 +230,7 @@ class Line:
             p = at.get((round(v.lon, 7), round(v.lat, 7)))
             if p and (point := read(p["kind"], p["tags"], p["name"])):
                 v.cut = v.cut or point.splits
+                v.stop = v.stop or point.splits
                 found.append((v, point))
         return found
 
@@ -236,11 +257,14 @@ def flatten(rows: Iterable[dict], out: Path, part: int, first_way: int, first_no
             for c, node_id in zip(seg["connectors"], seg["nodes"]):
                 if not line.cut(c["at"], c["connector_id"], node_id):
                     skip("connector: another connector is at the same position")
+            ranges = []  # of rules for part of the segment
             for rules in (*(seg[prop] for prop in CUT_AT), (seg["names"] or {}).get("rules")):
                 for rule in rules or []:
-                    for at in rule["between"] or []:
-                        if 0.0 < at < 1.0:
-                            line.cut(at)
+                    if between := rule["between"]:
+                        ranges.append(between)
+                        for at in between:
+                            if 0.0 < at < 1.0:
+                                line.cut(at)
             points = line.attach(seg["points"] or [])
             for v in line.vertices:
                 if not v.node:
@@ -248,18 +272,36 @@ def flatten(rows: Iterable[dict], out: Path, part: int, first_way: int, first_no
                     v.node = node
             for v, point in points:
                 emit("points", v.node, *point[:-2], *map(_name, point[-2:]))
+            # Turn restrictions and signs name the pieces of the segments they refer to, so those
+            # keep a way for each piece.
+            join = not seg["referenced"]
+            runs: list[tuple[list[Vertex], tuple]] = []
+            # Pieces covered by the same rules come out the same, and most segments have no rule
+            # for part of them, so each set of rules is worked out once.
+            known: dict[tuple[bool, ...], tuple | None] = {}
             for piece in line.pieces():
-                start, end = piece[0], piece[-1]
-                made = _way(seg, (start.frac + end.frac) / 2, options, skip)
+                t = (piece[0].frac + piece[-1].frac) / 2
+                key = tuple(covers(b, t) for b in ranges)
+                if key not in known:
+                    known[key] = _way(seg, t, options, skip)
+                made = known[key]
                 if made is None:
+                    runs.append(([], ()))  # a gap: nothing joins across it
+                elif join and runs and runs[-1][1] == made and runs[-1][0][-1] is piece[0]:
+                    runs[-1][0].extend(piece[1:])
+                else:
+                    runs.append((list(piece), made))
+            for vertices, made in runs:
+                if not vertices:
                     continue
                 columns, restrictions, timed_speeds, cars = made
+                start, end = vertices[0], vertices[-1]
                 way += 1
                 emit("ways", way, *columns, int(options.drive_on_right))
                 emit("way_map", way, seg["id"], seg["source"], start.frac, end.frac)
-                for k, v in enumerate(piece):
+                for k, v in enumerate(vertices):
                     emit("waynodes", k, v.node, f"{v.lon:.7f}", f"{v.lat:.7f}",
-                         int(v is start or v is end))  # fmt: skip
+                         int(v is start or v is end or v.stop))  # fmt: skip
                 for direction, r in restrictions:
                     emit("access", way, r.kind, r.value, r.modes, direction,
                          r.except_destination, _text(r.during))  # fmt: skip
@@ -326,7 +368,9 @@ def _refs(routes, t: float) -> str:
             continue
         ref, network = _name(r["ref"]), (r["network"] or "").split(":")
         # US:I, US:US and US:MA name the system. Elsewhere the ref is already complete (A 8, M1).
-        if network[0] == "US" and len(network) > 1 and ref[:1].isdigit():
+        # Missouri's lettered routes are signed as MO B, as OSM tags them.
+        lettered = network[2:] == ["Supplemental"] and network[1] == "MO"
+        if network[0] == "US" and len(network) > 1 and (ref[:1].isdigit() or lettered):
             ref = " ".join([network[1], ref, *(n for n in network[2:3] if n in BANNERS)])
         refs[ref] = None
     return ";".join(refs)
@@ -378,6 +422,11 @@ def _way(seg: dict, t: float, options: Options, skip):
         # As in Valhalla: nobody may use it, unless a request says to ignore construction.
         use, forward, backward = CONSTRUCTION, CLOSED, CLOSED
 
+    if seg.get("short_tons"):
+        # Valhalla takes every weight in these countries to be in short tons, and converts it.
+        forward, backward = (a._replace(restrictions=frozenset(
+            r._replace(value=round(r.value / SHORT_TON)) if r.kind == MAX_WEIGHT else r
+            for r in a.restrictions)) for a in (forward, backward))  # fmt: skip
     restrictions = [(0, r) for r in sorted(forward.restrictions & backward.restrictions)]
     restrictions += [(1, r) for r in sorted(forward.restrictions - backward.restrictions)]
     restrictions += [(2, r) for r in sorted(backward.restrictions - forward.restrictions)]
@@ -395,12 +444,14 @@ def _way(seg: dict, t: float, options: Options, skip):
         names["name"], names["left"], names["right"], names["official"], names["alternate"],
         _refs(seg["routes"], t), road_class, use,
         int(subclass == "link" or "is_link" in flags), forward.modes, backward.modes,
-        int(bool((forward.destination | backward.destination) & CAR)),
-        int(bool((forward.destination | backward.destination) & TRUCK)),
+        # Valhalla's own build keeps through traffic off driveways and parking aisles.
+        int(bool((forward.destination | backward.destination) & CAR) or subclass in PRIVATE_USE),
+        int(bool((forward.destination | backward.destination) & TRUCK) or subclass in PRIVATE_USE),
         int(forward.truck_route or backward.truck_route),
-        round(tagged[0] or tagged[1] or kmh, 1), round(tagged[0], 1), round(tagged[1], 1),
-        round(max(ahead.car or 0, back.car or 0), 1),
-        round(ahead.truck or 0, 1), round(back.truck or 0, 1),
+        # Whole km/h, as Valhalla rounds them: 50 mph is 80, where 80.5 would become 81.
+        round(tagged[0] or tagged[1] or kmh), round(tagged[0]), round(tagged[1]),
+        round(max(ahead.car or 0, back.car or 0)),
+        round(ahead.truck or 0), round(back.truck or 0),
         surface, int("is_tunnel" in flags), int("is_bridge" in flags), int("is_indoor" in flags),
         value_at(seg["level_rules"], t, default=0), cycle_lane, int(ferry),
         int(bool(seg.get("roundabout"))),
