@@ -68,6 +68,7 @@ def tiles(project, image, zones, tmp_path):
             return result if full else [s["id"] for s in result["segments"]]
 
         travel.call = call
+        travel.volume = volume
         return travel
 
     yield start
@@ -178,6 +179,47 @@ def test_turn_restrictions(tiles):
     assert through(NEAR_A, NEAR_D) == LONG
     assert through(NEAR_A, (10.0, 1.005)) == ["south", "west"]
     assert through((10.0, 1.005), NEAR_D) == ["west", "north"]
+
+
+def test_the_edge_dump_lists_each_prohibited_turn(tiles, tmp_path):
+    """checks/edges.py compares builds by what docker/edges.cc writes out."""
+    travel = tiles(
+        road("south", [A, B], [("a", 0.0), ("b", 1.0)], prohibited_transitions=[
+            ban([("a", "west")], heading="backward"),
+            ban([("a", "west"), ("d", "north")], heading="backward"),
+        ]),
+        road("east", [B, C], [("b", 0.0), ("c", 1.0)], prohibited_transitions=[
+            ban([("c", "north")], final="backward", heading="forward", mode=["hgv"]),
+        ]),
+        road("north", [D, C], [("d", 0.0), ("c", 1.0)], prohibited_transitions=[
+            ban([("d", "west")], final="backward", heading="backward", during="Mo-Fr07:00-09:00"),
+        ]),
+        west(),
+    )  # fmt: skip
+    subprocess.run(
+        ["docker", "run", "--rm", "-v", f"{travel.volume}:/tiles:ro", "-v", f"{tmp_path}:/out",
+         "--entrypoint", "overture-valhalla-edges", BUILDER, "/tiles/valhalla.json", "/out", "1"],
+        check=True, capture_output=True,
+    )  # fmt: skip
+    turns = duckdb.sql(f"SELECT * FROM read_csv('{tmp_path}/restrictions.*.tsv', delim='\t')")
+
+    def at(*points):
+        return tuple(round(v, 6) for point in points for v in point)
+
+    found = {
+        (kind, at(p, j, k, q)): (modes & 1 > 0, modes & 8 > 0, bool(timed), vias > 0)
+        for kind, modes, timed, vias, *xy in turns.select(
+            "kind, modes, timed, vias, p_lon, p_lat, j_lon, j_lat, k_lon, k_lat, q_lon, q_lat"
+        ).fetchall()
+        for p, j, k, q in [zip(xy[::2], xy[1::2])]
+    }  # fmt: skip
+    # (car, truck, at certain times, through another road), where a simple one is for all vehicles
+    assert found == {
+        ("simple", at(B, A, A, D)): (False, False, False, False),
+        ("complex", at(B, A, D, C)): (True, True, False, True),
+        ("complex", at(B, C, C, D)): (False, True, False, False),
+        ("complex", at(C, D, D, A)): (True, True, True, False),
+    }
 
 
 def test_ferry_takes_cars_only_if_asked(tiles):

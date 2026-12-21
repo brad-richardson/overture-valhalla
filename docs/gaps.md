@@ -64,6 +64,19 @@ private roads and road numbers have been reported to Overture; the others haven'
 | **A road's own number is dropped** where no route relation carries it: OSM `ref` on forest, BLM and county roads. | Guidance says "turn right" rather than "turn right onto FR 672", and the road can't be searched for by number. | Lower 48: 77,000 km with a number in OSM's build and none in ours, half of it tracks | Nothing. |
 | **Bare ground becomes "unpaved"**: OSM `surface=ground`, `dirt` and `earth` all come out as `unpaved`, as does `compacted`. | Valhalla reads `unpaved` as gravel, so a dirt path looks smoother than it is to bikes. | Massachusetts: 5,246 km of dirt and 1,100 km of compacted road read as gravel; lower 48: 203,000 km and 102,000 km | Nothing: the data doesn't say. |
 | **Weights in the US without a unit.** `maxweight=10` means 10 tonnes by OSM's rules, and the conversion makes it 10 t. Valhalla's own build reads every US weight as short tons, so the same tag is 9.07 t there. | Our limits on those roads are 10% higher than in OSM's build. Which is right depends on the sign. | Massachusetts: 110 km | Follows the data. |
+| **Timed turn restrictions are dropped** where OSM has only `restriction:conditional`, such as `no_left_turn @ (Mo-Fr 07:00-09:00)`. | A turn banned at rush hour is allowed at all times. | Massachusetts: 603 such relations, and 548 turns open to cars here that OSM's build bans at certain times. The whole lower 48 has 228 timed turn restrictions. | Nothing: the data doesn't say. |
+| **A timed turn restriction with a plain tag as well becomes two rules.** `restriction=no_left_turn` with `restriction:conditional=no_left_turn @ (...)` gives one rule for all times and one with `during`. | Read as the schema says, the turn is banned at all times. Valhalla's OSM build bans it only at those times. | Massachusetts: 31 turns | Follows the data. |
+| **U-turns that "only" restrictions ban are allowed.** `only_straight_on` bans every other turn, the U-turn back included, but the conversion lists only the other roads. | Cars may U-turn where only one way on is allowed. | Massachusetts: 476 U-turns open to cars here that OSM's build bans, nearly all from `only_*` restrictions. The schema can say it: Massachusetts has 2,780 other U-turn rules. | Nothing. |
+| **Turn restrictions for some vehicles only are lost**: `restriction:hgv`, `restriction:bus`, and exceptions such as `except=bicycle`. | Trucks and buses may make turns banned for them, and bikes may not make some turns they are exempt from. | Massachusetts: 20 relations for trucks or buses, 119 with an exception. No turn restriction in Overture's Massachusetts data names a mode. | Nothing. |
+
+`checks/edges.py` compares turn restrictions turn by turn. Of the 14,870 turns that OSM's build bans
+for cars in Massachusetts, 12,386 are banned here too. Of the rest, 1,271 are open to cars here: the
+timed ones and U-turns above, and 247 at junctions or through a short road, a fifth of them edited in
+OSM since the release. The others are against one-way traffic, where a ban changes nothing, or where
+the two builds' roads differ. This build bans 150 turns that OSM's build allows, mostly where the
+restriction names a road that runs on through the junction. Valhalla's OSM build knows only which
+road, and Overture which side of the junction, so ours may be the better ones there. We haven't
+checked them one by one.
 
 ## Where Overture does better than Valhalla's OSM build
 

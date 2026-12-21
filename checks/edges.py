@@ -12,6 +12,9 @@ driveway.
 Where the trip comparison in checks/osm.py shows the differences that change routes, this shows
 every difference in the data, including those that only change costs, guidance or rarely used
 options, such as hazardous loads.
+
+Turn restrictions are compared turn by turn, each given by the last stretch of road before it and the
+first one after, so they are compared even where the two builds cut roads in different places.
 """
 
 import argparse
@@ -44,6 +47,8 @@ FLAGS = ["toll", "tunnel", "bridge", "roundabout", "link", "bike_network", "side
          "sidewalk_right", "destonly", "destonly_hgv", "not_thru", "truck_route", "internal",
          "dismount", "use_sidepath", "lit", "sign"]  # fmt: skip
 SAME = ["lanes", "cycle_lane", "surface", "density", "speed_limit", "truck_speed"]
+POINTS = [f"{end}_{xy}" for end in ("s0", "s1", "e0", "e1") for xy in ("lon", "lat")]
+SIMPLE = 1 | 4 | 8 | 64 | 1024  # the modes a simple restriction applies to: all vehicles
 
 
 def dump(tiles: Path, out: Path) -> None:
@@ -68,7 +73,35 @@ def load(con, name: str, folder: Path) -> None:
                    round(greatest(lon0, lon1), 6) AS kx1, round(greatest(lat0, lat1), 6) AS ky1
             FROM read_csv('{folder}/edges.*.tsv', delim='\t', header=true, quote='', escape='',
                           types={{'limits': 'VARCHAR', 'name': 'VARCHAR', 'state': 'VARCHAR',
-                                  'country': 'VARCHAR'}})"""
+                                  'country': 'VARCHAR', {", ".join(f"'{c}': 'VARCHAR'" for c in POINTS)}}})"""
+    )
+    # Each end stretch of each edge, both ways, and whether cars may drive it that way
+    con.execute(
+        f"""CREATE TABLE {name}_stretches AS
+            SELECT stretch, bool_or(car) AS car FROM (
+              SELECT concat_ws(' ', e0_lon, e0_lat, e1_lon, e1_lat) AS stretch, fwd & 1 > 0 AS car
+              FROM {name}
+              UNION ALL SELECT concat_ws(' ', e1_lon, e1_lat, e0_lon, e0_lat), rev & 1 > 0 FROM {name}
+              UNION ALL SELECT concat_ws(' ', s0_lon, s0_lat, s1_lon, s1_lat), fwd & 1 > 0 FROM {name}
+              UNION ALL SELECT concat_ws(' ', s1_lon, s1_lat, s0_lon, s0_lat), rev & 1 > 0 FROM {name})
+            GROUP BY stretch"""
+    )
+    # Each turn a restriction prohibits, and for which modes, when, and how
+    coords = ", ".join(f"'{e}_{xy}': 'VARCHAR'" for e in "pjkq" for xy in ("lon", "lat"))
+    con.execute(
+        f"""CREATE TABLE {name}_turns AS
+            SELECT concat_ws(' ', p_lon, p_lat, j_lon, j_lat, k_lon, k_lat, q_lon, q_lat) AS turn,
+                   any_value(concat_ws(' ', p_lon, p_lat, j_lon, j_lat)) AS before,
+                   any_value(concat_ws(' ', k_lon, k_lat, q_lon, q_lat)) AS after,
+                   bit_or(CASE WHEN kind = 'simple' THEN {SIMPLE} ELSE modes END) AS modes,
+                   bit_or(CASE WHEN timed THEN 0 WHEN kind = 'simple' THEN {SIMPLE} ELSE modes END)
+                     AS always,
+                   bool_or(vias > 0) AS via_way, bool_or(p_lon = q_lon AND p_lat = q_lat) AS u_turn,
+                   any_value(j_lon) AS lon, any_value(j_lat) AS lat,
+                   any_value(from_way) AS from_way, any_value(to_way) AS to_way
+            FROM read_csv('{folder}/restrictions.*.tsv', delim='\t', header=true,
+                          types={{{coords}}})
+            GROUP BY turn"""
     )
 
 
@@ -175,6 +208,58 @@ def compare(con) -> dict:
     return found
 
 
+def turns(con, out: Path) -> dict:
+    """Turns prohibited in each build, by mode, and why some are prohibited in only one."""
+    found = {"by mode": {}}
+    for mode, bit in MODES.items():
+        if mode == "foot":
+            continue
+        o, m, both = con.execute(
+            f"""SELECT (SELECT count(*) FROM osm_turns WHERE modes & {bit} > 0),
+                       (SELECT count(*) FROM ours_turns WHERE modes & {bit} > 0),
+                       (SELECT count(*) FROM osm_turns a JOIN ours_turns b USING (turn)
+                        WHERE a.modes & {bit} > 0 AND b.modes & {bit} > 0)"""
+        ).fetchone()
+        found["by mode"][mode] = {"osm": o, "ours": m, "both": both}
+    # For cars: of the turns only one build prohibits, is the turn there to make in the other?
+    for side, other in (("osm", "ours"), ("ours", "osm")):
+        con.execute(
+            f"""CREATE OR REPLACE TABLE only_{side} AS
+                SELECT t.*, b.stretch IS NOT NULL AND a.stretch IS NOT NULL AS roads,
+                       coalesce(b.car AND a.car, false) AS drivable,
+                       CASE WHEN t.via_way THEN 'through other roads' WHEN t.always & 1 = 0
+                            THEN 'at certain times' WHEN t.u_turn THEN 'U-turn' ELSE 'at a junction'
+                       END AS how
+                FROM {side}_turns t
+                LEFT JOIN {other}_stretches b ON b.stretch = t.before
+                LEFT JOIN {other}_stretches a ON a.stretch = t.after
+                WHERE t.modes & 1 > 0
+                  AND t.turn NOT IN (SELECT turn FROM {other}_turns WHERE modes & 1 > 0)"""
+        )
+        found[f"only {side} (car)"] = {
+            how: {
+                "open in the other": open_,
+                "closed to cars in the other": closed,
+                "a road differs": missing,
+            }
+            for how, open_, closed, missing in con.execute(
+                f"""SELECT how, count(*) FILTER (drivable),
+                           count(*) FILTER (roads AND NOT drivable), count(*) FILTER (NOT roads)
+                    FROM only_{side} GROUP BY how ORDER BY count(*) DESC"""
+            ).fetchall()
+        }
+        con.execute(
+            f"""COPY (SELECT how, lon, lat, from_way, to_way FROM only_{side} WHERE drivable
+                      ORDER BY how, lat, lon) TO '{out / f"turns-only-{side}.tsv"}'
+                (DELIMITER '\t', HEADER)"""
+        )
+    found["both (car), at different times"] = con.execute(
+        """SELECT count(*) FROM osm_turns a JOIN ours_turns b USING (turn)
+           WHERE a.modes & 1 > 0 AND b.modes & 1 > 0 AND (a.always & 1) != (b.always & 1)"""
+    ).fetchone()[0]
+    return found
+
+
 def markdown(found: dict) -> str:
     km = found["km"]
     lines = [
@@ -197,6 +282,21 @@ def markdown(found: dict) -> str:
         rows = found[f"only in {side}'s cuts (km)"]
         lines += ["", f"Not compared, cut differently in {whose} build: "
                   + ", ".join(f"{u} ({c}) {k:,} km" for c, u, k in rows) + "."]  # fmt: skip
+    t = found["turns"]
+    lines += ["", "## Turn restrictions", "",
+              "Turns that restrictions prohibit, by mode: in OSM's build, in ours, and in both.", "",
+              "| Mode | OSM | Ours | Both |", "|---|---|---|---|"]  # fmt: skip
+    lines += [f"| {mode} | {v['osm']:,} | {v['ours']:,} | {v['both']:,} |"
+              for mode, v in t["by mode"].items()]  # fmt: skip
+    for side, whose, other in (("osm", "OSM's build", "ours"), ("ours", "ours", "OSM's")):
+        lines += ["", (f"Turns prohibited for cars only in {whose}, and whether cars can make "
+                       f"them in {other} (listed in turns-only-{side}.tsv):"), "",
+                  (f"| Restriction | Open to cars in {other} | Closed to cars there anyway "
+                   "| A road differs |"), "|---|---|---|---|"]  # fmt: skip
+        lines += [f"| {how} | {v['open in the other']:,} | {v['closed to cars in the other']:,} "
+                  f"| {v['a road differs']:,} |" for how, v in t[f"only {side} (car)"].items()]  # fmt: skip
+    lines += ["", ("Prohibited for cars in both, but at all times in one and at certain times "
+                   f"in the other: {t['both (car), at different times']:,}.")]  # fmt: skip
     return "\n".join(lines) + "\n"
 
 
@@ -218,6 +318,7 @@ def main() -> int:
     load(con, "ours", args.out / "ours")
     match(con)
     found = compare(con)
+    found["turns"] = turns(con, args.out)
     (args.out / "edges.json").write_text(json.dumps(found, indent=1))
     (args.out / "edges.md").write_text(markdown(found))
     print(f"{args.out / 'edges.md'} in {time.monotonic() - start:.0f} s; the edges are in {db}")
