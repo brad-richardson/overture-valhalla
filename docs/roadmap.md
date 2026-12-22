@@ -16,7 +16,7 @@ Two things stay fixed. The Overture schema is the interface, and there is no OSM
 - **Join to an earlier source between its connectors.** `make_connectors` joins your roads to
   Overture's only where Overture already has a connector. Adding one to the earlier segment would join
   the rest.
-- **A demo map.** Click two points, see the route and the Overture segments behind it.
+- **A demo map.** Click two points, see the route and the Overture segments behind it. `route --map` draws one route so far.
 - **Extension fields.** Let a column that is not in the schema yet, such as lanes or ferry travel time,
   feed a Valhalla attribute. This depends on how Overture settles extensions
   ([schema#655](https://github.com/OvertureMaps/schema/pull/655), a draft). A trial with it worked.
@@ -24,7 +24,7 @@ Two things stay fixed. The Overture schema is the interface, and there is no OSM
   language, which Overture's divisions don't have yet, so translated names aren't used.
 - **Per-country access defaults,** such as bikes on trunk roads in some countries. Valhalla's OSM
   build has a table of them. Here access comes only from the data.
-- **Whole countries.** The lower 48 states build on one desktop. See [Scale](findings.md#scale).
+- **The whole world.** Germany and the lower 48 states build on one desktop. See [Scale](findings.md#scale).
 - **A wider release check:** more cities, and trips at set times to cover timed rules.
 
 ## Longer term

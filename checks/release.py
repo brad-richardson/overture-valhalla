@@ -1,29 +1,26 @@
 """Make the same trips on two Overture releases, and report the ones that changed.
 
     uv run python checks/release.py                              # the two newest releases
-    uv run python checks/release.py 2026-10-21.0 2026-11-18.0
+    uv run python checks/release.py 2026-11-18.0 2026-12-16.0
 
 Needs Docker and the internet. Data and tiles go to build/check, the report to build/check/report.md.
 Fails if more than 2% of a city's trips by one mode broke, or more than 5% got slower.
 """
 
 import argparse
-import json
 import subprocess
 import sys
 import tomllib
-import urllib.request
 from pathlib import Path
 
 import duckdb
 
 from overture_valhalla.compare import BUILDER, VERSION, Change, alarms, compare, read_trips, report
 from overture_valhalla.loader import build
+from overture_valhalla.releases import BUCKET, NotOnline, online, pick
 
 HERE = Path(__file__).parent
 WORK = HERE.parent / "build" / "check"
-BUCKET = "s3://overturemaps-us-west-2/release"
-CATALOG = "https://stac.overturemaps.org/catalog.json"
 
 
 def image() -> None:
@@ -38,13 +35,6 @@ def regions() -> dict[str, dict]:
     return tomllib.loads((HERE / "regions.toml").read_text())
 
 
-def newest() -> list[str]:
-    """The releases that are online, oldest first. Overture keeps about two."""
-    with urllib.request.urlopen(CATALOG, timeout=30) as reply:
-        links = json.load(reply)["links"]
-    return sorted(x["href"].split("/")[-2] for x in links if x["rel"] == "child")
-
-
 def fetch(release: str, city: str) -> Path:
     """Download a city's roads, points and the countries and states around them, once."""
     folder = WORK / release / city
@@ -54,6 +44,13 @@ def fetch(release: str, city: str) -> Path:
         f"bbox.xmin <= {east} AND bbox.xmax >= {west} "
         f"AND bbox.ymin <= {north} AND bbox.ymax >= {south}"
     )
+    missing = [n for n in ("segments", "points", "division_areas", "divisions")
+               if not (folder / f"{n}.parquet").exists()]  # fmt: skip
+    if missing:
+        try:
+            pick(release)
+        except NotOnline as exc:
+            raise SystemExit(f"error: {exc}") from None
     con = duckdb.connect()
     con.execute("INSTALL spatial; LOAD spatial; INSTALL httpfs; LOAD httpfs")
     con.execute("SET s3_region = 'us-west-2'")
@@ -114,7 +111,7 @@ def main() -> int:
     args = parser.parse_args()
     if len(args.releases) not in (0, 2):
         parser.error("give two releases, or none for the two newest")
-    releases = args.releases or newest()[-2:]
+    releases = args.releases or online()[-2:]
     if len(releases) < 2:
         parser.error(f"only {releases} is online")
     old, new = releases

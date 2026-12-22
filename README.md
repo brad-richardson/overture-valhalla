@@ -9,42 +9,104 @@ that Valhalla has a counterpart for: access rules, size and time limits, turn re
 names, route numbers, signs, levels and ferries. Traffic signals, stop signs, gates and exit numbers come
 from Overture's `infrastructure` points. [Schema coverage](docs/coverage.md) lists them all.
 
+[What works and what doesn't yet](docs/what-works.md) says in plain words what to expect.
+
 ## Try it
 
-Needs Docker, [uv](https://docs.astral.sh/uv/) and the [DuckDB CLI](https://duckdb.org/docs/installation/).
+Luxembourg, from nothing to a first route. You need git, Docker with Compose, and
+[uv](https://docs.astral.sh/uv/) (it brings its own Python). Allow 4 GB of memory and 4 GB of disk. Everything
+runs on x86, and Valhalla's images also come for ARM, where we haven't tried it.
 
 ```bash
-mkdir -p data
-duckdb < examples/fetch_boston.sql                       # public Overture roads, 60 MB
-uv run overture-valhalla build examples/boston.toml
+git clone https://github.com/brad-richardson/overture-valhalla.git
+cd overture-valhalla
+uv run python examples/fetch.py LU                       # the newest Overture release, about 110 MB
+uv run overture-valhalla build data/lu.toml
 docker compose up -d                                     # builds tiles, starts stock Valhalla 3.9.3
-uv run overture-valhalla route -71.0942 42.3601 -71.0865 42.3625
+uv run overture-valhalla route 6.1296 49.6117 6.1339 49.5999 --map route.html
 ```
 
 ```
-0.83 km, 1.7 min
-    0.04 km  Drive northwest on Massachusetts Avenue/MA 2A.
-    0.50 km  Turn right onto Vassar Street.
-    0.28 km  Turn right onto Main Street.
-    0.00 km  You have arrived at your destination.
+2.25 km, 2.9 min
+    0.06 km  Drive east on Place du Théâtre.
+    0.23 km  Turn left onto Côte d'Eich.
+    1.97 km  Turn left onto Boulevard Royal.
+    0.00 km  Your destination is on the left.
 segments
-  overture    58caf170-cff2-4bcc-b522-d60685093a4a
-  overture    67131190-7a8d-4990-8f09-b911e48bc924
-  overture    883ca514-09ac-47ec-aa9b-30d7d1798786
-  overture    8d899c78-9bcd-4022-b6d2-753a88d49e93
-  overture    ebb46a3d-b908-4078-b189-54f838d97dfc
+  overture    6e687c59-f45f-4426-98d4-fa1e85df5fa3
+  overture    1d3d5cfc-1d9c-4d76-8073-a185fb1141e6
+  overture    b215c438-1182-4138-9eb9-98a110829b23
+  ...
 ```
 
-The last part of the output is the Overture segment ids the route uses. Add `--mode bicycle`,
-`pedestrian` or `truck` for other routes. Any Valhalla client works on `http://127.0.0.1:8190`.
+Points are longitude first, then latitude. The last part of the output is the Overture segment ids the route
+uses. `--map` also draws the route: open `route.html` in a browser. Add `--mode bicycle`, `pedestrian` or `truck`
+for other routes. Any Valhalla client works on `http://127.0.0.1:8190`.
 
-The first `up` downloads time zone boundaries (120 MB of tiles volume), which rules for certain
-times of day need. Use `TIMEZONES=0 docker compose up -d` to do without.
+That took us under a minute, plus what the first `up` does once: it compiles our tile writer (1 to 2 minutes) and
+downloads Valhalla's image and time zone boundaries (120 MB on disk). Rules for certain times of day need those. Use
+`TIMEZONES=0 docker compose up -d` to do without. If `up` fails, `docker compose logs tiles` says why.
 
-After changing inputs, run `build` again, then `docker compose down` and `up -d`.
+### Another area
 
-To use another Valhalla release, set `VALHALLA_VERSION` for `docker compose up`, with `--build` the first
-time. Releases 3.9.0 to 3.9.3 are supported. [The Dockerfile](docker/Dockerfile) says how to add one.
+```bash
+uv run python examples/fetch.py AD                                   # a country, by its two-letter code
+uv run python examples/fetch.py boston -71.32 42.20 -70.90 42.48     # or a box: west south east north
+uv run overture-valhalla build data/boston.toml
+docker compose down && docker compose up -d
+```
+
+`build` and `up` replace the area that was there. To keep both, give the second its own folder, port and project:
+
+```bash
+uv run overture-valhalla build data/boston.toml --out build-boston
+LOAD=./build-boston PORT=8191 docker compose -p valhalla-boston up -d
+uv run overture-valhalla route -71.0942 42.3601 -71.0865 42.3625 \
+  --url http://127.0.0.1:8191 --way-map build-boston/way_map.parquet
+```
+
+Overture publishes about once a month and keeps only the last releases online, usually two. `fetch.py` takes the
+newest, or the one you name with `--release`, and says which exist if that one is gone. It keeps files it already
+has, so delete `data/lu` and run it again to get a newer release.
+
+To remove everything, run `docker compose down -v` and delete the folder.
+
+### Compare with OSM
+
+This makes 400 trips in Luxembourg on Overture's data and on Valhalla's own build from OSM, and lists those that
+differ, with links to the roads. It also needs [osmium](https://osmcode.org/osmium-tool/).
+
+```bash
+mkdir -p build/osm
+curl -L -o build/osm/luxembourg.osm.pbf https://download.geofabrik.de/europe/luxembourg-latest.osm.pbf   # 48 MB
+uv run python checks/osm.py luxembourg                   # about 1 minute; report in build/check/
+```
+
+[checks/osm.py](checks/osm.py) says how to do the same for the other cities.
+
+### A large area
+
+The commands are the same. What it took on a 20-core, 62 GB machine shared with other work:
+
+| | Luxembourg | Massachusetts | Germany | Lower 48 states |
+|---|---|---|---|---|
+| Road segments | 0.26 million | 1.87 million | 17.6 million | 61.9 million |
+| Cores used | 4 | 20 | 4 | 4 |
+| Download | 0.1 GB, 20 s | 0.5 GB | 4.6 GB, 1 min | 17.5 GB, 5 min |
+| `build`: time and memory | 11 s, 1 GB | 16 s, 9 GB | 25 min, 13 GB | 48 min, 15 GB |
+| `build` folder | 0.1 GB | 2 GB | 8 GB | 33 GB |
+| Tiles: time and memory | 10 s¹, 0.4 GB | 46 s, 4 GB | 21 min, up to 18 GB² | 1 h 45 min, up to 18 GB² |
+| Finished tiles | 0.1 GB | 0.65 GB | 5.9 GB | 21 GB |
+
+¹ With time zones, but without compiling the writer and downloading Valhalla's image, which happen once.<br>
+² The limit we set. We didn't measure how much of it was needed.
+
+"Lower 48" is a box that takes in southern Canada and northern Mexico, and Germany includes 30 km around it. While
+tiles are being built, Valhalla's working files take a few times the space of the finished tiles. On
+8 cores the lower 48 took 25 minutes and 1 h 13 min.
+
+To use less memory, run `THREADS=4 docker compose up -d`, and put `setup = ["SET memory_limit = '8GB'"]` at the top of the
+config for `build`. [Findings](docs/findings.md#scale) has more.
 
 ## Input
 
@@ -131,12 +193,11 @@ about 10 minutes. [GitHub runs it](.github/workflows/release-check.yml) each mon
 if a release breaks more than 2% of a city's trips by one mode, or slows more than 5%.
 [Findings](docs/findings.md#release-check) has the first results.
 
-## Results: Massachusetts, Overture 2026-11-18.0
+## Results
 
-1,820,160 segments become routing tiles in about a minute and a quarter on a 20-core desktop. Of 400
-trips across the state by car, truck, bike and on foot, 386 take the same route in about the same time
-as on a Valhalla built from OSM. This suggests the transform loses little. It does not say which data
-is better.
+Of 400 trips across Massachusetts by car, truck, bike and on foot (Overture 2026-11-18.0), 386 take the same route
+in about the same time as on a Valhalla built from OSM. This suggests the transform loses little. It does not say
+which data is better. [What works and what doesn't yet](docs/what-works.md) has the other areas.
 [Findings](docs/findings.md) has the other modes, larger areas, and what we learned about the data.
 [Gaps](docs/gaps.md) lists what Overture data can't tell a router, and what this build does about each.
 

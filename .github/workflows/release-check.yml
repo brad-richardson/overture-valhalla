@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       old:
-        description: Old release, such as 2026-10-21.0. Leave both empty for the two newest.
+        description: Old release, such as 2026-11-18.0. Leave both empty for the two newest.
       new:
         description: New release
 

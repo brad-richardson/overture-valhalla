@@ -4,7 +4,41 @@ import sys
 from pathlib import Path
 
 from .loader import SchemaError, build
-from .lookup import ValhallaError, http, route
+from .lookup import ValhallaError, geojson, http, route
+
+# The background map comes from OpenFreeMap, which needs no key. Nothing is sent anywhere else.
+PAGE = """<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Route</title>
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.css">
+<script src="https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.js"></script>
+<style>html, body, #map { height: 100%; margin: 0 }</style>
+<div id="map"></div>
+<script>
+const route = ROUTE;
+const bounds = new maplibregl.LngLatBounds();
+for (const f of route.features)
+  for (const p of f.geometry.type === "Point" ? [f.geometry.coordinates] : f.geometry.coordinates)
+    bounds.extend(p);
+const map = new maplibregl.Map({container: "map", bounds, fitBoundsOptions: {padding: 60},
+  style: "https://tiles.openfreemap.org/styles/positron"});
+map.addControl(new maplibregl.NavigationControl());
+map.on("load", () => {
+  map.addSource("route", {type: "geojson", data: route});
+  map.addLayer({id: "line", type: "line", source: "route", filter: ["==", "$type", "LineString"],
+    layout: {"line-join": "round", "line-cap": "round"},
+    paint: {"line-color": "#1565c0", "line-width": 5, "line-opacity": 0.8}});
+  map.addLayer({id: "turns", type: "circle", source: "route", filter: ["==", "$type", "Point"],
+    paint: {"circle-radius": 5, "circle-color": "#fff", "circle-stroke-width": 2,
+      "circle-stroke-color": "#1565c0"}});
+  map.on("click", "turns", e => new maplibregl.Popup().setLngLat(e.lngLat)
+    .setText(e.features[0].properties.instruction).addTo(map));
+});
+</script>
+</html>
+"""
 
 
 def main() -> int:
@@ -19,6 +53,7 @@ def main() -> int:
     r.add_argument("--url", default="http://127.0.0.1:8190")
     r.add_argument("--way-map", type=Path, default=Path("build/way_map.parquet"))
     r.add_argument("--json", action="store_true", help="print the full response")
+    r.add_argument("--map", type=Path, metavar="FILE.html", help="also draw the route on a map")
     args = parser.parse_args()
     try:
         return _build(args) if args.cmd == "build" else _route(args, parser)
@@ -51,6 +86,11 @@ def _route(args, parser) -> int:
         parser.error("give at least two points, each as LON LAT")
     points = list(zip(args.coords[::2], args.coords[1::2]))
     result = route(http(args.url), args.way_map, points, args.mode)
+    if args.map:
+        # `<` could end the script early, should a street name have one.
+        found = json.dumps(geojson(result)).replace("<", "\\u003c")
+        args.map.write_text(PAGE.replace("ROUTE", found), encoding="utf-8")
+        print(f"map: {args.map}", file=sys.stderr)
     if args.json:
         print(json.dumps(result))
         return 0
