@@ -201,10 +201,22 @@ def test_destination_only_and_truck_routes(project):
         road("trucks", LINE, ENDS, access_restrictions=[trucks]),
         road("farm", LINE, ENDS, access_restrictions=[rule("allowed", using=["to_farm"])]),
         road("route", LINE, ENDS, access_restrictions=[rule("designated", mode=["hgv"])]),
+        road("atv", LINE, ENDS, access_restrictions=[rule("designated", mode=["motor_vehicle"])]),
+        road("any", LINE, ENDS, access_restrictions=[rule("designated")]),
+        road(
+            "motorway",
+            LINE,
+            ENDS,
+            cls="motorway",
+            access_restrictions=[rule("designated", mode=["motor_vehicle"])],
+        ),
     )
     got = {w["segment_id"]: (w["destination"], w["destination_truck"], w["truck_route"])
            for w in ways(out)}  # fmt: skip
-    assert got == {"private": ("1", "1", "0"), "trucks": ("0", "1", "0"), "route": ("0", "0", "1")}
+    assert got == {
+        "private": ("1", "1", "0"), "trucks": ("0", "1", "0"), "route": ("0", "0", "1"),
+        "atv": ("0", "0", "0"), "any": ("0", "0", "0"), "motorway": ("0", "0", "1"),
+    }  # fmt: skip
 
 
 def test_private_paths_stay_closed_to_cars(project):

@@ -538,7 +538,7 @@ def _way(seg: dict, t: float, options: Options, skip):
         kmh = DRIVEWAY_KMH
     surface = SURFACE.get(value_at(seg["road_surface"], t), surface)
 
-    both = [access(seg["access_restrictions"], default, t, h, skip)
+    both = [access(seg["access_restrictions"], default, t, h, skip, seg["class"] == "motorway")
             for h in ("forward", "backward")]  # fmt: skip
     forward, backward = both
     modes = forward.modes | backward.modes
