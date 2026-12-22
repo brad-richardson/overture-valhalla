@@ -203,13 +203,18 @@ def test_crossings_are_paved_unless_tagged(project):
     assert got == {"footway": "3", "crossing": "1", "gravel": "5"}
 
 
-def test_use_of_ways_left_to_people_on_foot(project):
-    walk = [deny(), rule("allowed", mode=["foot"])]
-    out = result(project, *(road(c, LINE, ENDS, cls=c, access_restrictions=walk)
-                            for c in ("residential", "service", "track", "bridleway")))  # fmt: skip
-    assert {modes(w)[0] for w in ways(out)} == {FOOT}
+@pytest.mark.parametrize("mode, bits, use", [("foot", FOOT, "28"), ("bicycle", BIKE, "20")])
+def test_use_of_ways_left_to_one_mode(project, mode, bits, use):
+    only = [deny(), rule("allowed", mode=[mode])]
+    rows = [road(c, LINE, ENDS, cls=c, access_restrictions=only)
+            for c in ("residential", "service", "living_street", "track", "bridleway")]  # fmt: skip
+    rows.append(road("alley", LINE, ENDS, cls="service", subclass="alley",
+                     access_restrictions=only))  # fmt: skip
+    out = result(project, *rows)
+    assert {modes(w)[0] for w in ways(out)} == {bits}
     got = {w["segment_id"]: w["use"] for w in ways(out)}
-    assert got == {"residential": "28", "service": "28", "track": "3", "bridleway": "28"}
+    assert got == {"residential": use, "alley": use, "bridleway": use,
+                   "service": "11", "living_street": "10", "track": "3"}  # fmt: skip
 
 
 def test_destination_only_and_truck_routes(project):
@@ -223,12 +228,19 @@ def test_destination_only_and_truck_routes(project):
         road("route", LINE, ENDS, access_restrictions=[rule("designated", mode=["hgv"])]),
         road("atv", LINE, ENDS, access_restrictions=[rule("designated", mode=["motor_vehicle"])]),
         road("any", LINE, ENDS, access_restrictions=[rule("designated")]),
+        road(
+            "motorway",
+            LINE,
+            ENDS,
+            cls="motorway",
+            access_restrictions=[rule("designated", mode=["motor_vehicle"])],
+        ),
     )
     got = {w["segment_id"]: (w["destination"], w["destination_truck"], w["truck_route"])
            for w in ways(out)}  # fmt: skip
     assert got == {
         "private": ("1", "1", "0"), "trucks": ("0", "1", "0"), "route": ("0", "0", "1"),
-        "atv": ("0", "0", "0"), "any": ("0", "0", "0"),
+        "atv": ("0", "0", "0"), "any": ("0", "0", "0"), "motorway": ("0", "0", "1"),
     }  # fmt: skip
 
 
