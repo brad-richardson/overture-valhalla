@@ -532,6 +532,8 @@ def _way(seg: dict, t: float, options: Options, skip):
         road_class, use, kmh, default, surface = CLASSES[seg["class"]]
     subclass = value_at(seg["subclass_rules"], t, default=seg["subclass"])
     use = SUBCLASS_USE.get(subclass, use)
+    if use == CROSSING:
+        surface = 1  # paved, as in Valhalla, where a footway is compacted
     if subclass == "driveway":
         kmh = DRIVEWAY_KMH
     surface = SURFACE.get(value_at(seg["road_surface"], t), surface)
