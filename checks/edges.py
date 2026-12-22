@@ -3,8 +3,9 @@
     uv run python checks/edges.py OSM_TILES OVERTURE_TILES [--out build/check/edges]
 
 Each folder is one that docker/build_tiles.sh or Valhalla's own build wrote, with valhalla.json
-and graph/. Edges are matched by their two ends, to 10 cm, whichever way round, so only edges that
-both builds cut at the same places are compared; the report says how much road that is. For each
+and graph/. Edges are matched by their two ends, to 10 cm, whichever way round, and must be about as
+long, within 10% or 20 m, so only edges that both builds cut at the same places are compared; the
+report says how much road that is. For each
 attribute it gives how much of that road the two disagree on, overall and by road class, with the
 most common pairs of values. Weighted by length, so a long motorway counts for more than a short
 driveway.
@@ -20,11 +21,13 @@ yields by the last stretch before them. Gates, bollards, toll booths and the lik
 where they are.
 
 Connectivity: which roads cars cannot reach from the main network, or get back from, in each build,
-and whether the other build connects them, with or without a ferry. Turn restrictions and timed
-rules are not taken into account here.
+and whether the other build connects them, with or without a ferry. Edges are joined where they share
+a node in the graph, not where they only touch. Only who may use each edge counts: turn restrictions,
+timed rules, and gates and bollards that stop cars are not taken into account.
 """
 
 import argparse
+import heapq
 import json
 import subprocess
 import time
@@ -62,8 +65,41 @@ SIGN = ["exit number", "exit branch", "exit toward", "exit name", "guide branch"
 NODE = {1: "gate", 2: "bollard", 3: "toll booth", 8: "parking", 9: "motorway junction",
         10: "border control", 11: "toll gantry", 12: "sump buster", 13: "building entrance",
         14: "elevator"}  # fmt: skip
-FERRY = 41
+FERRY, CONSTRUCTION = 41, 43
+NEAR = (
+    "greatest(20, 0.1 * greatest(a.length, b.length))"  # how far apart the lengths of a pair may be
+)
 POINTS = [f"{end}_{xy}" for end in ("s0", "s1", "e0", "e1") for xy in ("lon", "lat")]
+TYPES = {
+    "edges": {
+        "BIGINT": "way_id length node0 node1",
+        "DOUBLE": "lon0 lat0 lon1 lat1",
+        "INTEGER": "level class use fwd rev speed truck_speed speed_limit surface toll tunnel bridge "
+                   "roundabout link lanes cycle_lane bike_network sidewalk_left sidewalk_right "
+                   "destonly destonly_hgv not_thru truck_route internal dismount use_sidepath lit "
+                   "density sign names shoulder hov indoor ctry_crossing sac_scale speed_type layer "
+                   "conditional_speeds",
+        "VARCHAR": "limits country state name refs all_names " + " ".join(POINTS),
+    },
+    "directed": {
+        "BIGINT": "way_id",
+        "INTEGER": "class use access",
+        "BOOLEAN": "signal stop yield lane_connectivity",
+        "VARCHAR": "turn_lanes signs " + " ".join(POINTS),
+    },
+    "nodes": {
+        "DOUBLE": "lon lat",
+        "INTEGER": "level type access",
+        "BOOLEAN": "signal tagged_access private_access cash_only_toll",
+        "VARCHAR": "signs",
+    },
+    "restrictions": {
+        "BIGINT": "from_way to_way",
+        "INTEGER": "type modes vias",
+        "BOOLEAN": "timed",
+        "VARCHAR": "kind " + " ".join(f"{e}_{xy}" for e in "pjkq" for xy in ("lon", "lat")),
+    },
+}  # fmt: skip
 SIMPLE = 1 | 4 | 8 | 64 | 1024  # the modes a simple restriction applies to: all vehicles
 
 
@@ -80,37 +116,45 @@ def dump(tiles: Path, out: Path) -> None:
     )  # fmt: skip
 
 
+def rows(folder: Path, kind: str) -> str:
+    """SQL to read one kind of dump. The types are given, as a file may have no rows to tell from."""
+    types = ", ".join(
+        f"'{c}': '{t}'" for t, columns in TYPES[kind].items() for c in columns.split()
+    )
+    return (f"read_csv('{folder}/{kind}.*.tsv', delim='\t', header=true, quote='', escape='', "
+            f"types={{{types}}})")  # fmt: skip
+
+
 def load(con, name: str, folder: Path) -> None:
     """A table of edges, each with its ends in a fixed order and whether that turned it round."""
+    # A closed loop has one end, so its second and last but one points say which way it is drawn.
+    ends = [f"round({c}, 6)" for c in ("lon0", "lat0", "lon1", "lat1")]
     con.execute(
         f"""CREATE TABLE {name} AS
-            SELECT row_number() OVER () AS n, *, (lon1, lat1) < (lon0, lat0) AS flip,
-                   round(least(lon0, lon1), 6) AS kx0, round(least(lat0, lat1), 6) AS ky0,
-                   round(greatest(lon0, lon1), 6) AS kx1, round(greatest(lat0, lat1), 6) AS ky1
-            FROM read_csv('{folder}/edges.*.tsv', delim='\t', header=true, quote='', escape='',
-                          types={{'limits': 'VARCHAR', 'name': 'VARCHAR', 'state': 'VARCHAR',
-                                  'country': 'VARCHAR', 'refs': 'VARCHAR', 'all_names': 'VARCHAR',
-                                  {", ".join(f"'{c}': 'VARCHAR'" for c in POINTS)}}})"""
+            SELECT * EXCLUDE (x0, y0, x1, y1), CASE WHEN flip THEN x1 ELSE x0 END AS kx0,
+                   CASE WHEN flip THEN y1 ELSE y0 END AS ky0, CASE WHEN flip THEN x0 ELSE x1 END AS kx1,
+                   CASE WHEN flip THEN y0 ELSE y1 END AS ky1,
+                   CASE WHEN flip THEN e0_lon || ' ' || e0_lat ELSE s1_lon || ' ' || s1_lat END AS near0
+            FROM (SELECT *, CASE WHEN (x0, y0) = (x1, y1) THEN (e0_lon, e0_lat) < (s1_lon, s1_lat)
+                                 ELSE (x1, y1) < (x0, y0) END AS flip
+                  FROM (SELECT row_number() OVER () AS n, *, {ends[0]} AS x0, {ends[1]} AS y0,
+                               {ends[2]} AS x1, {ends[3]} AS y1
+                        FROM {rows(folder, "edges")}))"""
     )
     # Directed edges with a sign, turn lanes, or a signal, stop or yield at their end
     con.execute(
         f"""CREATE TABLE {name}_directed AS
             SELECT concat_ws(' ', s0_lon, s0_lat, s1_lon, s1_lat) AS first,
                    concat_ws(' ', e0_lon, e0_lat, e1_lon, e1_lat) AS last, way_id, class, use,
-                   access, signal::BOOLEAN AS signal, stop::BOOLEAN AS stop,
-                   yield::BOOLEAN AS yield, lane_connectivity::BOOLEAN AS lane_connectivity,
-                   turn_lanes, signs
-            FROM read_csv('{folder}/directed.*.tsv', delim='\t', header=true, quote='', escape='',
-                          types={{'turn_lanes': 'VARCHAR', 'signs': 'VARCHAR',
-                                  {", ".join(f"'{c}': 'VARCHAR'" for c in POINTS)}}})"""
+                   access, signal, stop, yield, lane_connectivity, turn_lanes, signs
+            FROM {rows(folder, "directed")}"""
     )
     # Nodes that are more than a plain intersection, by where they are, and every edge end
     con.execute(
         f"""CREATE TABLE {name}_points AS
             SELECT printf('%.6f %.6f', lon, lat) AS node, max(type) AS type,
-                   bit_and(access) AS access, bool_or(signal::BOOLEAN) AS signal, max(signs) AS signs
-            FROM read_csv('{folder}/nodes.*.tsv', delim='\t', header=true, quote='', escape='',
-                          types={{'signs': 'VARCHAR'}})
+                   bit_and(access) AS access, bool_or(signal) AS signal, max(signs) AS signs
+            FROM {rows(folder, "nodes")}
             GROUP BY node"""
     )
     con.execute(
@@ -130,7 +174,6 @@ def load(con, name: str, folder: Path) -> None:
             GROUP BY stretch"""
     )
     # Each turn a restriction prohibits, and for which modes, when, and how
-    coords = ", ".join(f"'{e}_{xy}': 'VARCHAR'" for e in "pjkq" for xy in ("lon", "lat"))
     con.execute(
         f"""CREATE TABLE {name}_turns AS
             SELECT concat_ws(' ', p_lon, p_lat, j_lon, j_lat, k_lon, k_lat, q_lon, q_lat) AS turn,
@@ -142,24 +185,24 @@ def load(con, name: str, folder: Path) -> None:
                    bool_or(vias > 0) AS via_way, bool_or(p_lon = q_lon AND p_lat = q_lat) AS u_turn,
                    any_value(j_lon) AS lon, any_value(j_lat) AS lat,
                    any_value(from_way) AS from_way, any_value(to_way) AS to_way
-            FROM read_csv('{folder}/restrictions.*.tsv', delim='\t', header=true,
-                          types={{{coords}}})
+            FROM {rows(folder, "restrictions")}
             GROUP BY turn"""
     )
 
 
 def match(con) -> None:
-    """Pair edges with the same two ends. Where there are several, as with a road and a path side
-    by side, pair those most alike first."""
+    """Pair edges with the same two ends and about the same length. Where there are several, as with a
+    road and a path side by side or the two halves of a loop, pair those most alike first."""
     con.execute(
-        """CREATE TABLE pairs AS
+        f"""CREATE TABLE pairs AS
            SELECT o, m FROM (
              SELECT o, m, row_number() OVER (PARTITION BY o ORDER BY score DESC, m) AS r1,
                     row_number() OVER (PARTITION BY m ORDER BY score DESC, o) AS r2
              FROM (SELECT a.n AS o, b.n AS m,
-                          (a.class = b.class)::INT + (a.use = b.use)::INT
-                          + (abs(a.length - b.length) <= 2)::INT AS score
-                   FROM osm a JOIN ours b USING (kx0, ky0, kx1, ky1)))
+                          4 * (a.near0 = b.near0)::INT + (a.class = b.class)::INT
+                          + (a.use = b.use)::INT + (abs(a.length - b.length) <= 2)::INT AS score
+                   FROM osm a JOIN ours b USING (kx0, ky0, kx1, ky1)
+                   WHERE abs(a.length - b.length) <= {NEAR}))
            WHERE r1 = 1 AND r2 = 1"""
     )
     both = ", ".join(f"o.{c} AS o_{c}, m.{c} AS m_{c}" for c in [*FLAGS, *SAME, "limits", "name",
@@ -420,26 +463,34 @@ def labels(n: int, a, b):
         label = new
 
 
-def drivable(con, name: str, ferries: bool = True) -> None:
-    """{name}_main: for each edge cars may use, whether it is in the main network, the part cars
-    can reach from a motorway in it and get back from; and if not, which cut off part it is in."""
+def network(con, name: str, ferries: bool = True):
+    """(edges cars may use, how many nodes, node at each end, may cars go forward, and backward).
+    {name}_vertex has the number of each node."""
     no_ferry = "" if ferries else f" AND use <> {FERRY}"
     con.execute(
         f"""CREATE OR REPLACE TABLE {name}_vertex AS
-            SELECT row_number() OVER () - 1 AS id, lon, lat FROM (
-              SELECT lon0 AS lon, lat0 AS lat FROM {name} WHERE (fwd | rev) & 1 > 0
-              UNION SELECT lon1, lat1 FROM {name} WHERE (fwd | rev) & 1 > 0)"""
+            SELECT row_number() OVER () - 1 AS id, node, printf('%.6f %.6f', lon, lat) AS place FROM (
+              SELECT node, min(lon) AS lon, min(lat) AS lat FROM (
+                SELECT node0 AS node, lon0 AS lon, lat0 AS lat FROM {name} WHERE (fwd | rev) & 1 > 0
+                UNION ALL SELECT node1, lon1, lat1 FROM {name} WHERE (fwd | rev) & 1 > 0)
+              GROUP BY node)"""
     )
     e = con.execute(
         f"""SELECT e.n, a.id AS a, b.id AS b, e.fwd & 1 > 0 AS cf, e.rev & 1 > 0 AS cr, e.class,
-                   e.length, e.use
-            FROM {name} e JOIN {name}_vertex a ON a.lon = e.lon0 AND a.lat = e.lat0
-            JOIN {name}_vertex b ON b.lon = e.lon1 AND b.lat = e.lat1
+                   e.length
+            FROM {name} e JOIN {name}_vertex a ON a.node = e.node0
+            JOIN {name}_vertex b ON b.node = e.node1
             WHERE (e.fwd | e.rev) & 1 > 0{no_ferry} ORDER BY e.n"""
     ).fetchnumpy()
     n = con.execute(f"SELECT count(*) FROM {name}_vertex").fetchall()[0][0]
     a, b = e["a"].astype(np.int64), e["b"].astype(np.int64)
-    cf, cr = e["cf"].astype(bool), e["cr"].astype(bool)
+    return e, n, a, b, e["cf"].astype(bool), e["cr"].astype(bool)
+
+
+def drivable(con, name: str, ferries: bool = True) -> None:
+    """{name}_main: for each edge cars may use, whether it is in the main network, the part cars
+    can reach from a motorway in it and get back from; and if not, which cut off part it is in."""
+    e, n, a, b, cf, cr = network(con, name, ferries)
     src, dst = np.concatenate((a[cf], b[cr])), np.concatenate((b[cf], a[cr]))
     # Start from the major roads, longest first, and keep the largest network found. In a city
     # extract the longest motorway may be a one-way stub that runs out of the area, so go on until
@@ -464,6 +515,105 @@ def drivable(con, name: str, ferries: bool = True) -> None:
                              "a_main": main[a], "b_main": main[b]})  # fmt: skip
     con.execute(f"CREATE OR REPLACE TABLE {name}_main AS SELECT * FROM main_df")
     con.unregister("main_df")
+
+
+WHY = ["construction, closed", "closed to cars", "no edge with the same ends", "one-way the other way",
+       "the roads touch but are not joined", "the same"]  # fmt: skip
+FAR = 20_000  # nodes to look at before giving up on a way out of a cut off part
+
+
+def ways_out(con):
+    """(part, edge in osm, is it taken forward) for each edge on the shortest ways, in OSM's build,
+    from each part only ours cuts off to our main network and back. The edge is None where the part
+    touches the main network."""
+    e, n, a, b, cf, cr = network(con, "osm", ferries=False)
+    src, dst = np.concatenate((a[cf], b[cr])), np.concatenate((b[cf], a[cr]))
+    edge = np.concatenate((np.flatnonzero(cf), np.flatnonzero(cr)))
+    ahead = np.concatenate((np.ones(cf.sum(), bool), np.zeros(cr.sum(), bool)))
+    # Where our main network is. Two nodes at one place in OSM's build don't meet there either.
+    goal = np.zeros(n, bool)
+    goal[con.execute(
+        """SELECT any_value(id) AS id FROM osm_vertex WHERE place IN (SELECT node FROM ours_main_nodes)
+           GROUP BY place HAVING count(*) = 1"""
+    ).fetchnumpy()["id"].astype(np.int64)] = True  # fmt: skip
+    starts: dict[int, list[int]] = {}
+    for part, v in con.execute(
+        """SELECT DISTINCT part, v.id FROM (SELECT c.part, unnest([c.a, c.b]) AS place
+                                            FROM ours_parts p JOIN ours_cut c USING (part)
+                                            WHERE p.connected AND p.dry)
+           JOIN osm_vertex v USING (place) ORDER BY ALL"""
+    ).fetchall():
+        starts.setdefault(part, []).append(v)
+    found = []
+    for tail, head in ((src, dst), (dst, src)):  # out of the part, then into it
+        order = np.argsort(tail, kind="stable")
+        at = np.concatenate(([0], np.cumsum(np.bincount(tail, minlength=n))))
+        for part, nodes in starts.items():
+            best = dict.fromkeys(nodes, 0)
+            came: dict[int, tuple[int, int]] = {}
+            queue, done = [(0, v) for v in nodes], set()
+            while queue and len(done) < FAR:
+                far, v = heapq.heappop(queue)
+                if v in done:
+                    continue
+                done.add(v)
+                if goal[v]:
+                    if v not in came:
+                        found.append((part, None, True))
+                    while v in came:
+                        v, arc = came[v]
+                        found.append((part, int(e["n"][edge[arc]]), bool(ahead[arc])))
+                    break
+                for arc in order[at[v] : at[v + 1]].tolist():
+                    to, length = int(head[arc]), far + int(e["length"][edge[arc]])
+                    if length < best.get(to, length + 1):
+                        best[to], came[to] = length, (v, arc)
+                        heapq.heappush(queue, (length, to))
+    return found
+
+
+def why_cut_off(con) -> None:
+    """ours_why: for each part that only our build cuts off, the first of WHY that is true of an edge
+    on the shortest way out of it or into it. NULL if there is no such way."""
+    con.execute("CREATE OR REPLACE TABLE ways_out (part BIGINT, o BIGINT, ahead BOOLEAN)")
+    if found := ways_out(con):
+        part, o, ahead = zip(*found)
+        con.execute("INSERT INTO ways_out SELECT unnest(?), unnest(?::BIGINT[]), unnest(?)",
+                    [part, o, ahead])  # fmt: skip
+    con.execute(
+        f"""CREATE OR REPLACE TABLE ours_why AS
+           SELECT p.part, any_value(p.km) AS km, min(CASE
+                    WHEN w.part IS NULL THEN NULL
+                    WHEN w.o IS NULL THEN 4
+                    WHEN m.n IS NULL THEN 2 WHEN m.use = {CONSTRUCTION} THEN 0
+                    WHEN (m.fwd | m.rev) & 1 = 0 THEN 1
+                    WHEN CASE WHEN w.ahead = (o.flip = m.flip) THEN m.fwd ELSE m.rev END & 1 = 0 THEN 3
+                    ELSE 5 END) AS why
+           FROM ours_parts p LEFT JOIN ways_out w USING (part) LEFT JOIN osm o ON o.n = w.o
+           LEFT JOIN pairs ON pairs.o = w.o LEFT JOIN ours m ON m.n = pairs.m
+           WHERE p.connected AND p.dry GROUP BY p.part"""
+    )
+
+
+def construction(con) -> dict:
+    """What our build cuts off, and OSM's joins by road, only because of construction: the parts that
+    join the main network again once those roads have the access they have in OSM's build."""
+    con.execute(
+        f"""CREATE OR REPLACE TABLE ours_open AS
+            SELECT m.* REPLACE (
+              CASE WHEN o.n IS NULL THEN m.fwd WHEN o.flip = m.flip THEN o.fwd ELSE o.rev END AS fwd,
+              CASE WHEN o.n IS NULL THEN m.rev WHEN o.flip = m.flip THEN o.rev ELSE o.fwd END AS rev)
+            FROM (SELECT n, node0, node1, lon0, lat0, lon1, lat1, flip, fwd, rev, class, use, length
+                  FROM ours) m
+            LEFT JOIN pairs ON pairs.m = m.n AND m.use = {CONSTRUCTION}
+            LEFT JOIN osm o ON o.n = pairs.o AND o.use <> {CONSTRUCTION}"""
+    )
+    drivable(con, "ours_open")
+    parts, km = con.execute(
+        """SELECT count(*), sum(km) FROM ours_parts WHERE connected AND dry AND part IN (
+             SELECT c.part FROM ours_cut c JOIN ours_open_main m USING (n) WHERE m.main)"""
+    ).fetchone()
+    return {"parts": parts, "km": round(km or 0, 1)}
 
 
 def connectivity(con, out: Path) -> dict:
@@ -535,33 +685,15 @@ def connectivity(con, out: Path) -> dict:
                       FROM {name}_parts WHERE connected ORDER BY km DESC)
                 TO '{out / f"cut-off-{name}.tsv"}' (DELIMITER '\t', HEADER)"""
         )
-    # Where ours cuts off what OSM joins by road: what ours has on OSM's roads at the cut off ends
-    whats = ["construction, closed", "closed to cars", "no edge with the same ends",
-             "one-way the other way", "the same"]  # fmt: skip
-    found["ours: what is on OSM's joining roads"] = {
-        whats[w]: {"parts": k, "km": round(km, 1)}
+    # Where ours cuts off what OSM joins by road: what ours has on OSM's way there
+    why_cut_off(con)
+    found["ours: what is on OSM's way there"] = {
+        "no way found" if w is None else WHY[w]: {"parts": k, "km": round(km, 1)}
         for w, k, km in con.execute(
-            """WITH ends AS (SELECT DISTINCT part, node FROM (
-                               SELECT c.part, unnest([c.a, c.b]) AS node
-                               FROM ours_parts p JOIN ours_cut c USING (part)
-                               WHERE p.connected AND p.dry) WHERE node IS NOT NULL),
-                    osm_end AS (SELECT n, printf('%.6f %.6f', lon0, lat0) AS node FROM osm
-                                UNION ALL SELECT n, printf('%.6f %.6f', lon1, lat1) FROM osm),
-                    links AS (SELECT DISTINCT e.part, o.* FROM ends e JOIN osm_end k USING (node)
-                              JOIN osm o ON o.n = k.n JOIN osm_main om ON om.n = o.n
-                              WHERE om.main),
-                    what AS (SELECT l.part, CASE
-                               WHEN m.n IS NULL THEN 2 WHEN m.use = 43 THEN 0
-                               WHEN (m.fwd | m.rev) & 1 = 0 THEN 1
-                               WHEN (l.fwd & 1, l.rev & 1) != CASE WHEN l.flip = m.flip
-                                    THEN (m.fwd & 1, m.rev & 1) ELSE (m.rev & 1, m.fwd & 1) END THEN 3
-                               ELSE 4 END AS what
-                             FROM links l LEFT JOIN ours m USING (kx0, ky0, kx1, ky1)),
-                    best AS (SELECT part, min(what) AS what FROM what GROUP BY part)
-                SELECT what, count(*), sum(p.km) FROM best JOIN ours_parts p USING (part)
-                GROUP BY what ORDER BY what"""
+            "SELECT why, count(*), sum(km) FROM ours_why GROUP BY why ORDER BY why"
         ).fetchall()
     }
+    found["ours: cut off only by construction"] = construction(con)
     return found
 
 
@@ -638,10 +770,13 @@ def markdown(found: dict) -> str:
         lines.append(f"| {name} | {c[name]['km drivable']:,} | {c[name]['km cut off']:,} "
                      f"| {cell('cut off in both')} | {cell(f'joined by road in {other}')} "
                      f"| {cell(f'joined by a car ferry in {other}')} |")  # fmt: skip
-    lines += ["", "Where ours cuts off what OSM's build joins by road, what ours has on OSM's road "
-              "at the cut: " + "; ".join(f"{w} ({v['parts']:,} parts, {v['km']:,} km)"
-                                          for w, v in c["ours: what is on OSM's joining roads"].items())
+    lines += ["", "Where ours cuts off what OSM's build joins by road, what ours has on OSM's "
+              "shortest way out or in: " + "; ".join(f"{w} ({v['parts']:,} parts, {v['km']:,} km)"
+                                          for w, v in c["ours: what is on OSM's way there"].items())
               + "."]  # fmt: skip
+    v = c["ours: cut off only by construction"]
+    lines += ["", (f"Opening the roads that only ours has under construction joins {v['parts']:,} of "
+                   f"those parts, {v['km']:,} km.")]  # fmt: skip
     return "\n".join(lines) + "\n"
 
 

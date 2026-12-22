@@ -87,6 +87,8 @@ WGS84_A, WGS84_E2 = 6378137.0, 0.00669437999014
 SNAP_M = 1.0  # use an existing vertex when a cut falls within this distance of it
 BRANCH_M = 30.0  # how far past a junction to look, to tell the left exit from the right one
 SHARP = 120  # degrees
+# Between the turns from one side and from the other, to tell whose exits they are.
+CLEAR = 20  # degrees
 LINK = 8  # where `link` is in the columns of a way
 CUT_AT = ("access_restrictions", "speed_limits", "road_flags", "road_surface", "subclass_rules",
           "level_rules", "routes")  # fmt: skip
@@ -558,27 +560,38 @@ def connect(batches: list[Batch], node_of, out: Path) -> dict[str, int]:
 def _exit_numbers(branches: Iterable[Branch]) -> Iterable[tuple[int, str]]:
     """(way, exit number) where a point numbers the left and right exits separately.
 
-    Other ways out of the point keep its plain exit number.
+    Other ways out of the point keep its plain exit number. So does a two-way ramp: Valhalla would
+    show a number on it to traffic coming the other way too.
     """
     nodes: dict[int, list[Branch]] = {}
     for b in branches:
         nodes.setdefault(b.node, []).append(b)
     for at in nodes.values():
-        arriving = [b.bearing for b in at if not b.leaves]
-        if not arriving:
+        both_ways = {b.way for b in at if not b.leaves}
+        # Traffic may arrive from more than one side, as on a two-way road, and what is left for one is
+        # right for the other. The exits are for those who turn least to take them.
+        sides: dict[tuple[int, int], tuple[float, Branch]] = {}
+        for bearing in {b.bearing for b in at if not b.leaves}:
+            # Clockwise from the left. A sharper turn is the other direction of a two-way road.
+            turns = [((b.bearing - bearing + 180) % 360 - 180, b) for b in at if b.leaves]
+            out = sorted((t, b.way, b) for t, b in turns if abs(t) <= SHARP)
+            links = [x for x in out if x[2].link]
+            # Two ramps beside a road that carries on: the numbers are for the ramps.
+            out = links if len(links) > 1 else out
+            if len(out) > 1:
+                (t0, left, b), (t1, right, _) = out[0], out[-1]
+                turn = max(abs(t0), abs(t1))
+                if turn < sides.get((left, right), (360.0, b))[0]:
+                    sides[left, right] = turn, b
+        if not sides:
             continue
-        # Clockwise from the left. A sharper turn is the other direction of a two-way road.
-        turns = [((b.bearing - arriving[0] + 180) % 360 - 180, b) for b in at if b.leaves]
-        out = sorted((t, b.way, b) for t, b in turns if abs(t) <= SHARP)
-        links = [x for x in out if x[2].link]
-        # Two ramps beside a road that carries on: the numbers are for the ramps.
-        out = links if len(links) > 1 else out
-        if len(out) > 1:
-            (_, left, b), (_, right, _) = out[0], out[-1]
-            if b.left:
-                yield left, b.left
-            if b.right:
-                yield right, b.right
+        (turn, (left, right), b), *others = sorted((t, k, b) for k, (t, b) in sides.items())
+        if others and others[0][0] - turn < CLEAR:
+            continue
+        if b.left and left not in both_ways:
+            yield left, b.left
+        if b.right and right not in both_ways:
+            yield right, b.right
 
 
 def _leaving(pieces: list[Piece], connector: str, heading: str | None) -> list[int]:
