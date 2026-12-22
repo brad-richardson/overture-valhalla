@@ -9,14 +9,14 @@ services:
       TIMEZONES: "${TIMEZONES:-1}"   # 0 ignores rules for certain times of day
       THREADS: "${THREADS:-}"        # default: all cores. Fewer threads need less memory.
     volumes:
-      - ./build:/load:ro
+      - ${LOAD:-./build}:/load:ro
       - tiles:/tiles
   valhalla:
     image: ghcr.io/valhalla/valhalla:${VALHALLA_VERSION:-3.9.3}   # stock image, nothing rebuilt
     depends_on:
       tiles: {condition: service_completed_successfully}
     entrypoint: ["valhalla_service", "/tiles/valhalla.json", "4"]
-    ports: ["127.0.0.1:8190:8002"]
+    ports: ["127.0.0.1:${PORT:-8190}:8002"]
     volumes:
       - tiles:/tiles:ro
 volumes:

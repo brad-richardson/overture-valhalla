@@ -17,10 +17,11 @@ from pathlib import Path
 from typing import NamedTuple
 
 import duckdb
-from release import WORK, built, image, newest
+from release import WORK, built, image
 
 from overture_valhalla.compare import serve, serve_osm
 from overture_valhalla.lookup import Call, NoRoute
+from overture_valhalla.releases import pick
 
 HERE = Path(__file__).parent
 OSM = HERE.parent / "build" / "osm"
@@ -116,10 +117,10 @@ def run(call: Call, case: Case, point: Point) -> tuple[bool, str]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("release", nargs="?", help="an Overture release, such as 2026-11-18.0")
+    parser.add_argument("release", nargs="?", help="an Overture release, such as 2026-12-16.0")
     parser.add_argument("--osm", action="store_true", help="also run on tiles built from OSM")
     args = parser.parse_args()
-    release = args.release or newest()[-1]
+    release = args.release or pick()
     image()
 
     every = cases()

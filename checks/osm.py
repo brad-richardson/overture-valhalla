@@ -1,14 +1,21 @@
 """Make the same trips on Overture's data and on Valhalla built from OSM, and show where they differ.
 
-    uv run python checks/osm.py 2026-11-18.0 boston
+    uv run python checks/osm.py luxembourg
 
-Needs build/osm/{city}.osm.pbf, cut from an OSM planet from near the release's date, such as:
+Needs Docker, osmium (https://osmcode.org/osmium-tool/) and build/osm/{city}.osm.pbf, from close to the
+release's date. For Luxembourg, Geofabrik's extract will do as it is:
+
+    mkdir -p build/osm
+    curl -L -o build/osm/luxembourg.osm.pbf \\
+        https://download.geofabrik.de/europe/luxembourg-latest.osm.pbf
+
+For a city, cut it from the extract of a larger area:
 
     osmium extract -b -71.25,42.25,-70.95,42.45 --strategy smart \\
-        -S types=multipolygon,boundary planet.osm.pbf -o build/osm/boston.osm.pbf
+        -S types=multipolygon,boundary massachusetts-latest.osm.pbf -o build/osm/boston.osm.pbf
 
 Valhalla's own build needs whole boundaries for the country and state the city is in, which is
-what `--strategy smart` keeps. One run can cut every city: see osmium's `--config`.
+what `--strategy smart` keeps. One run can cut several cities: see osmium's `--config`.
 
 Both builds use the same Valhalla settings, so differences come from the data. Routes are compared
 as OSM ways, since each Overture segment names the OSM way it came from. Ways edited in OSM between
@@ -45,6 +52,7 @@ from overture_valhalla.compare import (
     serve_osm,
 )
 from overture_valhalla.lookup import Call, NoRoute, ways
+from overture_valhalla.releases import pick
 
 HERE = Path(__file__).parent
 OSM = HERE.parent / "build" / "osm"
@@ -143,8 +151,10 @@ def osm_tags(pbf: Path, wanted: set[int]) -> dict[int, str]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("release", help="an Overture release, such as 2026-11-18.0")
-    parser.add_argument("city", nargs="?", default="boston", choices=sorted(regions()))
+    parser.add_argument("city", nargs="?", default="luxembourg", choices=sorted(regions()))
+    parser.add_argument(
+        "--release", help="an Overture release, such as 2026-12-16.0. Default: newest"
+    )
     parser.add_argument("--most", type=int, default=15, help="trips to show in each kind")
     parser.add_argument("--trip", action="append", default=[],
                         help="also write every way only one route uses, with its OSM tags")  # fmt: skip
@@ -152,9 +162,10 @@ def main() -> int:
     pbf = OSM / f"{args.city}.osm.pbf"
     if not pbf.exists():
         raise SystemExit(f"no {pbf}: see the top of {__file__}")
+    release = args.release or pick()
     image()
 
-    folder = built(args.release, args.city)
+    folder = built(release, args.city)
     trips = read_trips(HERE / "trips" / f"{args.city}.csv")
     with serve(folder) as call:
         ours = travel(call, trips)
@@ -221,7 +232,7 @@ def main() -> int:
 
     count = Counter((t.mode, k) for t, k, _, _ in results)
     modes = sorted({t.mode for t in trips})
-    lines = [f"# Overture {args.release} against OSM, {args.city}", "",
+    lines = [f"# Overture {release} against OSM, {args.city}", "",
              f"{len(trips)} trips. Times compare Overture's route to the route on OSM.", "",
              "| Mode | " + " | ".join(KINDS) + " |", "|---|" + "---|" * len(KINDS)]  # fmt: skip
     for mode in modes:

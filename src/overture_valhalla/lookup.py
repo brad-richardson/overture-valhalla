@@ -29,6 +29,10 @@ class NoRoute(ValhallaError):
 
 # https://valhalla.github.io/valhalla/api/turn-by-turn/api-reference/#http-status-codes-and-conditions
 NO_ROUTE = {170, 171, 442}
+HINTS = {
+    125: ". Use auto, truck, bus, bicycle, pedestrian, motorcycle or motor_scooter",
+    171: ". Points are longitude first, then latitude, and must be inside the area you built",
+}
 # trace_attributes refuses a shape over 200 km or 16,000 points unless the server allows more, so a
 # longer route is asked about in pieces this size.
 PIECE_KM = 100
@@ -48,12 +52,16 @@ def http(url: str) -> Call:
         except urllib.error.HTTPError as exc:
             text = exc.read().decode(errors="replace")
             try:
-                kind = NoRoute if json.loads(text)["error_code"] in NO_ROUTE else ValhallaError
+                reply = json.loads(text)
+                code, text = reply["error_code"], reply["error"]
             except (ValueError, KeyError, TypeError):
-                kind = ValhallaError
-            raise kind(f"{action}: {text}") from exc
+                code = None
+            kind = NoRoute if code in NO_ROUTE else ValhallaError
+            raise kind(f"{action}: {text}{HINTS.get(code, '')}") from exc
         except urllib.error.URLError as exc:
-            raise ValhallaError(f"cannot reach Valhalla at {url}: {exc.reason}") from exc
+            raise ValhallaError(
+                f"cannot reach Valhalla at {url}: {exc.reason}. Is it running? See `docker compose ps -a`"
+            ) from exc
 
     return call
 
@@ -96,6 +104,20 @@ def _decode(shape: str) -> list[tuple[float, float]]:
             points.append((lon / 1e6, lat / 1e6))
             pair = []
     return points
+
+
+def geojson(response: dict) -> dict:
+    """A /route response as GeoJSON: a line for each leg, and a point for each instruction."""
+    features = []
+    for leg in response["trip"]["legs"]:
+        line = _decode(leg["shape"])
+        features.append({"type": "Feature", "properties": leg["summary"],
+                         "geometry": {"type": "LineString", "coordinates": line}})  # fmt: skip
+        for m in leg["maneuvers"]:
+            features.append({"type": "Feature", "properties": {"instruction": m["instruction"]},
+                             "geometry": {"type": "Point",
+                                          "coordinates": line[m["begin_shape_index"]]}})  # fmt: skip
+    return {"type": "FeatureCollection", "features": features}
 
 
 def _pieces(points: list[tuple[float, float]]) -> list[list[tuple[float, float]]]:

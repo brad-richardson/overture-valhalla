@@ -1,7 +1,7 @@
 """Choose the trips the release check makes. Run once: the trips must stay the same to be comparable.
 
-    uv run python checks/make_trips.py 2026-10-21.0               # every city
-    uv run python checks/make_trips.py 2026-10-21.0 massachusetts
+    uv run python checks/make_trips.py 2026-12-16.0               # every city
+    uv run python checks/make_trips.py 2026-12-16.0 massachusetts
 
 Each trip starts and ends on roads its mode can use, picked at random, and was possible on the
 release it was chosen from.
@@ -32,9 +32,9 @@ def km(a, b):
     return 6371 * math.hypot(x, math.radians(b[1] - a[1]))
 
 
-def candidates(out: Path, mode: str) -> list[tuple[float, float]]:
-    """The middle of every way this mode can use in both directions or one."""
-    return duckdb.execute(
+def candidates(out: Path, mode: str, country: str | None) -> list[tuple[float, float]]:
+    """The middle of every way this mode can use in both directions or one, in one country if given."""
+    places = duckdb.execute(
         f"""WITH w AS (SELECT * FROM read_csv('{out}/ways.*.tsv', delim='\t', quote='', escape='',
                        all_varchar=true, header=true)),
             n AS (SELECT *, sum((shape_index = '0')::INT) OVER (ORDER BY line) AS i FROM (
@@ -44,6 +44,19 @@ def candidates(out: Path, mode: str) -> list[tuple[float, float]]:
             JOIN (SELECT *, row_number() OVER () AS i FROM w) USING (i)
             WHERE (modes_forward::INT | modes_backward::INT) & {BIT[mode]} > 0 AND ferry = '0'
               AND road_class::INT > 0 GROUP BY i ORDER BY i"""
+    ).fetchall()
+    if not country:
+        return places
+    con = duckdb.connect()
+    con.execute("INSTALL spatial; LOAD spatial")
+    con.execute("CREATE TABLE p AS SELECT unnest(?::DOUBLE[]) AS x, unnest(?::DOUBLE[]) AS y, "
+                "unnest(range(?)) AS i", [*map(list, zip(*places)), len(places)])  # fmt: skip
+    return con.execute(
+        f"""SELECT x, y FROM p WHERE EXISTS (
+                SELECT 1 FROM '{out.parent / "division_areas.parquet"}' a WHERE a.country = ?
+                AND subtype = 'country' AND class = 'land' AND ST_Contains(geometry, ST_Point(x, y)))
+            ORDER BY i""",
+        [country],
     ).fetchall()
 
 
@@ -55,7 +68,7 @@ def main(release: str, cities: list[str]) -> None:
         rng = random.Random(city)
         trips: list[Trip] = []
         for mode, (n, low, high) in wanted.items():
-            places = candidates(out, mode)
+            places = candidates(out, mode, regions()[city].get("country"))
             picked = 0
             while picked < n * 1.5:  # some will not be possible
                 a, b = rng.choice(places), rng.choice(places)
