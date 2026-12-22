@@ -1412,10 +1412,16 @@ signs, have the same text.
 The one-way goes too, and so do bans for trucks, bikes and people on foot. One such OSM way does this to the
 whole segment it is joined into. Other tags go with missing rules in the same way:
 
-- Two limits of one kind, such as `maxweight` and `maxweight:hgv_articulated`: 961 of 1,959 such segments.
-- `oneway:bicycle` on only some of the ways in a segment: 453 of 1,092. Where all the ways have it: 1 of 2,854.
-- `oneway=-1` on only some of the ways: 197 of 300. Where all the ways have it: none of 355.
+- Two limits of one kind on the whole segment, such as `maxweight` and `maxweight:hgv_articulated`: 389 of 389
+  segments with these two. On only part of a segment, the two limits come out right, unless another tag in
+  this list is there too.
+- A condition for trailers, such as `maxweight:hgv:conditional=80000 lbs @ (trailer)`: 654 of 655.
+- `oneway:bicycle=yes` on only some of the ways in a segment: 723 of 727. With only `no`: 1 of 1,448.
 - `destination:ref=401 East/est`, on ten ramps in Ontario.
+
+A separate bug: `oneway=-1` on only some of the ways gives no one-way rule, though other rules stay. It is
+missing on all 289 such segments (52 km, 28 km of it for cars), and there on all 7,252 where the whole segment
+has it. Example: Ockers Drive, New York, `16f95746-8c67-43af-b23d-9ece3865bff0` (w20239500).
 
 **Lost in:** Pipeline, bug.
 
@@ -1423,7 +1429,7 @@ whole segment it is joined into. Other tags go with missing rules in the same wa
 
 **Size:** In the lower 48 build, none of the 574 segments with a condition on a size limit has access rules.
 That makes 134 km of one-way road two-way for cars, 100 km of it motorway, mostly in Kentucky. The other causes
-add about 130 km.
+in the list add about 116 km.
 
 **Examples:**
 
