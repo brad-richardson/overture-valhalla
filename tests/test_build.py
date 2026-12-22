@@ -499,6 +499,10 @@ def test_a_name_that_is_the_route_number_is_left_out(project):
     "network, ref, expected",
     [("US:I", "95", "I 95"), ("US:US", "1", "US 1"), ("US:MA", "2A", "MA 2A"), ("US:MA", None, ""),
      ("US:MO:Supplemental", "B", "MO B"), ("de:national", "B 2", "B 2"), (None, "A1", "A1"),
+     ("MX:MX", "2D", "MEX 2D"), ("MX:MEX", "15", "MEX 15"), ("MX:CHIH", "7", "CHIH 7"), ("MX:MX", "MEX 49D", "MEX 49D"),
+     ("MX:NL:Monterrey", "1", "1"), ("CA:BC", "97C", "BC 97C"), ("CA:NB:tertiary", "105", "NB 105"),
+     ("CA:MB:PTH", "75", "PTH 75"), ("CA:MB:PR", "204", "PR 204"), ("CA:MB", "1", "1"),
+     ("CA:ON:primary", "401", "401"), ("CA:QC:A", "20", "20"),
      # A state's own networks get the state's letters, or those OSM has there.
      ("US:US:Business", "20", "US 20 Business"), ("US:VA:Secondary", "725", "SR 725"),
      ("US:TX:Loop", "360", "Loop 360"), ("US:TX:FM", "1378", "FM 1378"), ("US:TX:FM:Spur", "121", "FM 121 Spur"),
@@ -531,7 +535,22 @@ def test_several_route_numbers_on_a_road(project):
     routes = [{"network": n, "ref": r, "between": None}
               for n, r in (("US:MN", "7"), ("US:MN:Itasca:CSAH", "7"), ("US:US", "2"), ("US:MN:Itasca:CSAH", "7"))]  # fmt: skip
     (way,) = ways(result(project, road("x", LINE, ENDS, routes=routes)))
-    assert way["ref"] == "MN 7;CR 7;US 2"
+    assert way["ref"] == "US 2;MN 7;CR 7"
+
+
+@pytest.mark.parametrize(
+    "routes, expected",
+    [([("US:CR", "9"), ("US:GA", "38"), ("US:US", "84"), ("US:I", "16"), ("US:GA", "4")], "I 16;US 84;GA 4;GA 38;CR 9"),
+     ([("US:US", "191"), ("US:US", "50")], "US 50;US 191"),
+     ([("US:US:Historic", "66"), ("US:KY", "AA"), ("US:KY", "9")], "KY 9;AA;US 66 Hist"),
+     # Elsewhere they stay as they come.
+     ([("e-road", "E 60"), ("ch:motorway", "A1")], "E 60;A1"),
+     ([("MX:MX", "45"), ("US:US", "2")], "MEX 45;US 2")],
+)  # fmt: skip
+def test_the_order_of_route_numbers(project, routes, expected):
+    routes = [{"network": n, "ref": r, "between": None} for n, r in routes]
+    (way,) = ways(result(project, road("x", LINE, ENDS, routes=routes)))
+    assert way["ref"] == expected
 
 
 def test_ferries(project):

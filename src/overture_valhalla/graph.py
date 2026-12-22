@@ -18,6 +18,7 @@ from __future__ import annotations
 import math
 import re
 import struct
+import sys
 from bisect import bisect_left, bisect_right
 from collections.abc import Iterable
 from itertools import pairwise
@@ -440,10 +441,22 @@ def _names(seg: dict, t: float) -> dict[str, str]:
 def _refs(routes, t: float) -> str:
     """Route numbers the way Valhalla's guidance expects them, such as `I 95;US 1`."""
     refs: dict[str, None] = {}
+    american = True
     for r in routes or []:
         if r["ref"] and covers(r["between"], t):
-            refs[_route_number(_name(r["ref"]), (r["network"] or "").split(":"))] = None
-    return ";".join(refs)
+            network = (r["network"] or "").split(":")
+            refs[_route_number(_name(r["ref"]), network)] = None
+            american = american and network[0] == "US"
+    # The routes come in no set order, but the first number is the one people see. OSM's `ref` in the US mostly
+    # has the interstates first, then US, state, county and historic routes, each by number.
+    return ";".join(sorted(refs, key=_us_order) if american else refs)
+
+
+def _us_order(ref: str) -> tuple[int, int]:
+    letters = ref.split(" ")[0]
+    number = re.search(r"\d+", ref)
+    rank = 4 if ref.endswith(" Hist") else {"I": 0, "US": 1, "CR": 3, "CTH": 3}.get(letters, 2)
+    return rank, int(number[0]) if number else sys.maxsize
 
 
 BANNERS = {"Business", "Bypass", "Alternate", "Truck", "Spur", "Loop"}
@@ -473,6 +486,11 @@ FORESTS = (
 )  # US:NFSR:Klamath:NF ends with its letters, US:USFS:minor doesn't
 FOREST_LETTERS = ("FR", "NF", "NFR", "FS")
 ADDED = {**{b: b for b in BANNERS}, "Historic": "Hist", "Toll": "Toll", "Old": "Old"}
+# Outside the US the number mostly stands alone. These are where OSM puts letters before it.
+OTHER_LETTERS = {
+    ("MX", "MX"): "MEX", ("CA", "BC"): "BC", ("CA", "NB"): "NB",
+    ("CA", "MB", "PTH"): "PTH", ("CA", "MB", "PR"): "PR",
+}  # fmt: skip
 HAS_LETTERS = re.compile(r"(CR|CTH|CH|CSAH|PR)[ -]?(?=\d)|(CR|CTH|CH|CSAH|PR) ", re.IGNORECASE)
 
 
@@ -480,8 +498,13 @@ def _route_number(ref: str, network: list[str]) -> str:
     """`I 95`, `MA 2A`, `FM 1378`, `CR 7`: the letters come from the network, `US:I`, `US:MA`, `US:TX:FM`
     or `US:MN:Itasca:CSAH`.
 
-    Outside the US the ref is already complete (A 8, M1).
+    Outside the US the ref is already complete (A 8, M1), but for Mexico and some of Canada.
     """
+    if network[0] in ("MX", "CA") and ref[:1].isdigit():
+        letters = OTHER_LETTERS.get(tuple(network)) or OTHER_LETTERS.get(tuple(network[:2]))
+        if not letters and network[0] == "MX" and len(network) == 2:
+            letters = network[1]  # a state's: CHIH 7
+        return f"{letters} {ref}" if letters else ref
     if network[0] != "US" or len(network) < 2:
         return ref
     state, *rest = network[1:]
