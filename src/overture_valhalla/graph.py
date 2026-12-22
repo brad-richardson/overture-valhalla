@@ -445,11 +445,29 @@ STATEWIDE = {b.lower() for b in BANNERS} | set(
 )
 NOT_COUNTIES = {("TX", "Park"), ("VA", "Herndon")}  # park roads, and a town
 COUNTY_LETTERS = {"WI": "CTH", "LA": "PR"}  # elsewhere CR, the most common form in OSM
+# The letters OSM puts before the number, where they aren't the state's.
+STATE_LETTERS = {
+    "FL": "SR", "IN": "SR", "NV": "SR", "OH": "SR", "UT": "SR", "WA": "SR", "MI": "M", "NE": "N-",
+}  # fmt: skip
+SYSTEM_LETTERS = {
+    ("TX", "FM"): "FM", ("TX", "RM"): "RM", ("TX", "Loop"): "Loop", ("TX", "Spur"): "Spur",
+    ("TX", "Park"): "PR", ("TX", "Beltway"): "BW", ("VA", "Secondary"): "SR",
+    ("TN", "primary"): "SR", ("TN", "secondary"): "SR", ("NE", "Spur"): "S-", ("NE", "Link"): "L-",
+    ("UT", "FA"): "FA", ("FL", "FR"): "FR",  # federal aid, frontage roads
+}  # fmt: skip
+FORESTS = (
+    "USFS",
+    "NFSR",
+    "NSFR",
+)  # US:NFSR:Klamath:NF ends with its letters, US:USFS:minor doesn't
+FOREST_LETTERS = ("FR", "NF", "NFR", "FS")
+ADDED = {**{b: b for b in BANNERS}, "Historic": "Hist", "Toll": "Toll", "Old": "Old"}
 HAS_LETTERS = re.compile(r"(CR|CTH|CH|CSAH|PR)[ -]?(?=\d)|(CR|CTH|CH|CSAH|PR) ", re.IGNORECASE)
 
 
 def _route_number(ref: str, network: list[str]) -> str:
-    """`I 95`, `MA 2A`, `CR 7`: the letters come from the network, `US:I`, `US:MA` or `US:MN:Itasca:CSAH`.
+    """`I 95`, `MA 2A`, `FM 1378`, `CR 7`: the letters come from the network, `US:I`, `US:MA`, `US:TX:FM`
+    or `US:MN:Itasca:CSAH`.
 
     Outside the US the ref is already complete (A 8, M1).
     """
@@ -462,7 +480,14 @@ def _route_number(ref: str, network: list[str]) -> str:
         lettered = rest == ["Supplemental"] and state == "MO"
         if not (ref[:1].isdigit() or lettered):
             return ref
-        return " ".join([state, ref, *(n for n in rest[:1] if n in BANNERS)])
+        if letters := SYSTEM_LETTERS.get((state, *rest[:1])):
+            rest = rest[1:]  # Loop 360, not Loop 360 Loop
+        elif state in FORESTS:
+            letters = rest[-1] if rest and rest[-1] in FOREST_LETTERS else "FR"
+        else:
+            letters = STATE_LETTERS.get(state, state)
+        number = letters + ref if letters.endswith("-") else f"{letters} {ref}"
+        return " ".join([number, *(ADDED[n] for n in rest[:1] if n in ADDED)])
     if m := HAS_LETTERS.match(ref):  # some refs already say CR 10, or Cr 10
         return m[0].upper() + ref[m.end() :]
     # Michigan's are mostly bare in OSM, as are lettered ones in Illinois (A15) and South Carolina
