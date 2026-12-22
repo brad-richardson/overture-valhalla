@@ -542,6 +542,7 @@ def test_several_route_numbers_on_a_road(project):
     "routes, expected",
     [([("US:CR", "9"), ("US:GA", "38"), ("US:US", "84"), ("US:I", "16"), ("US:GA", "4")], "I 16;US 84;GA 4;GA 38;CR 9"),
      ([("US:US", "191"), ("US:US", "50")], "US 50;US 191"),
+     ([("US:US:Historic", "66"), ("US:KY", "AA"), ("US:KY", "9")], "KY 9;AA;US 66 Hist"),
      # Elsewhere they stay as they come.
      ([("e-road", "E 60"), ("ch:motorway", "A1")], "E 60;A1"),
      ([("MX:MX", "45"), ("US:US", "2")], "MEX 45;US 2")],

@@ -18,6 +18,7 @@ from __future__ import annotations
 import math
 import re
 import struct
+import sys
 from bisect import bisect_left, bisect_right
 from collections.abc import Iterable
 from itertools import pairwise
@@ -447,15 +448,15 @@ def _refs(routes, t: float) -> str:
             refs[_route_number(_name(r["ref"]), network)] = None
             american = american and network[0] == "US"
     # The routes come in no set order, but the first number is the one people see. OSM's `ref` in the US mostly
-    # has the interstates first, then US, state and county routes, each by number.
+    # has the interstates first, then US, state, county and historic routes, each by number.
     return ";".join(sorted(refs, key=_us_order) if american else refs)
 
 
 def _us_order(ref: str) -> tuple[int, int]:
     letters = ref.split(" ")[0]
     number = re.search(r"\d+", ref)
-    rank = {"I": 0, "US": 1, "CR": 3, "CTH": 3, "CSAH": 3, "CH": 3}.get(letters, 2)
-    return rank, int(number[0]) if number else 0
+    rank = 4 if ref.endswith(" Hist") else {"I": 0, "US": 1, "CR": 3, "CTH": 3}.get(letters, 2)
+    return rank, int(number[0]) if number else sys.maxsize
 
 
 BANNERS = {"Business", "Bypass", "Alternate", "Truck", "Spur", "Loop"}
