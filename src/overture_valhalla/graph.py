@@ -72,8 +72,9 @@ CLASSES = {
     "bridleway": (7, BRIDLEWAY, 25, 0, 3),
     "unknown": (7, OTHER, 25, 0, 1),
 }
-WALKWAYS = ("footway", "pedestrian", "steps", "path")  # a one-way counts for people on foot too
 DRIVEWAY_KMH = 12
+KEEP_USE = (TRACK, LIVING_STREET, SERVICE)  # whoever may use them
+DRIVES = (4, 5, 6)  # driveway, alley and parking aisle
 PRIVATE_USE = ("driveway", "parking_aisle")
 SUBCLASS_USE = {
     "driveway": 4, "alley": 5, "parking_aisle": 6, "sidewalk": SIDEWALK, "crosswalk": CROSSING,
@@ -544,7 +545,7 @@ def _way(seg: dict, t: float, options: Options, skip):
         kmh = DRIVEWAY_KMH
     surface = SURFACE.get(value_at(seg["road_surface"], t), surface)
 
-    both = [access(seg["access_restrictions"], default, t, h, skip, seg["class"] in WALKWAYS)
+    both = [access(seg["access_restrictions"], default, t, h, skip, seg["class"])
             for h in ("forward", "backward")]  # fmt: skip
     forward, backward = both
     modes = forward.modes | backward.modes
@@ -555,9 +556,9 @@ def _way(seg: dict, t: float, options: Options, skip):
             skip(f"{seg['class']}: no rule says who may use it")
         return None
     if use not in (FERRY, STEPS) and not ferry:  # as Valhalla does for roads left to one mode
-        if not modes & (FOOT | CAR) and modes & BIKE:
+        if not modes & (FOOT | CAR) and modes & BIKE and use not in KEEP_USE:
             use = CYCLEWAY
-        elif modes == FOOT and use in (ROAD, SERVICE, LIVING_STREET, BRIDLEWAY):  # not tracks
+        elif modes == FOOT and use in (ROAD, BRIDLEWAY, *DRIVES):
             use = PEDESTRIAN
     cycle_lane = 0
     if use in (CYCLEWAY, FOOTWAY, PATH) and modes & BIKE:  # separated, dedicated or shared
