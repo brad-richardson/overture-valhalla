@@ -414,6 +414,10 @@ def _names(seg: dict, t: float) -> dict[str, str]:
     if any(r["variant"] == "common" and r["between"] and r["value"] == found["name"]
            for r in rules):  # fmt: skip
         found["name"] = ""
+    # Without a name in OSM, Overture makes an alternate one the primary. It is still an alternate.
+    given = {r["variant"] for r in rules if r["value"] == found["name"] and not r["language"]}
+    if given and given <= {"alternate", "short"}:
+        found["name"] = ""
     for r in rules:
         if not covers(r["between"], t) or r["language"]:
             continue

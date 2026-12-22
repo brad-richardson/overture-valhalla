@@ -469,6 +469,21 @@ def test_names(project):
     assert way["alt_name"] == "Old;Post Road"
 
 
+def test_an_alternate_name_made_primary_is_still_an_alternate(project):
+    def names(*variants):
+        return {"primary": "Main Street", "common": None, "rules": [
+            {"variant": v, "language": None, "value": "Main Street", "between": None, "side": None}
+            for v in variants]}  # fmt: skip
+
+    rows = [road("+".join(v) or "plain", LINE, ENDS, names=names(*v))
+            for v in ((), ("alternate",), ("short",), ("common", "alternate"), ("official",))]  # fmt: skip
+    got = {w["segment_id"]: (w["name"], w["alt_name"]) for w in
+           ways(result(project, *rows, options="alternate_names = true"))}  # fmt: skip
+    assert got == {"plain": ("Main Street", ""), "alternate": ("", "Main Street"),
+                   "short": ("", "Main Street"), "common+alternate": ("Main Street", ""),
+                   "official": ("Main Street", "")}  # fmt: skip
+
+
 def test_a_name_that_is_the_route_number_is_left_out(project):
     route = [{"network": "US:AL", "ref": "181", "wikidata": None, "between": None}]
     named = {n: {"primary": n, "common": None, "rules": None}
