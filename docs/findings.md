@@ -59,7 +59,7 @@ Smaller things:
   `as_private` is technically open to all. We map it to destination-only.
 - Opening hours lose the separator between times: `Mo-Fr07:00-09:0016:00-18:00`. Valhalla's parser
   copes, but others may not.
-- 49,449 segments have class `unknown` and no access rule, nearly all of them from TomTom. Nothing
+- 49,045 segments in Massachusetts have class `unknown` and no access rule, nearly all of them from TomTom. Nothing
   says who may use them, so they are left out.
 - Destination signs are repeated at connectors where the turn cannot be made: about 40% of those in Boston.
 - Flags and levels often cover only part of a segment.
@@ -92,7 +92,7 @@ each difference comes from.
 Across Massachusetts, 386 of 400 trips took the same route in about the same time (within 10% or a
 minute, and half a km), with car and truck trips up to 200 km in a straight line. Of the 9 car and
 truck trips that differ, 5 start or end on a track, which the two builds drive at different speeds
-(see [tracktype](gaps.md#18-how-rough-a-track-is)), one goes over roads edited in OSM since Overture's
+(see [tracktype](gaps.md#19-how-rough-a-track-is)), one goes over roads edited in OSM since Overture's
 release, and 3 take another route of about the same time.
 
 An earlier comparison, 1,000 random trips against OSM of 2026-11-01 with no admin areas on either side:

@@ -77,7 +77,7 @@ high anyway: anyone reading the data as the schema says still gets them.
 
 | # | Gap | Lost in | Massachusetts | Confidence |
 |---|---|---|---|---|
-| 1 | [Car ferries closed to cars](#1-car-ferries-are-closed-to-cars) | Pipeline | 2,136 km of island roads cut off | High |
+| 1 | [Car ferries closed to cars](#1-car-ferries-are-closed-to-cars) | Pipeline | 2,137 km of island roads cut off | High |
 | 2 | [Access rules in the wrong order](#2-access-rules-come-out-in-the-wrong-order) | Pipeline | 11,284 segments | High |
 | 3 | [Open roads marked under construction](#3-open-roads-are-marked-under-construction) | Pipeline | 83 ways; 19.9 km cut off | High |
 | 4 | [Timed turn bans dropped](#4-timed-turn-bans-are-dropped) | Pipeline | 548 turns | High |
@@ -85,30 +85,30 @@ high anyway: anyone reading the data as the schema says still gets them.
 | 6 | [Turn bans through another road](#6-turn-bans-through-another-road-hit-the-wrong-traffic) | Pipeline | 9 legal turns banned; London 81 | High |
 | 7 | [Emergency access roads open to cars](#7-emergency-access-roads-are-open-to-cars) | Schema | 66.3 km | High |
 | 8 | [HOV lanes open to all cars](#8-hov-lanes-are-open-to-all-cars) | Schema | 45.5 km | High |
-| 9 | [Implied one-way dropped](#9-one-way-that-osm-only-implies-is-dropped) | Pipeline | 371 roundabout ways, 15.2 km | High |
+| 9 | [Implied one-way dropped](#9-one-way-that-osm-only-implies-is-dropped) | Pipeline | 371 roundabout ways, 15.3 km | High |
 | 10 | [One-way for people on foot](#10-one-way-applies-to-people-on-foot) | Pipeline | Nearly every one-way street | High |
 | 11 | [Contraflow for bikes dropped](#11-contraflow-for-bikes-is-dropped) | Pipeline | 37.7 km | Medium |
 | 12 | [Private roads read as open](#12-private-roads-read-as-open-to-all) | Pipeline | Not measured here | High |
 | 13 | [Turn bans for some vehicles lost](#13-turn-bans-for-some-vehicles-are-lost) | Pipeline | 20 + 119 relations | High |
 | 14 | [Hazardous loads and axle load](#14-hazardous-loads-and-axle-load) | Schema | 139 km closed to hazmat | High |
 | 15 | [Size limits merged](#15-separate-size-limits-are-merged-into-one-rule) | Pipeline | 56 segments | High |
-| 16 | [Roads not joined](#16-roads-that-meet-are-not-joined) | Pipeline | 0.9 km cut off at most; London 3.1 | Low |
+| 16 | [Open roads marked abandoned](#16-open-roads-are-marked-abandoned) | Pipeline | 186 ways; 2.8 km cut off; London 2.9 | High |
 | 17 | [US weights without a unit](#17-us-weights-without-a-unit) | Source | 110 km | Medium |
 | 18 | [Tolls](#18-tolls) | Schema | 361 km of road | High |
 | 19 | [Track grade](#19-how-rough-a-track-is) | Schema | Not measured here | High |
-| 20 | [Painted bike lanes](#20-painted-bike-lanes) | Schema | 2,265 km | High |
+| 20 | [Painted bike lanes](#20-painted-bike-lanes) | Schema | 2,266 km | High |
 | 21 | [Walk your bike](#21-walk-your-bike) | Schema | 49 km | High |
-| 22 | [Bike route networks](#22-bike-route-networks) | Schema | 2,341 km | High |
-| 23 | [Bare ground read as gravel](#23-bare-ground-becomes-unpaved) | Pipeline | 6,457 km | High |
-| 24 | [Hiking difficulty](#24-hiking-difficulty) | Schema | 1,012 km | High |
+| 22 | [Bike route networks](#22-bike-route-networks) | Schema | 2,342 km | High |
+| 23 | [Bare ground read as gravel](#23-bare-ground-becomes-unpaved) | Pipeline | 6,452 km | High |
+| 24 | [Hiking difficulty](#24-hiking-difficulty) | Schema | 1,011 km | High |
 | 25 | [Roundabouts](#25-roundabouts) | Schema | 24.6 km after inference | High |
-| 26 | [Lane counts](#26-lane-counts) | Schema | 7,096 km | High |
+| 26 | [Lane counts](#26-lane-counts) | Schema | 7,101 km | High |
 | 27 | [Shared paths](#27-whether-a-path-is-shared) | Schema | 962 km | High |
 | 28 | [Shoulders](#28-shoulders) | Schema | 86 km | Medium |
-| 29 | [Drive-throughs](#29-drive-throughs) | Schema | 193 km | High |
+| 29 | [Drive-throughs](#29-drive-throughs) | Schema | 211 km | High |
 | 30 | [Ferry crossing times](#30-ferry-crossing-times) | Schema | 59 of 83 ferries | High |
 | 31 | [Signals, stops and gates](#31-signals-stops-and-gates-are-not-linked-to-roads) | Schema | 2.7% of signals | High |
-| 32 | [Sidewalks and lighting](#32-sidewalks-and-street-lighting) | Schema | 817 km; 3,115 km | High |
+| 32 | [Sidewalks and lighting](#32-sidewalks-and-street-lighting) | Schema | 817 km; 3,116 km | High |
 | 33 | [Elevators and parking](#33-elevators-and-parking) | Schema (elevators) | 98 elevators | Low |
 | 34 | [Turn lanes](#34-turn-lanes) | Schema | 18,976 roads | High |
 | 35 | [Direction of a numbered route](#35-which-way-a-numbered-route-runs) | Schema | 1,922 km | High |
@@ -132,9 +132,9 @@ worse.
 
 **Size:**
 
-- Massachusetts: five islands with 2,136 km of road can't be reached by car:
-  - Martha's Vineyard, 1,240 km;
-  - Nantucket, 674 km;
+- Massachusetts: five islands with 2,137 km of road can't be reached by car:
+  - Martha's Vineyard, 1,246 km;
+  - Nantucket, 684 km;
   - Fishers Island, 78 km;
   - Chappaquiddick, 77 km;
   - Prudence Island, 52 km.
@@ -469,7 +469,7 @@ tagged otherwise, but only an explicit `oneway` tag is converted.
 
 **Size:**
 
-- Massachusetts: 371 roundabout ways, 15.2 km, that are one-way in OSM's build and two-way here. One
+- Massachusetts: 371 roundabout ways, 15.3 km, that are one-way in OSM's build and two-way here. One
   motorway way, 0.1 km.
 - Boston: 51 roundabout segments, and 2 of 725 motorway segments.
 - Lower 48: 64,000 of the 142,000 segments that are roundabouts in OSM.
@@ -658,28 +658,42 @@ with height or length.
 
 **Confidence:** High.
 
-### 16. Roads that meet are not joined
+### 16. Open roads are marked abandoned
 
-**Wrong:** Some roads that share a node in OSM may have no shared connector in Overture.
+**Wrong:** `is_abandoned` is set on roads whose `highway` tag in OSM is an open road. Any tag that starts
+with `disused:` or `abandoned:` seems to be enough, though those say what a road used to be. A street
+with `disused:oneway=yes` was one-way once. One with `disused:highway=primary` is a smaller road now.
 
-**Lost in:** Pipeline, where it happens.
+**Lost in:** Pipeline.
 
-**This build:** Joins only at connectors.
+**This build:** Leaves out what is marked abandoned, so the road has a hole there. Valhalla's OSM build
+goes by the `highway` tag.
 
-**Size:** Massachusetts: 0.9 km at most, in 13 places where we haven't found another cause. An earlier
-version of this list said 5.2 km. That was Braintree Hill Park, which the release has closed to
-everyone and OSM reopened on 2026-11-04, after the release's data was taken.
+**Size:** Massachusetts:
 
-**Zurich and London:** Zurich: almost nothing (two places, 0.02 km). London: 3.1 km at most, in 21 places
-that aren't at the edge of the area or edited since. We haven't traced those.
+- 526 OSM ways with an open `highway` tag are marked, and cars can use 186 of them, 66 km, in OSM's
+  build. 439 of the 526 have `abandoned=yes` or `disused=yes`, so nobody may be using those. The other 87
+  only say what the road used to be.
+- 18 parts of the network, 2.8 km, are cut off here but connected in OSM's build.
 
-**Routing:** Places beyond the gap can't be reached, or are reached the long way round.
+**Zurich and London:** Zurich: 7 ways, none of them for cars. London: 123 ways, 62 of them open to cars,
+3.1 km. Only one has `disused=yes`. 20 parts, 2.9 km, are cut off here but connected in OSM's build.
 
-**Fix:** Pipeline. Put a connector wherever two ways share a node.
+**Examples:** all in London:
 
-**Issues:** OvertureMaps/data#620 (Fort Worth).
+- Goods Way, `c7ceb69f-df2e-451c-8add-c35c530afe46` (w17691742, `highway=tertiary`, `disused:oneway=yes`);
+- Wayland Avenue, `f9c1523f-3104-45ea-b76c-2b8f188bd314` (w794608872, `highway=residential`,
+  `disused:oneway=yes`);
+- Castelnau, `e4c39a07-d62e-4179-94ec-26a84497f0f3` (w522320060, `highway=residential`,
+  `disused:highway=primary`).
 
-**Confidence:** Low.
+**Routing:** Homes behind the hole can't be reached by car, and through routes detour.
+
+**Fix:** Pipeline: set the flag from the `highway` tag, not from tags about what the road used to be.
+
+**Issues:** None that we know of.
+
+**Confidence:** High for the wrong flag. How it is set is a guess from the tags.
 
 ### 17. US weights without a unit
 
@@ -783,10 +797,10 @@ of its own, and is not affected.
 
 **Size:**
 
-- Massachusetts: 2,265 km;
+- Massachusetts: 2,266 km;
 - Boston: most of the 12 bike trips that differ.
 
-**Zurich and London:** Zurich: 218 km; London: 510 km.
+**Zurich and London:** Zurich: 218 km; London: 511 km.
 
 **Examples:**
 
@@ -847,10 +861,10 @@ to walk.
 
 **Size:**
 
-- Massachusetts: 2,341 km;
+- Massachusetts: 2,342 km;
 - lower 48: 171,000 km.
 
-**Zurich and London:** Zurich: 465 km; London: 1,559 km.
+**Zurich and London:** Zurich: 465 km; London: 1,561 km.
 
 **Examples:**
 
@@ -876,7 +890,7 @@ to walk.
 
 **Size:**
 
-- Massachusetts: 5,326 km of dirt and 1,131 km of compacted road read as gravel;
+- Massachusetts: 5,321 km of dirt and 1,131 km of compacted road read as gravel;
 - lower 48: 203,000 km and 102,000 km.
 
 **Zurich and London:** Zurich: 1,143 km of compacted and 183 km of dirt read as gravel. London: 117
@@ -904,9 +918,9 @@ km of dirt.
 
 **This build:** Nothing.
 
-**Size:** Massachusetts: 1,012 km.
+**Size:** Massachusetts: 1,011 km.
 
-**Zurich and London:** Zurich: 220 km, 42 km of it mountain hiking or harder, such as
+**Zurich and London:** Zurich: 221 km, 42 km of it mountain hiking or harder, such as
 `faf65f3b-d8ec-4efc-8a47-e809f6d53e31` (w27264176).
 
 **Examples:**
@@ -960,7 +974,7 @@ the third exit". Without the flag, a roundabout is a ring of sharp turns.
 
 **Size:**
 
-- Massachusetts: 7,096 km differ, 5,386 km of them two lanes read as one;
+- Massachusetts: 7,101 km differ, 5,392 km of them two lanes read as one;
 - lower 48: 403,000 km that OSM gives more than one lane.
 
 **Zurich and London:** Zurich: 192 km; London: 380 km.
@@ -1010,7 +1024,7 @@ people on foot.
 
 **This build:** Nothing.
 
-**Size:** Massachusetts: 949 edges, 86 km.
+**Size:** Massachusetts: 950 edges, 86 km.
 
 **Examples:**
 
@@ -1035,7 +1049,7 @@ people on foot.
 
 **Size:**
 
-- Massachusetts: 193 km;
+- Massachusetts: 211 km;
 - lower 48: 7,800 km.
 
 **Examples:**
@@ -1114,10 +1128,10 @@ their own are segments, and are not affected.
 
 **Size:**
 
-- Massachusetts: 817 km of sidewalk on the right and 767 km on the left; 3,115 km lit;
+- Massachusetts: 817 km of sidewalk on the right and 767 km on the left; 3,116 km lit;
 - lower 48: about 50,000 km and 90,000 km.
 
-**Zurich and London:** London: about 2,000 km of sidewalk on each side, and 5,531 km lit. Zurich:
+**Zurich and London:** London: about 2,000 km of sidewalk on each side, and 5,534 km lit. Zurich:
 about 140 km and 2,733 km.
 
 **Examples:**
@@ -1313,8 +1327,8 @@ signs, have the same text.
 - **Per-country access defaults**, such as bikes on trunk roads: the schema has no place for them.
 - **Reversible and alternating one-ways:** Valhalla's OSM build opens the 10 we found in
   Massachusetts both ways, as we do. So the gap doesn't show here.
-- **Why 1,819 km is a cul-de-sac in OSM's build and a road here.**
-- **Destination-only ways:** 331 km are destination-only in OSM's build and not here, 178 km of them
+- **Why 1,807 km is a cul-de-sac in OSM's build and a road here.**
+- **Destination-only ways:** 348 km are destination-only in OSM's build and not here, 195 km of them
   drive-throughs (gap 29). It was 926 km before this build marked private paths.
 - **Conditional speed limits** (2 edges) and **layer** (1 km): too few to matter here.
 
@@ -1328,7 +1342,7 @@ both builds, and says why each part is cut off.
 | Drivable | 214,549 km | 214,056 km |
 | Cut off from the main network | 1,169 km | 3,263 km |
 | Cut off in both | 1,120 km | 1,046 km |
-| Cut off, but joined by road in the other build | 49 km | 80 km |
+| Cut off, but joined by road in the other build | 49 km | 81 km |
 | Cut off, but joined by car ferry in the other build | 0 | 2,137 km |
 
 | Zurich | OSM's build | This build |
@@ -1343,18 +1357,31 @@ both builds, and says why each part is cut off.
 | Cut off from the main network | 443 km | 206 km |
 | Cut off, but joined by road in the other build | 3.7 km | 11.0 km |
 
-Those 80 km are 132 parts:
+Those 81 km are 134 parts:
 
 | Cause | Parts | Km |
 |---|---|---|
-| At the edge of the area, where OSM's build has more roads | 34 | 46.1 |
+| At the edge of the area, where OSM's build has more roads | 32 | 46.0 |
 | Construction flag (gap 3, plus 2.6 km of I 95 in Connecticut beside such a road) | 57 | 22.5 |
-| Edited in OSM since the release, most of it Braintree Hill Park | 12 | 8.4 |
-| Beside a segment this build leaves out, mostly closed or abandoned | 16 | 2.7 |
-| Cause not found (gap 16) | 13 | 0.9 |
+| Edited in OSM since the release, most of it Braintree Hill Park | 14 | 8.4 |
+| Abandoned flag (gap 16) | 18 | 2.8 |
+| Closed to cars or to everyone in this build | 10 | 0.8 |
+| Roads that meet but aren't joined | 3 | 0.2 |
+
+To find the cause, we follow the shortest way that OSM's build has between the part and the main
+network, and look at what this build has along it. For construction we also open the flagged roads as
+they are in OSM's build, and see which parts that joins.
+
+Both builds count as joined only where edges end at the same node. Only the roads' own access counts, so
+turn bans, timed rules, gates and bollards don't cut anything off here.
+
+**Roads that meet but aren't joined** are rare. In two of those three places, two connectors sit on the
+spot of one OSM node, at 42.03816, -72.61741. The other is Abbott Lane, at 42.49006, -71.28936, where a
+connector is missing. An earlier version of this list made this a gap of its own, with up to 0.9 km here
+and 3.1 km in London. London's turned out to be gap 16, and most of the rest roads closed to cars. OvertureMaps/data#620 reports one in Fort Worth.
 
 The 49,045 segments of class `unknown`, nearly all from TomTom, are left out of this build. They
-would join only 16 more parts, 4.1 km, and all of those are cut off in OSM's build too. So leaving
+would join at most 16 more parts, 4.1 km, and all of those are cut off in OSM's build too. So leaving
 them out cuts off nothing that OSM connects.
 
 ## Where Overture does better than Valhalla's OSM build
@@ -1375,9 +1402,9 @@ These aren't gaps, but they do show up as differences when comparing with OSM.
 - **Near ties.** Truck routes often have a long highway option and a short city option that cost
   within 2% of each other. A small difference flips the choice and doubles the distance, even
   though the cost hardly changes.
-- **Loops matched the long way round.** When comparing edges, a closed one-way loop can be paired
-  with the short way round, so its access looks reversed. `checks/edges.py` compares access only
-  on roads of about the same length.
+- **Loops matched the long way round.** The two halves of a loop end at the same two nodes, so one can
+  be paired with the other, and its access looks reversed. `checks/edges.py` pairs only edges whose lengths
+  differ by no more than 20 m or 10%, and prefers those that set out in the same place.
 
 ## Inferred roundabouts
 
