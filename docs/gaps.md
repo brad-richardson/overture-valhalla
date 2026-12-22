@@ -81,7 +81,7 @@ high anyway: anyone reading the data as the schema says still gets them.
 | 1 | [Car ferries closed to cars](#1-car-ferries-are-closed-to-cars) | Pipeline | 2,137 km of island roads cut off | High |
 | 2 | [Access rules in the wrong order](#2-access-rules-come-out-in-the-wrong-order) | Pipeline | 11,284 segments | High |
 | 3 | [Open roads marked under construction](#3-open-roads-are-marked-under-construction) | Pipeline | 65 ways; 19.9 km cut off | High |
-| 39 | [Weight limits by axles wipe all access rules](#39-a-weight-limit-by-axles-wipes-all-access-rules) | Pipeline | 1.5 km of one-way road; lower 48 131 km | High |
+| 39 | [Weight limits by axles wipe all access rules](#39-a-weight-limit-by-axles-wipes-all-access-rules) | Pipeline | 1.5 km of one-way road; lower 48 about 260 km | High |
 | 4 | [Timed turn bans dropped](#4-timed-turn-bans-are-dropped) | Pipeline | 548 turns | High |
 | 5 | [U-turns that "only" bans forbid](#5-u-turns-that-only-bans-forbid-are-allowed) | Pipeline | 476 turns | High |
 | 6 | [Turn bans through another road](#6-turn-bans-through-another-road-hit-the-wrong-traffic) | Pipeline | 9 legal turns banned; London 81 | High |
@@ -1390,18 +1390,24 @@ signs, have the same text.
 **Wrong:** A road with a weight limit that depends on the number of axles, such as
 `maxweight:hgv:conditional=20 st @ (axles=2); 27 st @ (axles=3)`, comes out with no access rules at all.
 The one-way goes too, and so do bans for trucks, bikes and people on foot. One such OSM way does this to the
-whole segment it is joined into.
+whole segment it is joined into. Other tags go with missing rules in the same way:
+
+- Two limits of one kind, such as `maxweight` and `maxweight:hgv_articulated`: 961 of 1,959 such segments.
+- `oneway:bicycle` on only some of the ways in a segment: 453 of 1,092. Where all the ways have it: 1 of 2,854.
+- `oneway=-1` on only some of the ways: 197 of 300. Where all the ways have it: none of 355.
+- `destination:ref=401 East/est`, on ten ramps in Ontario.
 
 **Lost in:** Pipeline.
 
 **This build:** Has nothing to go on, so the road is open both ways to everyone.
 
-**Size:** In the lower 48, 527 of the 532 segments with such a tag have no access rules. That makes 131 km of
-one-way road two-way for cars, 99 km of it motorway, nearly all in Kentucky.
+**Size:** In the lower 48 build, none of the 574 segments with a condition on a size limit has access rules.
+That makes 134 km of one-way road two-way for cars, 100 km of it motorway, mostly in Kentucky. The other causes
+add about 130 km.
 
 **Examples:**
 
-- Western Kentucky Parkway: `8cbcfe04-7753-4285-8877-434103a97d3e` (w180979914), 26 km.
+- Western Kentucky Parkway: `8cbcfe04-7753-4285-8877-434103a97d3e` (w163976013), 26 km.
 - US 25E through the Cumberland Gap Tunnel: `562e12b2-7d6a-4421-b30a-ab62a413c611` (w42114488).
 
 **Routing:** Cars and trucks can be sent the wrong way down a motorway. Limits go missing too. The road into the
@@ -1428,14 +1434,15 @@ lane, the one between the two directions. They become `denied` with no condition
 **Examples:**
 
 - US 54, Guymon, Oklahoma: `d6eab318-9752-4d2c-90e0-a5da3e9a5944` (w299596947), 39 m.
-- US 69 and US 75, Durant, Oklahoma (w442132340).
+- US 70, Durant, Oklahoma: `72f9aa5b-6568-4697-8333-e2bd233ed664` (w1077589611).
+- North Mississippi Avenue, near Atoka, Oklahoma: `87994e02-0731-4453-ba20-7049eb521e8d` (w442132340).
 
 **Routing:** A closed piece of 40 m sends long trips another way. It is the main cause in 9 of the 204 long
 trips across the lower 48, of 720, that take another route for over 5% of the way: 8 by car and 1 by bike.
 
 **Fix:** Pipeline. Leave out rules for the `both_ways` lane, or give the schema a way to say which lane.
 
-**Issues:** None.
+**Issues:** OvertureMaps/data#339 (`access:both_ways=no` only, closed).
 
 **Confidence:** High.
 
