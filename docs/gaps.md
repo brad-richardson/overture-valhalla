@@ -523,7 +523,8 @@ tagged otherwise, but only an explicit `oneway` tag is converted.
 
 **Lost in:** Pipeline.
 
-**This build:** Lets people on foot walk both ways, unless a rule names them.
+**This build:** Lets people on foot walk both ways, unless a rule names them. Like Valhalla, it does keep
+them to one way on paths, footways and steps.
 
 **Size:** Nearly every one-way street.
 

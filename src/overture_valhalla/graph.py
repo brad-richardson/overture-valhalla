@@ -72,6 +72,7 @@ CLASSES = {
     "bridleway": (7, BRIDLEWAY, 25, 0, 3),
     "unknown": (7, OTHER, 25, 0, 1),
 }
+WALKWAYS = ("footway", "pedestrian", "steps", "path")  # a one-way counts for people on foot too
 DRIVEWAY_KMH = 12
 PRIVATE_USE = ("driveway", "parking_aisle")
 SUBCLASS_USE = {
@@ -538,7 +539,7 @@ def _way(seg: dict, t: float, options: Options, skip):
         kmh = DRIVEWAY_KMH
     surface = SURFACE.get(value_at(seg["road_surface"], t), surface)
 
-    both = [access(seg["access_restrictions"], default, t, h, skip)
+    both = [access(seg["access_restrictions"], default, t, h, skip, seg["class"] in WALKWAYS)
             for h in ("forward", "backward")]  # fmt: skip
     forward, backward = both
     modes = forward.modes | backward.modes

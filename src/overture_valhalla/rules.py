@@ -98,7 +98,7 @@ def _limit(v: dict) -> tuple[int, int] | None:
     return LIMIT[v["dimension"]], round(v["value"] * units[v["unit"]] * 100) - inclusive
 
 
-def access(rules, default: int, t: float, heading: str, skip) -> Access:
+def access(rules, default: int, t: float, heading: str, skip, walkway: bool = False) -> Access:
     allowed, destination, truck_route = default, 0, False
     wrong_way = 0  # modes denied in this heading, until a rule for this heading allows them
     limits: dict[tuple[int, int], list[int]] = {}  # (type, value) -> [modes, modes exempt]
@@ -108,6 +108,8 @@ def access(rules, default: int, t: float, heading: str, skip) -> Access:
         if not covers(rule["between"], t) or when.get("heading") not in (None, heading):
             continue
         modes, denied = modes_of(when), rule["access_type"] == "denied"
+        if walkway and denied and when.get("heading") and not when.get("mode"):
+            modes |= FOOT  # nobody else is there for a one-way to be about
         purposes = {*(when.get("using") or []), *(when.get("recognized") or [])}
 
         if vehicle := when.get("vehicle"):

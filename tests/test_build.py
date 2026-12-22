@@ -165,6 +165,17 @@ def test_access_rules(project, rules, forward, backward):
     assert access_of(project, *rules) == (forward, backward)
 
 
+def test_one_way_counts_for_people_on_foot_only_on_paths(project):
+    classes = ("path", "footway", "steps", "pedestrian", "residential", "cycleway")
+    walk = rule("allowed", mode=["foot"])
+    rows = [road(c, LINE, ENDS, cls=c, access_restrictions=[BACKWARD, walk]) for c in classes]
+    both = rule("allowed", heading="backward", mode=["foot"])
+    rows.append(road("both", LINE, ENDS, cls="path", access_restrictions=[BACKWARD, both]))
+    got = {w["segment_id"]: modes(w)[1] & FOOT for w in ways(result(project, *rows))}
+    assert got == {**dict.fromkeys(classes[:4], 0), "residential": FOOT, "cycleway": FOOT,
+                   "both": FOOT}  # fmt: skip
+
+
 def test_who_may_use_each_class_by_default(project):
     allowed = {
         "motorway": EVERYONE & ~(FOOT | BIKE | MOPED), "residential": EVERYONE, "track": EVERYONE,
