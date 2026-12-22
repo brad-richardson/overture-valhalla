@@ -582,7 +582,11 @@ def _way(seg: dict, t: float, options: Options, skip):
         skip("speed limit: timed, different in each direction")
         timed = set()
     tagged = [min(s.car, MAX_SPEED) if s.car else 0 for s in (ahead, back)]
+    refs = _refs(seg["routes"], t)
     names = _names(seg, t)
+    numbers = refs.split(";")
+    for k in ("name", "official", "alternate"):  # AL 181 once, as in Valhalla
+        names[k] = ";".join(n for n in names[k].split(";") if n not in numbers)
     if names["alternate"] and not options.alternate_names:
         names["alternate"] = ""
     # On a way with no cars, it's walkers and bikes that Valhalla keeps from cutting through.
@@ -590,7 +594,7 @@ def _way(seg: dict, t: float, options: Options, skip):
     private = (forward.destination | backward.destination) & users == users
     columns = [
         names["name"], names["left"], names["right"], names["official"], names["alternate"],
-        _refs(seg["routes"], t), road_class, use,
+        refs, road_class, use,
         int(subclass == "link" or "is_link" in flags), forward.modes, backward.modes,
         # Valhalla's own build keeps through traffic off driveways and parking aisles.
         int(private or subclass in PRIVATE_USE),

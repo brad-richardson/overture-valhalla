@@ -469,6 +469,17 @@ def test_names(project):
     assert way["alt_name"] == "Old;Post Road"
 
 
+def test_a_name_that_is_the_route_number_is_left_out(project):
+    route = [{"network": "US:AL", "ref": "181", "wikidata": None, "between": None}]
+    named = {n: {"primary": n, "common": None, "rules": None}
+             for n in ("AL 181", "AL 181;Main Street", "AL 18")}  # fmt: skip
+    rows = [road(n, LINE, ENDS, names=v, routes=route) for n, v in named.items()]
+    rows.append(road("no route", LINE, ENDS, names=named["AL 181"]))
+    got = {w["segment_id"]: (w["name"], w["ref"]) for w in ways(result(project, *rows))}
+    assert got == {"AL 181": ("", "AL 181"), "AL 181;Main Street": ("Main Street", "AL 181"),
+                   "AL 18": ("AL 18", "AL 181"), "no route": ("AL 181", "")}  # fmt: skip
+
+
 @pytest.mark.parametrize(
     "network, ref, expected",
     [("US:I", "95", "I 95"), ("US:US", "1", "US 1"), ("US:MA", "2A", "MA 2A"), ("US:MA", None, ""),
