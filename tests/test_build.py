@@ -180,6 +180,18 @@ def test_who_may_use_each_class_by_default(project):
     assert skipped(out) == {(c, f"{c}: no rule says who may use it") for c in closed}
 
 
+def test_crossings_are_paved_unless_tagged(project):
+    gravel = [{"value": "gravel", "between": None}]
+    out = result(
+        project,
+        road("footway", LINE, ENDS, cls="footway"),
+        road("crossing", LINE, ENDS, cls="footway", subclass="crosswalk"),
+        road("gravel", LINE, ENDS, cls="footway", subclass="crosswalk", road_surface=gravel),
+    )
+    got = {w["segment_id"]: w["surface"] for w in ways(out)}
+    assert got == {"footway": "3", "crossing": "1", "gravel": "5"}
+
+
 def test_destination_only_and_truck_routes(project):
     private = rule("allowed", recognized=["as_private"])
     trucks = rule("allowed", mode=["hgv"], using=["to_deliver"])
