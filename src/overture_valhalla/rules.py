@@ -98,7 +98,10 @@ def _limit(v: dict) -> tuple[int, int] | None:
     return LIMIT[v["dimension"]], round(v["value"] * units[v["unit"]] * 100) - inclusive
 
 
-def access(rules, default: int, t: float, heading: str, skip, motorway: bool = False) -> Access:
+WALKWAYS = ("footway", "pedestrian", "steps", "path")  # a one-way counts for people on foot too
+
+
+def access(rules, default: int, t: float, heading: str, skip, road: str | None = None) -> Access:
     allowed, destination, truck_route = default, 0, False
     wrong_way = 0  # modes denied in this heading, until a rule for this heading allows them
     limits: dict[tuple[int, int], list[int]] = {}  # (type, value) -> [modes, modes exempt]
@@ -108,6 +111,8 @@ def access(rules, default: int, t: float, heading: str, skip, motorway: bool = F
         if not covers(rule["between"], t) or when.get("heading") not in (None, heading):
             continue
         modes, denied = modes_of(when), rule["access_type"] == "denied"
+        if road in WALKWAYS and denied and when.get("heading") and not when.get("mode"):
+            modes |= FOOT  # nobody else is there for a one-way to be about
         purposes = {*(when.get("using") or []), *(when.get("recognized") or [])}
 
         if vehicle := when.get("vehicle"):
@@ -170,7 +175,7 @@ def access(rules, default: int, t: float, heading: str, skip, motorway: bool = F
             # From hgv=designated. OSM's motor_vehicle=designated says nothing about trucks, but
             # Overture has only that when a road has both tags, as many motorways do.
             named = when.get("mode") or []
-            hgv = "hgv" in named or (motorway and "motor_vehicle" in named)
+            hgv = "hgv" in named or (road == "motorway" and "motor_vehicle" in named)
             if rule["access_type"] == "designated" and hgv and not purposes:
                 truck_route = True
 
