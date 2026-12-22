@@ -14,7 +14,7 @@ from Overture's `infrastructure` points. [Schema coverage](docs/coverage.md) lis
 ## Try it
 
 Luxembourg, from nothing to a first route. You need git, Docker with Compose, and
-[uv](https://docs.astral.sh/uv/) (it brings its own Python). Allow 4 GB of memory and 3 GB of disk. Everything
+[uv](https://docs.astral.sh/uv/) (it brings its own Python). Allow 4 GB of memory and 4 GB of disk. Everything
 runs on x86, and Valhalla's images also come for ARM, where we haven't tried it.
 
 ```bash
@@ -27,16 +27,25 @@ uv run overture-valhalla route 6.1296 49.6117 6.1339 49.5999 --map route.html
 ```
 
 ```
-ROUTE_OUTPUT
+2.25 km, 2.9 min
+    0.06 km  Drive east on Place du Théâtre.
+    0.23 km  Turn left onto Côte d'Eich.
+    1.97 km  Turn left onto Boulevard Royal.
+    0.00 km  Your destination is on the left.
+segments
+  overture    6e687c59-f45f-4426-98d4-fa1e85df5fa3
+  overture    1d3d5cfc-1d9c-4d76-8073-a185fb1141e6
+  overture    b215c438-1182-4138-9eb9-98a110829b23
+  ...
 ```
 
 Points are longitude first, then latitude. The last part of the output is the Overture segment ids the route
 uses. `--map` also draws the route: open `route.html` in a browser. Add `--mode bicycle`, `pedestrian` or `truck`
 for other routes. Any Valhalla client works on `http://127.0.0.1:8190`.
 
-The first `up` compiles our tile writer (1 to 2 minutes) and downloads Valhalla's image and time zone
-boundaries (120 MB on disk), which rules for certain times of day need. Use `TIMEZONES=0 docker compose up -d` to do
-without. If `up` fails, `docker compose logs tiles` says why.
+That took us under a minute, plus what the first `up` does once: it compiles our tile writer (1 to 2 minutes) and
+downloads Valhalla's image and time zone boundaries (120 MB on disk). Rules for certain times of day need those. Use
+`TIMEZONES=0 docker compose up -d` to do without. If `up` fails, `docker compose logs tiles` says why.
 
 ### Another area
 
@@ -86,8 +95,8 @@ The commands are the same. What it took on a 20-core, 62 GB machine shared with 
 | Download | 0.1 GB, 20 s | 0.5 GB | 4.6 GB, 1 min | 17.5 GB, 5 min |
 | `build`: time and memory | 11 s, 1 GB | 16 s, 9 GB | 25 min, 13 GB | 48 min, 15 GB |
 | `build` folder | 0.1 GB | 2 GB | 8 GB | 33 GB |
-| Tiles: time and memory | LU_UP | 46 s, 4 GB | 21 min, up to 18 GB² | 1 h 45 min, up to 18 GB² |
-| Finished tiles | LU_TILES | 0.65 GB | 5.9 GB | 21 GB |
+| Tiles: time and memory | 10 s¹, 0.4 GB | 46 s, 4 GB | 21 min, up to 18 GB² | 1 h 45 min, up to 18 GB² |
+| Finished tiles | 0.1 GB | 0.65 GB | 5.9 GB | 21 GB |
 
 ¹ With time zones, but without compiling the writer and downloading Valhalla's image, which happen once.<br>
 ² The limit we set. We didn't measure how much of it was needed.
