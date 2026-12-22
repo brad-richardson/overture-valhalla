@@ -72,7 +72,8 @@ Ranking rules:
 - Next come gaps that change which route is cheapest.
 - Last come gaps that change only what the instructions say.
 
-Within each group, larger and more certain gaps rank higher. Some gaps this build works around rank
+Gaps 39 to 41 were found last and keep their numbers, so that links to the others still work. Within each
+group, larger and more certain gaps rank higher. Some gaps this build works around rank
 high anyway: anyone reading the data as the schema says still gets them.
 
 | # | Gap | Lost in | Massachusetts | Confidence |
@@ -80,9 +81,11 @@ high anyway: anyone reading the data as the schema says still gets them.
 | 1 | [Car ferries closed to cars](#1-car-ferries-are-closed-to-cars) | Pipeline | 2,137 km of island roads cut off | High |
 | 2 | [Access rules in the wrong order](#2-access-rules-come-out-in-the-wrong-order) | Pipeline | 11,284 segments | High |
 | 3 | [Open roads marked under construction](#3-open-roads-are-marked-under-construction) | Pipeline | 65 ways; 19.9 km cut off | High |
+| 39 | [Weight limits by axles wipe all access rules](#39-a-weight-limit-by-axles-wipes-all-access-rules) | Pipeline | 1.5 km of one-way road; lower 48 131 km | High |
 | 4 | [Timed turn bans dropped](#4-timed-turn-bans-are-dropped) | Pipeline | 548 turns | High |
 | 5 | [U-turns that "only" bans forbid](#5-u-turns-that-only-bans-forbid-are-allowed) | Pipeline | 476 turns | High |
 | 6 | [Turn bans through another road](#6-turn-bans-through-another-road-hit-the-wrong-traffic) | Pipeline | 9 legal turns banned; London 81 | High |
+| 40 | [A closed middle lane closes the road](#40-a-closed-middle-lane-closes-the-road) | Pipeline | Lower 48: 44 km closed to cars | High |
 | 7 | [Emergency access roads open to cars](#7-emergency-access-roads-are-open-to-cars) | Schema | 66.3 km | High |
 | 8 | [HOV lanes open to all cars](#8-hov-lanes-are-open-to-all-cars) | Schema | 45.5 km | High |
 | 9 | [Implied one-way dropped](#9-one-way-that-osm-only-implies-is-dropped) | Pipeline | 371 roundabout ways, 15.3 km | High |
@@ -96,6 +99,7 @@ high anyway: anyone reading the data as the schema says still gets them.
 | 17 | [US weights without a unit](#17-us-weights-without-a-unit) | Source | 110 km | Medium |
 | 18 | [Tolls](#18-tolls) | Schema | 361 km of road | High |
 | 19 | [Track grade](#19-how-rough-a-track-is) | Schema | Not measured here | High |
+| 41 | [Advisory speeds](#41-advisory-speeds-on-ramps) | Schema | Lower 48: 9,236 km | High |
 | 20 | [Painted bike lanes](#20-painted-bike-lanes) | Schema | 2,266 km | High |
 | 21 | [Walk your bike](#21-walk-your-bike) | Schema | 49 km | High |
 | 22 | [Bike route networks](#22-bike-route-networks) | Schema | 2,342 km | High |
@@ -233,6 +237,11 @@ Zurich; 2 parts, 0.7 km, in London.
 **Lower 48:** 4,810 OSM ways, 1,430 km, are under construction here and open to cars in OSM's build. Some
 opened after this release's data. Opening them would join 2,337 parts of the network, with 1,306 km of
 road, that are cut off here and connected in OSM's build.
+
+Few of these are motorways, but they do the most harm. Parts of I-40 at Hinton and Clinton, Oklahoma, and at Tijeras,
+New Mexico, of I-44 and US 75 in Tulsa and of I-35 are open with works on them, `construction=minor` or
+`widening`. Of 552 long car and truck trips across the lower 48, 28 take over 5% more or less time than on OSM's
+build. When the request ignores construction, 12 do.
 
 **Examples:**
 
@@ -1374,6 +1383,80 @@ signs, have the same text.
 **Issues:** None.
 
 **Confidence:** Low.
+
+### 39. A weight limit by axles wipes all access rules
+
+**Wrong:** A road with a weight limit that depends on the number of axles, such as
+`maxweight:hgv:conditional=20 st @ (axles=2); 27 st @ (axles=3)`, comes out with no access rules at all.
+The one-way goes too, and so do bans for trucks, bikes and people on foot. One such OSM way does this to the
+whole segment it is joined into.
+
+**Lost in:** Pipeline.
+
+**This build:** Has nothing to go on, so the road is open both ways to everyone.
+
+**Size:** In the lower 48, 527 of the 532 segments with such a tag have no access rules. That makes 131 km of
+one-way road two-way for cars, 99 km of it motorway, nearly all in Kentucky.
+
+**Examples:**
+
+- Western Kentucky Parkway: `8cbcfe04-7753-4285-8877-434103a97d3e` (w180979914), 26 km.
+- US 25E through the Cumberland Gap Tunnel: `562e12b2-7d6a-4421-b30a-ab62a413c611` (w42114488).
+
+**Routing:** Cars and trucks can be sent the wrong way down a motorway. Limits go missing too. The road into the
+Cumberland Gap Tunnel has `maxwidth=8'6"`, which turns away Valhalla's default truck (2.6 m wide) on OSM's build
+but not on ours, so one truck trip takes 28% less time here.
+
+**Fix:** Pipeline. Drop the one rule that can't be written, and keep the others.
+
+**Issues:** None.
+
+**Confidence:** High.
+
+### 40. A closed middle lane closes the road
+
+**Wrong:** `access:lanes:both_ways=no` and `access:both_ways=no` say that nobody may drive in the middle
+lane, the one between the two directions. They become `denied` with no condition, which closes the whole road.
+
+**Lost in:** Pipeline.
+
+**This build:** Closes the road, as the rule says. The rule looks the same as one for a closed road.
+
+**Size:** Lower 48: about 500 OSM ways, 44 km, nearly all short pieces of trunk and primary roads.
+
+**Examples:**
+
+- US 54, Guymon, Oklahoma: `d6eab318-9752-4d2c-90e0-a5da3e9a5944` (w299596947), 39 m.
+- US 69 and US 75, Durant, Oklahoma (w442132340).
+
+**Routing:** A closed piece of 40 m sends long trips another way: two of the car trips that still differ most
+when construction is ignored, by 10% and 7%, meet one.
+
+**Fix:** Pipeline. Leave out rules for the `both_ways` lane, or give the schema a way to say which lane.
+
+**Issues:** None.
+
+**Confidence:** High.
+
+### 41. Advisory speeds on ramps
+
+**Wrong:** `maxspeed:advisory`, the yellow sign on a ramp or a sharp bend, has nowhere to go.
+
+**Lost in:** Schema. `speed_limits` holds only legal limits.
+
+**This build:** Drives the ramp at the default for its class, mostly 84 or 89 km/h.
+
+**Size:** Lower 48: 9,236 km, of which 7,352 km are ramps, where OSM's build drives at another speed.
+
+**Example:** `1b9236ba-7a7f-4d6b-a21d-e26458c30316` (w8625600).
+
+**Routing:** Ramps look faster than they are, so trips with many interchanges come out too quick.
+
+**Fix:** Schema. An advisory speed beside the limit.
+
+**Issues:** None.
+
+**Confidence:** High.
 
 ## Not compared yet
 
