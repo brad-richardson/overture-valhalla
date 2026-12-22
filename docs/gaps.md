@@ -26,9 +26,9 @@ Unless an entry says otherwise:
 - "km" is length of road, counting each road once;
 - the examples are GERS ids of Overture segments, with the OSM way the segment came from.
 
-Sizes for Massachusetts, Zurich and London are all from builds made on 2026-12-22 with the same code.
-The trips in the table below were made on builds with that code too. So are those for Boston. Lengths for the lower 48 are from an
-earlier build.
+Sizes for Massachusetts, Boston, Zurich, London and the lower 48 states are all from builds made on
+2026-12-22 with the same code, and so are the trips in the table below. "Lower 48" is a box that takes
+in southern Canada and northern Mexico.
 
 `checks/expected.toml` has a known-answer trip for several gaps.
 
@@ -99,7 +99,7 @@ high anyway: anyone reading the data as the schema says still gets them.
 | 20 | [Painted bike lanes](#20-painted-bike-lanes) | Schema | 2,266 km | High |
 | 21 | [Walk your bike](#21-walk-your-bike) | Schema | 49 km | High |
 | 22 | [Bike route networks](#22-bike-route-networks) | Schema | 2,342 km | High |
-| 23 | [Bare ground read as gravel](#23-bare-ground-becomes-unpaved) | Pipeline | 6,452 km | High |
+| 23 | [Bare ground read as gravel](#23-bare-ground-becomes-unpaved) | Pipeline | 6,293 km | High |
 | 24 | [Hiking difficulty](#24-hiking-difficulty) | Schema | 1,011 km | High |
 | 25 | [Roundabouts](#25-roundabouts) | Schema | 24.6 km after inference | High |
 | 26 | [Lane counts](#26-lane-counts) | Schema | 7,101 km | High |
@@ -143,9 +143,12 @@ worse.
   taking them, and 15 have no tag. OSM's build opens those too, so it opens 202 km to cars that is
   closed here, and 521 km to trucks.
 - Lower 48: none of the 1,038 ferries has an access rule. In OSM, 249 are tagged as taking cars, about
-  5,980 km, 537 as not, and 249 have no tag. OSM's build opens 10,900 km of ferry routes to cars.
-- Lower 48 trips: 5 of 520 found a route only on OSM's tiles, all of them by ferry or across a
-  border.
+  5,980 km, 537 as not, and 249 have no tag. On matched routes, OSM's build opens 11,100 km to
+  cars that is closed here.
+- Lower 48: 108 parts of the network, with 30,800 km of road, are cut off here and joined by a car
+  ferry in OSM's build.
+- Lower 48 trips: 5 of 728 found a route only on OSM's tiles, four by ferry and one through
+  Mexico.
 
 **Zurich and London:** Neither city's OSM build opens a ferry to cars, so this can't be checked
 there.
@@ -226,6 +229,10 @@ Zwillikerstrasse, `87055fca-f21d-447d-9754-c1b8baab0f88` (w30709635: `highway=se
 `construction=minor`), and Tulpenstrasse, `41c90a4b-d840-452f-a9f2-f67655399b0d` (w820432617,
 `construction=minor`). Cut off here and joined in OSM's build for this reason: 4 parts, 0.8 km, in
 Zurich; 2 parts, 0.7 km, in London.
+
+**Lower 48:** 4,810 OSM ways, 1,430 km, are under construction here and open to cars in OSM's build. Some
+opened after this release's data. Opening them would join 2,337 parts of the network, with 1,306 km of
+road, that are cut off here and connected in OSM's build.
 
 **Examples:**
 
@@ -488,7 +495,7 @@ tagged otherwise, but only an explicit `oneway` tag is converted.
 - Massachusetts, by segment: 761 of the 2,666 that are roundabouts in OSM, and 23 of 5,542 motorway
   segments, have a two-way part.
 - Boston: 43 of 350 roundabout segments, and 1 of 316 motorway segments.
-- Lower 48: 64,000 of the 142,000 segments that are roundabouts in OSM.
+- Lower 48: 64,000 of the 143,000 segments that are roundabouts in OSM.
 
 **Zurich and London:** Zurich: 158 roundabout ways, 6.6 km, such as
 `4b0b5820-a7a1-4259-a7a3-16b70941e48f` (w508294270). London: 162 ways, 3.2 km, such as
@@ -896,7 +903,7 @@ to walk.
 **Size:**
 
 - Massachusetts: 2,342 km;
-- lower 48: 171,000 km.
+- lower 48: 184,000 km.
 
 **Zurich and London:** Zurich: 465 km; London: 1,561 km.
 
@@ -915,8 +922,9 @@ to walk.
 
 ### 23. Bare ground becomes "unpaved"
 
-**Wrong:** OSM's `surface=ground`, `dirt` and `earth` all come out as `unpaved`, and so does
-`compacted`.
+**Wrong:** OSM's `surface=ground` and `surface=compacted` both come out as `unpaved`, though one is bare
+earth and the other a firm, rolled surface. An earlier version of this entry also named `dirt` and
+`earth`. That was wrong: they come out as `dirt`.
 
 **Lost in:** Pipeline.
 
@@ -924,11 +932,10 @@ to walk.
 
 **Size:**
 
-- Massachusetts: 5,321 km of dirt and 1,131 km of compacted road read as gravel;
-- lower 48: 203,000 km and 102,000 km.
+- Massachusetts: 5,280 km of `ground` and 1,013 km of `compacted` read as gravel;
+- lower 48: 226,000 km of `ground` and 108,000 km of `compacted`.
 
-**Zurich and London:** Zurich: 1,143 km of compacted and 183 km of dirt read as gravel. London: 117
-km of dirt.
+**Zurich and London:** Zurich: 1,137 km of `compacted` and 151 km of `ground`. London: 85 km and 116 km.
 
 **Examples:**
 
@@ -936,9 +943,9 @@ km of dirt.
 - `b7ff1a45-6064-425b-b6a9-8c5daed0e78a` (w541001869);
 - `10419e09-5c0d-435a-9f15-5e0620ec733f` (w825440375).
 
-**Routing:** Valhalla reads `unpaved` as gravel, so to bikes a dirt path looks smoother than it is.
+**Routing:** Valhalla reads `unpaved` as gravel, so to bikes bare ground looks smoother than it is.
 
-**Fix:** Pipeline. Map these to the schema's `dirt` and `gravel` values, or add them.
+**Fix:** Pipeline. Map `ground` to the schema's `dirt`. `compacted` needs a value of its own, or `gravel`.
 
 **Issues:** None.
 
@@ -1009,7 +1016,7 @@ the third exit". Without the flag, a roundabout is a ring of sharp turns.
 **Size:**
 
 - Massachusetts: 7,101 km differ, 5,392 km of them two lanes read as one;
-- lower 48: 403,000 km that OSM gives more than one lane.
+- lower 48: 418,000 km that OSM gives more than one lane.
 
 **Zurich and London:** Zurich: 192 km; London: 380 km.
 
@@ -1039,7 +1046,7 @@ them changes in routes.
 **Size:**
 
 - Massachusetts: 962 km of shared cycleways;
-- lower 48: 35,000 km.
+- lower 48: 39,000 km.
 
 **Routing:** Valhalla treats a cycleway as a bike lane of its own unless it is tagged as shared with
 people on foot.
@@ -1084,7 +1091,7 @@ people on foot.
 **Size:**
 
 - Massachusetts: 211 km;
-- lower 48: 7,800 km.
+- lower 48: 8,400 km.
 
 **Examples:**
 
@@ -1167,7 +1174,7 @@ their own are segments, and are not affected.
 **Size:**
 
 - Massachusetts: 817 km of sidewalk on the right and 767 km on the left; 3,116 km lit;
-- lower 48: about 50,000 km and 90,000 km.
+- lower 48: 50,000 km of sidewalk on the right and 43,000 km on the left; 90,000 km lit.
 
 **Zurich and London:** London: about 2,000 km of sidewalk on each side, and 5,534 km lit. Zurich:
 about 140 km and 2,733 km.
@@ -1251,7 +1258,7 @@ none here. That counts 13,699 ways in OSM. Neither build has lane connectivity.
 
 - Massachusetts: 1,922 km of motorway is numbered "I 95" here and "I 95 North" in
   OSM's build. Route numbers differ in some way on 2,424 km.
-- Lower 48: about 94,000 km.
+- Lower 48: 97,000 km differs only by the direction, 84,000 km of it motorway.
 
 **Examples:**
 
@@ -1310,11 +1317,15 @@ BLM and county roads.
 
 **Lost in:** Pipeline.
 
-**This build:** Nothing.
+**This build:** Nothing. Where a route does carry the number, there is a mistake of our own: county routes
+in the US get the state's letters, so county road 7 (`US:MN:Itasca:CSAH`) reads "MN 7". In the lower 48
+that is about 162,000 km of roads that OSM numbers "CR".
 
 **Size:**
 
-- Lower 48: 77,000 km with a number in OSM's build and none here, half of it tracks.
+- Lower 48: 576,000 km has a number in OSM's build and none here, 164,000 km of it tracks. On 83,000 km,
+  half of it tracks, the number was all the road had: here it has no name either. (An earlier version
+  of this entry gave only that second figure, as 77,000 km.)
 - Massachusetts: part of the 2,424 km in gap 35; we haven't split it out.
 
 **Zurich and London:** London: route numbers differ on 641 km, mostly A-roads that have a number in
@@ -1395,7 +1406,15 @@ both builds, and says why each part is cut off.
 | Cut off from the main network | 443 km | 206 km |
 | Cut off, but joined by road in the other build | 3.7 km | 11.0 km |
 
-Those 81 km are 134 parts:
+| Lower 48 states | OSM's build | This build |
+|---|---|---|
+| Drivable | 14.61 million km | 14.62 million km |
+| Cut off from the main network | 63,870 km | 89,315 km |
+| Cut off in both | 62,495 km | 55,548 km |
+| Cut off, but joined by road in the other build | 1,375 km | 2,921 km |
+| Cut off, but joined by car ferry in the other build | 0 | 30,846 km |
+
+Massachusetts' 81 km are 134 parts:
 
 | Cause | Parts | Km |
 |---|---|---|
@@ -1467,8 +1486,8 @@ junctions aren't taken for roundabouts. Set `infer_roundabouts = false` to turn 
 **Lower 48:**
 
 - 84% of the segments it marks are roundabouts in OSM (78% by length).
-- It finds 48% of OSM's roundabout segments. Of those it misses, 87% are two-way in the data, so it
-  finds about 88% of the roundabouts that are one-way.
+- It finds 49% of OSM's roundabout segments. Of those it misses, 89% are two-way in the data, so it
+  finds about 89% of the roundabouts that are one-way.
 - Most of the rest it marks are small residential loops, some of them traffic circles that OSM
   doesn't tag.
 - Counting driveways and service roads as joining roads, as it did before, marked more loops of

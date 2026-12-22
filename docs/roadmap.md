@@ -24,8 +24,7 @@ Two things stay fixed. The Overture schema is the interface, and there is no OSM
   language, which Overture's divisions don't have yet, so translated names aren't used.
 - **Per-country access defaults,** such as bikes on trunk roads in some countries. Valhalla's OSM
   build has a table of them. Here access comes only from the data.
-- **Whole countries.** Texas is the largest area built so far. We estimate that the lower 48 states need
-  one desktop and about 300 GB of disk. See [Scale](findings.md#scale).
+- **Whole countries.** The lower 48 states build on one desktop. See [Scale](findings.md#scale).
 - **A wider release check:** more cities, and trips at set times to cover timed rules.
 
 ## Longer term
