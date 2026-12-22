@@ -186,17 +186,19 @@ From Overture's files, the transform and the tiles together take 1 h 38 min on a
   `BuildLocalTiles`, which reads the working files tile by tile and thrashed once they no longer fit
   in memory; it now takes 5 min.
 
-Routes agree. Of 520 random trips, 300 by car (a median of 1,950 km), 100 by truck, 60 by bike
-and 60 on foot, 440 took within 2% of the time on OSM's tiles and 510 within 10%. Of the trips picked, five found a
-route only on OSM's tiles, all to or from a ferry or a border crossing (Vancouver Island, Martha's
+Routes agree. Of 728 random trips, 720 are possible on both sets of tiles: 418 by car (a median of
+1,910 km), 134 by truck, 84 by bike and 84 on foot. Of those, 615 took within 2% of the time on OSM's
+tiles and 707 within 10%. Three trips are possible on neither, and five only on OSM's tiles, all to or
+from a ferry or a border crossing (Vancouver Island, Martha's
 Vineyard, Mexicali). Valhalla's statistics put every road class in the US within 0.7% of OSM's
 length. The same trips on the tiles from joined ways gave the same counts within three trips; the
 few that changed are long car trips from Mexico where Valhalla's search, which is not exact over
 1,000 km, settled on another border crossing.
 
-`checks/edges.py` compares the two sets of tiles edge by edge. In the lower 48, 88% of OSM's
+`checks/edges.py` compares the two sets of tiles edge by edge. In the lower 48, 92% of OSM's
 16.3 million km of edges have one with the same two ends in ours. What differs most is listed in
-[gaps](gaps.md); the largest gaps are lane counts, route direction, dirt surfaces and bike networks.
+[gaps](gaps.md); the largest gaps are road numbers, lane counts, bare-ground surfaces, bike networks and route
+direction.
 
 To use less memory, add `setup = ["SET memory_limit = '8GB'"]` to the config for the transform, and
 run `THREADS=4 docker compose up -d` for the tiles. With those limits Texas took 4 minutes instead of
