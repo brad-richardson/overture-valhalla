@@ -7,6 +7,7 @@ in `source_tags`, as the source wrote them, so those are read with OSM's meaning
 
 from __future__ import annotations
 
+import re
 from typing import NamedTuple
 
 from .rules import (
@@ -55,6 +56,7 @@ MODE_TAGS = {
     "hgv": TRUCK, "bus": BUS, "taxi": TAXI, "motorcycle": MOTORCYCLE, "moped": MOPED,
     "emergency": EMERGENCY, "bicycle": BIKE, "foot": FOOT | WHEELCHAIR, "wheelchair": WHEELCHAIR,
 }  # fmt: skip
+NUMBER = re.compile(r"\d[\w./–-]*( [A-Z])?|[A-Z]\d*")
 CLOSED = {"no", "none", "agricultural", "forestry", "discouraged"}
 PRIVATE = {"private", "destination", "customers", "delivery", "permit", "residents"}
 
@@ -81,8 +83,9 @@ class Point(NamedTuple):
 
 
 def _numbers(text: str | None) -> str:
-    """The exit numbers in a side's `ref`. Some mappers put the road there, as `I 93 North`."""
-    return ";".join(n for n in map(str.strip, (text or "").split(";")) if n and " " not in n)
+    """The exit numbers in a side's `ref`: 29, 29B, 29 B, 14A-C, B or B1, but not the road or the place
+    that some mappers put there, as in `I 93 North`."""
+    return ";".join(n for n in map(str.strip, (text or "").split(";")) if NUMBER.fullmatch(n))
 
 
 def read(kind: str, tags: dict | None, name: str | None = None) -> Point | None:

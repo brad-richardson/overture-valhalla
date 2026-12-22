@@ -584,6 +584,68 @@ def test_one_sided_exit_numbers(project):
     assert _exits(project, roads[0], ref="5", ref__left="4")[0] == {}
 
 
+@pytest.mark.parametrize("text, numbers", [
+    ("29 B", "29 B"), ("29B;30", "29B;30"), ("14A-C", "14A-C"), ("38B–C", "38B–C"), ("B", "B"),
+    ("B1", "B1"), ("Boston", ""), ("I 93 North;4", "4"), ("MA 18", ""), ("M6 W", ""), (None, ""),
+])  # fmt: skip
+def test_what_is_an_exit_number(text, numbers):
+    assert read("motorway_junction", {"ref:left": text}).exit_left == numbers
+
+
+@pytest.mark.parametrize("first", ["east", "west"])
+def test_exit_numbers_on_a_two_way_road_are_for_those_who_turn_least(project, first):
+    # Both ramps lead on for traffic from the west, and back for traffic from the east. Its half of
+    # the road may come first or last in the data.
+    halves = {
+        "west": road("west", [(0, 0), (0.002, 0)], [("a", 0.0), ("j", 1.0)], cls="trunk"),
+        "east": road("east", [(0.002, 0), (0.004, 0)], [("j", 0.0), ("b", 1.0)], cls="trunk"),
+    }
+    halves = [halves.pop(first), *halves.values()]
+    junction = point("motorway_junction", (0.002, 0), ref__left="1L", ref__right="1R")
+
+    def numbers(east):  # how far east each ramp gets in its first 100 m north or south
+        ramps = [road(side, [(0.002, 0), (0.002 + east, y)], [("j", 0.0), (side, 1.0)], cls="trunk",
+                      subclass="link", access_restrictions=[BACKWARD])
+                 for side, y in (("left", 0.001), ("right", -0.001))]  # fmt: skip
+        out = result(project, *halves, *ramps, points=[junction])
+        name = {str(w["way_id"]): w["segment_id"] for w in ways(out)}
+        return {name[r["way_id"]]: r["number"] for r in table(out, "signs")}
+
+    assert numbers(0.0003) == {"left": "1L", "right": "1R"}
+    assert numbers(-0.0003) == {"left": "1R", "right": "1L"}
+    # Straight across the road: nobody can tell whose exits they are.
+    assert numbers(0.0) == {}
+
+
+def test_a_two_way_ramp_gets_no_number(project):
+    # Valhalla would show it to traffic coming off the ramp as well.
+    roads = _branch("right", -0.0002), _branch("left", 0.0002, access_restrictions=None)
+    found, _ = _exits(project, *roads, ref__left="4", ref__right="5")
+    assert found == {("right", 0.0): "5"}
+
+
+def test_left_and_right_are_told_where_the_exits_have_parted(project):
+    # The left exit sets out a little to the right of the other, crosses over within 30 m, and crosses
+    # back much further on.
+    def ramp(id, first, then):
+        return road(id, [(0.002, 0), (0.00205, first), (0.0024, then), (0.004, -4 * then)],
+                    [("j", 0.0), (f"{id}-end", 1.0)], cls="motorway", subclass="link",
+                    access_restrictions=[BACKWARD])  # fmt: skip
+
+    roads = ramp("left", -0.00001, 0.0001), ramp("right", 0.00001, -0.0001)
+    found, _ = _exits(project, *roads, ref__left="4", ref__right="5")
+    assert found == {("left", 0.0): "4", ("right", 0.0): "5"}
+
+
+def test_the_way_back_is_not_an_exit(project):
+    # A slip road that doubles back is the other half of the road, not the exit furthest right.
+    back = road("back", [(0.002, 0), (0.0, -0.0004)], [("j", 0.0), ("back-end", 1.0)],
+                cls="motorway", subclass="link", access_restrictions=[BACKWARD])  # fmt: skip
+    roads = _branch("right", -0.0002), _branch("left", 0.0002), back
+    found, _ = _exits(project, *roads, ref__left="4", ref__right="5")
+    assert found == {("left", 0.0): "4", ("right", 0.0): "5"}
+
+
 def test_an_exit_number_stays_at_its_junction(project):
     # `through` arrives, passes the junction and carries on past c. Drawn either way.
     line, at = [(0, 0), (0.002, 0), (0.003, 0), (0.004, 0)], [0.0, 0.5, 0.75, 1.0]
