@@ -203,6 +203,8 @@ def test_private_paths_stay_closed_to_cars(project):
         road("closed", LINE, ENDS, cls="footway", access_restrictions=[deny(), *private]),
         road("street", LINE, ENDS, access_restrictions=[deny(), *private]),
         road("open", LINE, ENDS, cls="cycleway", access_restrictions=[rule("allowed")]),
+        road("walk", LINE, ENDS, cls="path", access_restrictions=[
+            rule("allowed", mode=["bicycle"], recognized=["as_private"])]),
         road("bikes", LINE, ENDS, access_restrictions=[
             rule("allowed", mode=["bicycle"], recognized=["as_private"])]),
     )  # fmt: skip
@@ -212,6 +214,7 @@ def test_private_paths_stay_closed_to_cars(project):
         "closed": (FOOT, "1"),
         "street": (EVERYONE, "1"),
         "open": (BIKE, "0"),
+        "walk": (FOOT | BIKE, "0"),  # anyone may still walk through
         "bikes": (EVERYONE, "0"),  # cars may still drive through
     }
 
@@ -574,6 +577,9 @@ def test_one_sided_exit_numbers(project):
     roads = _branch("right", -0.0002), _branch("left", 0.0002)
     assert _exits(project, *roads, ref="5", ref__left="4")[0] == {("left", 0.0): "4"}
     assert _exits(project, *roads, ref="5")[0] == {}
+    # A road's name is not a number.
+    named = _exits(project, *roads, ref="5", ref__left="I 93 North;I 93 South", ref__right="5")
+    assert named[0] == {("right", 0.0): "5"}
     # With one way out there is no left or right.
     assert _exits(project, roads[0], ref="5", ref__left="4")[0] == {}
 

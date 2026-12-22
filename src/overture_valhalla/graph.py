@@ -504,7 +504,8 @@ def _way(seg: dict, t: float, options: Options, skip):
     if names["alternate"] and not options.alternate_names:
         names["alternate"] = ""
     # On a way with no cars, it's walkers and bikes that Valhalla keeps from cutting through.
-    private = bool((forward.destination | backward.destination) & (CAR if modes & CAR else modes))
+    users = CAR if modes & CAR else modes
+    private = (forward.destination | backward.destination) & users == users
     columns = [
         names["name"], names["left"], names["right"], names["official"], names["alternate"],
         _refs(seg["routes"], t), road_class, use,

@@ -80,13 +80,18 @@ class Point(NamedTuple):
         return self.type not in (PLAIN, MOTORWAY_JUNCTION) or self.access != ALL
 
 
+def _numbers(text: str | None) -> str:
+    """The exit numbers in a side's `ref`. Some mappers put the road there, as `I 93 North`."""
+    return ";".join(n for n in map(str.strip, (text or "").split(";")) if n and " " not in n)
+
+
 def read(kind: str, tags: dict | None, name: str | None = None) -> Point | None:
     """None if it does not affect anyone."""
     tags = tags or {}
     if kind == "motorway_junction":
         return Point(
             type=MOTORWAY_JUNCTION, exit_number=tags.get("ref", ""), exit_name=name or "",
-            exit_left=tags.get("ref:left", ""), exit_right=tags.get("ref:right", ""),
+            exit_left=_numbers(tags.get("ref:left")), exit_right=_numbers(tags.get("ref:right")),
         )  # fmt: skip
     if kind in CONTROLS:
         key = "traffic_signals:direction" if kind == "traffic_signals" else "direction"

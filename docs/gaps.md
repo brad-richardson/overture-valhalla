@@ -26,6 +26,11 @@ Unless an entry says otherwise:
 - "km" is length of road, counting each road once;
 - the examples are GERS ids of Overture segments, with the OSM way the segment came from.
 
+Sizes were measured before this build placed connectors exactly (see gap 16 and
+[the network](#the-network-that-cant-be-reached), which were measured after). With that fix, 0.6% more
+road can be compared in Massachusetts, so most sizes there would come out a little higher, up to 7%.
+Exit numbers, gates and destination-only ways are the new figures too.
+
 `checks/expected.toml` has a known-answer trip for several gaps.
 
 Trips that took the same route on both, with each build's countries and driving side from its own
@@ -88,7 +93,7 @@ high anyway: anyone reading the data as the schema says still gets them.
 | 13 | [Turn bans for some vehicles lost](#13-turn-bans-for-some-vehicles-are-lost) | Pipeline | 20 + 119 relations | High |
 | 14 | [Hazardous loads and axle load](#14-hazardous-loads-and-axle-load) | Schema | 139 km closed to hazmat | High |
 | 15 | [Size limits merged](#15-separate-size-limits-are-merged-into-one-rule) | Pipeline | 56 segments | High |
-| 16 | [Roads not joined](#16-roads-that-meet-are-not-joined) | Pipeline | 5.2 km cut off | Medium |
+| 16 | [Roads not joined](#16-roads-that-meet-are-not-joined) | Pipeline | 0.9 km cut off at most | Low |
 | 17 | [US weights without a unit](#17-us-weights-without-a-unit) | Source | 110 km | Medium |
 | 18 | [Tolls](#18-tolls) | Schema | 288 km of road | High |
 | 19 | [Track grade](#19-how-rough-a-track-is) | Schema | Not measured here | High |
@@ -105,7 +110,7 @@ high anyway: anyone reading the data as the schema says still gets them.
 | 30 | [Ferry crossing times](#30-ferry-crossing-times) | Schema | 41 of 59 ferries | High |
 | 31 | [Signals, stops and gates](#31-signals-stops-and-gates-are-not-linked-to-roads) | Schema | 2.7% of signals | High |
 | 32 | [Sidewalks and lighting](#32-sidewalks-and-street-lighting) | Schema | 817 km; 3,113 km | High |
-| 33 | [Elevators and parking](#33-elevators-and-parking) | Not checked | 98 elevators | Low |
+| 33 | [Elevators and parking](#33-elevators-and-parking) | Schema (elevators) | 98 elevators | Low |
 | 34 | [Turn lanes](#34-turn-lanes) | Schema | 18,975 roads | High |
 | 35 | [Direction of a numbered route](#35-which-way-a-numbered-route-runs) | Schema | 2,056 km | High |
 | 36 | [Exit numbers](#36-exit-numbers) | Schema; this build | 421 exits; 65 differ | High |
@@ -644,23 +649,18 @@ with height or length.
 
 ### 16. Roads that meet are not joined
 
-**Wrong:** Some roads that share a node in OSM have no shared connector in Overture.
+**Wrong:** Some roads that share a node in OSM may have no shared connector in Overture.
 
-**Lost in:** Pipeline.
+**Lost in:** Pipeline, where it happens.
 
 **This build:** Joins only at connectors.
 
-**Size:** Massachusetts:
+**Size:** Massachusetts: 0.9 km at most, in 13 places where we haven't found another cause. An earlier
+version of this list said 5.2 km. That was Braintree Hill Park, which the release has closed to
+everyone and OSM reopened on 2026-11-04, after the release's data was taken.
 
-- 5.2 km of road is cut off here and joined to the main network in OSM's build for this reason;
-- another 0.4 km is cut off because the OSM way isn't in the release.
-
-**Zurich and London:** Zurich: 6 parts, 2.2 km; London: 48 parts, 10.2 km. These are parts where
-ours has no edge with the same ends as OSM's road at the cut. We haven't checked them one by one:
-some may be at the edge of the area.
-
-**Example:** Braintree Hill Park: `a8c88407-5033-48e7-8f10-02675a0002e5` and
-`99fc3623-ef8f-4ad4-9d05-5b0f9b47a827` (w549633076, w549635802).
+**Zurich and London:** We counted 6 parts, 2.2 km, in Zurich and 48 parts, 10.2 km, in London, but
+haven't checked them for the area's edge or later edits, which explain most of those in Massachusetts.
 
 **Routing:** Places beyond the gap can't be reached, or are reached the long way round.
 
@@ -668,7 +668,7 @@ some may be at the edge of the area.
 
 **Issues:** OvertureMaps/data#620 (Fort Worth).
 
-**Confidence:** Medium: we haven't found the cause.
+**Confidence:** Low.
 
 ### 17. US weights without a unit
 
@@ -1078,7 +1078,7 @@ all sit exactly on one. See [findings](findings.md#signals-stops-and-gates).
 - 10,735 end at a signal in OSM's build and 10,447 here, 10,325 in both;
 - stops: 47,350 and 45,995;
 - give-ways: 1,372 and 1,355;
-- gates: 30,986 and 30,887 nodes, 100 of the shared ones with different access.
+- gates: 31,275 and 31,247 nodes, 100 of the shared ones with different access.
 
 **Zurich and London:** Zurich: 1,698 roads end at a signal in OSM's build and 1,659 here. London:
 6,855 in OSM's build and 8,165 here. We haven't looked into why London has more here.
@@ -1127,10 +1127,11 @@ prefer lit ways when asked.
 
 **Wrong:** OSM's build has elevator, parking and building-entrance nodes, and ours has none.
 
-**Lost in:** Not checked. Overture may have the points and this build may not read them yet.
+**Lost in:** Schema for elevators: `infrastructure` has no class for them, and no point in the
+Massachusetts data is tagged `highway=elevator`. Parking has a class, and we haven't checked it.
 
-**This build:** Reads signals, stops, give-ways, gates, bollards, toll booths, border controls and
-motorway junctions.
+**This build:** Reads signals, stops, give-ways, gates and other barriers, toll booths, border controls
+and motorway junctions.
 
 **Size:** Massachusetts: 98 elevators, 160 parking nodes, 1 building entrance.
 
@@ -1139,7 +1140,7 @@ motorway junctions.
 **Routing:** Wheelchair and walking routes through stations; parking for routes that combine driving
 and walking.
 
-**Fix:** Not known yet.
+**Fix:** Schema: a class for elevators.
 
 **Issues:** None.
 
@@ -1214,15 +1215,16 @@ Valhalla uses a point's number only for a ramp leaving a main road, not at a for
 `ref:left` and `ref:right`, it puts each on the road that leaves on that side, going by the shape of the
 roads. Valhalla's own OSM build doesn't read those two tags: it gets these numbers from `junction:ref`.
 
-**Size:** Massachusetts, before this build read `ref:left` and `ref:right`:
+**Size:** Massachusetts: 1,824 exits have the same number in both builds, up from 1,719 before this build
+read the two tags.
 
-- 421 exits are numbered in OSM's build and not here. All 400 ways behind them carry `junction:ref`. The
-  junction point has the side's own number for 98 of them, only a plain `ref` for 168, a different
-  side's number or a wrong one for 6, and no number for 149.
-- 65 more have different numbers, such as "1b-1a" here and "1a" in OSM's build. All 65 ways carry
-  `junction:ref`.
+- 321 are numbered in OSM's build and not here. All of them get it from `junction:ref`. The junction
+  point has no number for 149 of them, and only a plain `ref` for 168.
+- 60 more have different numbers, such as "46" here and "48" in OSM's build. There too, OSM's comes from
+  `junction:ref`, and the point says something else.
 
-**Zurich and London:** Zurich: all 59 exit numbers are the same; London: 4 of 7.
+**Zurich and London:** Before that change, all 59 exit numbers were the same in Zurich, and 4 of 7 in
+London.
 
 **Examples:**
 
@@ -1279,7 +1281,7 @@ can't be made, which is about 40% of them in Boston (see [findings](findings.md#
 
 **This build:** Writes signs from `destinations`.
 
-**Size:** As above. 1,719 of the 1,784 exit numbers in both builds, and 4,714 of 4,750 exit branch
+**Size:** As above. 1,824 of the 1,884 exit numbers in both builds, and 4,714 of 4,715 exit branch
 signs, have the same text.
 
 **Zurich and London:** Zurich: 249 "toward" signs in OSM's build and 261 here; London: 107 and 99.
@@ -1302,8 +1304,8 @@ signs, have the same text.
 - **Reversible and alternating one-ways:** Valhalla's OSM build opens the 10 we found in
   Massachusetts both ways, as we do. So the gap doesn't show here.
 - **Why 1,818 km is a cul-de-sac in OSM's build and a road here.**
-- **Destination-only paths:** 926 km of paths with `allowed: as_private` are destination-only in
-  OSM's build and not here. This build doesn't mark paths destination-only.
+- **Destination-only ways:** 331 km are destination-only in OSM's build and not here, 178 km of them
+  drive-throughs (gap 29). It was 926 km before this build marked private paths.
 - **Conditional speed limits** (2 edges) and **layer** (1 km): too few to matter here.
 
 ## The network that can't be reached
@@ -1314,9 +1316,9 @@ both builds, and says why each part is cut off.
 | Massachusetts | OSM's build | This build |
 |---|---|---|
 | Drivable | 214,549 km | 214,056 km |
-| Cut off from the main network | 1,169 km | 3,269 km |
+| Cut off from the main network | 1,169 km | 3,263 km |
 | Cut off in both | 1,120 km | 1,046 km |
-| Cut off, but joined by road in the other build | 49 km | 86 km |
+| Cut off, but joined by road in the other build | 49 km | 80 km |
 | Cut off, but joined by car ferry in the other build | 0 | 2,137 km |
 
 | Zurich | OSM's build | This build |
@@ -1331,18 +1333,15 @@ both builds, and says why each part is cut off.
 | Cut off from the main network | 443 km | 206 km |
 | Cut off, but joined by road in the other build | 3.7 km | 11.0 km |
 
-In Massachusetts, on the mainland, 86 parts with 29.2 km of road are cut off here and joined in
-OSM's build:
+Those 80 km are 132 parts:
 
-| Cause | Km |
-|---|---|
-| Construction flag (gap 3) | 19.9 |
-| Not joined where they meet (gap 16) | 5.2 |
-| Left out, closed to everyone | 2.8 |
-| Abandoned | 0.6 |
-| Way not in the release | 0.4 |
-| One-way differs | 0.1 |
-| Other rules | 0.1 |
+| Cause | Parts | Km |
+|---|---|---|
+| At the edge of the area, where OSM's build has more roads | 34 | 46.1 |
+| Construction flag (gap 3, plus 2.6 km of I 95 in Connecticut beside such a road) | 57 | 22.5 |
+| Edited in OSM since the release, most of it Braintree Hill Park | 12 | 8.4 |
+| Beside a segment this build leaves out, mostly closed or abandoned | 16 | 2.7 |
+| Cause not found (gap 16) | 13 | 0.9 |
 
 The 49,045 segments of class `unknown`, nearly all from TomTom, are left out of this build. They
 would join only 16 more parts, 4.1 km, and all of those are cut off in OSM's build too. So leaving
