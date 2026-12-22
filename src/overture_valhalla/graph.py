@@ -436,14 +436,16 @@ def _refs(routes, t: float) -> str:
 
 
 BANNERS = {"Business", "Bypass", "Alternate", "Truck", "Spur", "Loop"}
-# What can follow a state in a network's name and isn't a county: `US:TX:Loop`, but `US:TX:Loving`.
-STATEWIDE = BANNERS | set(
-    "Beltway Byway Connector Express Freeway Frontage Future Historic Indian Intercounty Legislative "
-    "Link Named Old Parkway Primary Rec Recreational Rustic Scenic Secondary Supplemental Thruway "
-    "Toll Tour Town Trunk Turnpike Unconstructed former legislative primary secondary".split()
+# What can follow a state in a network's name and isn't a county, in any case: `US:TX:Loop`, but `US:TX:Loving`.
+STATEWIDE = {b.lower() for b in BANNERS} | set(
+    "beltway byway connector detour express former freeway frontage future historic indian intercounty "
+    "legislative link local minimum_maintenance_state_forest named old parkway primary primary_urban rec "
+    "recreational rustic scenic secondary supplemental temporary tertiary thruway toll tour town trunk "
+    "turnpike unconstructed".split()
 )
 NOT_COUNTIES = {("TX", "Park"), ("VA", "Herndon")}  # park roads, and a town
-COUNTY_LETTERS = {"WI": "CTH", "LA": "PR"}  # elsewhere CR, as OSM writes them
+COUNTY_LETTERS = {"WI": "CTH", "LA": "PR"}  # elsewhere CR, the most common form in OSM
+HAS_LETTERS = re.compile(r"(CR|CTH|CH|CSAH|PR)[ -]?(?=\d)|(CR|CTH|CH|CSAH|PR) ", re.IGNORECASE)
 
 
 def _route_number(ref: str, network: list[str]) -> str:
@@ -461,9 +463,12 @@ def _route_number(ref: str, network: list[str]) -> str:
         if not (ref[:1].isdigit() or lettered):
             return ref
         return " ".join([state, ref, *(n for n in rest[:1] if n in BANNERS)])
-    if not county or re.match(r"[A-Z]{2,}([ -]|\d)", ref):  # some refs already say CR 10
-        return ref
-    if state in ("IL", "MI") and not ref[:1].isdigit():  # signed as A15 and F-97
+    if m := HAS_LETTERS.match(ref):  # some refs already say CR 10, or Cr 10
+        return m[0].upper() + ref[m.end() :]
+    # Michigan's are mostly bare in OSM, as are lettered ones in Illinois (A15) and South Carolina
+    # (S-46-159). Refs with a word in them, such as Old 50, are left as they are.
+    bare = state == "MI" or (state in ("IL", "SC") and not ref[:1].isdigit())
+    if not county or bare or re.search("[a-z]{2}", ref):
         return ref
     return " ".join([COUNTY_LETTERS.get(state, "CR"), ref, *(n for n in rest if n in BANNERS)])
 
@@ -478,10 +483,14 @@ def _county(state: str, rest: list[str]) -> bool | None:
     if {"CR", "CSAH", "County"} & set(rest):
         return True
     place = rest[0]
-    named = place not in STATEWIDE and (state, place) not in NOT_COUNTIES and not place.isupper()
+    named = (
+        place.lower() not in STATEWIDE
+        and (state, place) not in NOT_COUNTIES
+        and not place.isupper()
+    )
     if not named and not (state == "OH" and len(place) == 3):  # Ohio's counties go by three letters
         return None
-    return len(rest) == 1
+    return all(n in BANNERS for n in rest[1:])
 
 
 def _way(seg: dict, t: float, options: Options, skip):
