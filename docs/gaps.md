@@ -58,11 +58,12 @@ differ by over 5%, in time or in how much of the route is shared:
 
 | | Trips | Differ | Main cause |
 |---|---|---|---|
-| Car and truck | 168 | 71 | Construction flag 24 (gap 3); a rule for heavy trucks read as a rule for all 9 (gap 43); track speeds where a trip starts or ends 7 (gap 19); farm-only roads 5 (gap 42); newer OSM edit 1; not traced 25 |
+| Car and truck | 168 | 71 | Construction flag at least 24 (gap 3); a rule for heavy trucks read as a rule for all 9 (gap 43); track speeds where a trip starts or ends 7 (gap 19); farm-only roads 5 (gap 42); newer OSM edit 1; not traced 25 |
 | Bike | 75 | 58 | Not split by cause. On 45, either route has over 100 m of road where painted bike lanes differ (gap 20) |
 | Walking | 50 | 6 | Not traced |
 
-Of the 25 not traced, 22 differ by under 5% in time.
+Of the 25 not traced, 22 differ by under 5% in time. In 10 of them a road closed by the construction flag lies on
+the route OSM's build takes, so that count may be low.
 
 ### Where a gap is lost
 
