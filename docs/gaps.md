@@ -1322,9 +1322,10 @@ BLM and county roads.
 
 **Lost in:** Pipeline.
 
-**This build:** Nothing. Where a route does carry the number, there is a mistake of our own: county routes
-in the US get the state's letters, so county road 7 (`US:MN:Itasca:CSAH`) reads "MN 7". In the lower 48
-that is about 162,000 km of roads that OSM numbers "CR".
+**This build:** Nothing. Where a route does carry the number, this build adds the letters from the route's
+network. County roads used to get the state's: county road 7 (`US:MN:Itasca:CSAH`) read "MN 7", and so did
+162,000 km in the lower 48 that OSM numbers "CR". They now read "CR 7", which leaves 650 km. That count
+renames the roads of the lower 48 build; the tiles themselves are from before the change.
 
 **Size:**
 

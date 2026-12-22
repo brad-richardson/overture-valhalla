@@ -17,7 +17,7 @@ Rules that cover part of a segment (`between`) cut it there, so each part gets i
 | `names.primary`, `common` rules | name | Including `between`, and `side` as left and right names. |
 | `names` `official` rules | official name | |
 | `names` `alternate`, `short` rules | alternate name | Only if `alternate_names = true`. Valhalla ignores them by default too. |
-| `routes` `network`, `ref` | route number | `US:I` + `95` becomes `I 95`, the form Valhalla's instructions expect. |
+| `routes` `network`, `ref` | route number | `US:I` + `95` becomes `I 95`, the form Valhalla's instructions expect. County routes in the US get `CR` (`CTH` in Wisconsin, `PR` in Louisiana): `US:MN:Itasca:CSAH` + `7` becomes `CR 7`. |
 | `destinations` `labels` | signs on the way turned into | By label type. On two-way roads all text goes in the per-direction field. |
 | `access_restrictions` `access_type`, `heading`, `mode` | access per direction for 10 modes | |
 | … `using`, `recognized` | destination only (cars and trucks separately) | `to_farm` and `for_forestry` close the road, as in Valhalla. |
