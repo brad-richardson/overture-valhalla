@@ -92,7 +92,7 @@ high anyway: anyone reading the data as the schema says still gets them.
 | 13 | [Turn bans for some vehicles lost](#13-turn-bans-for-some-vehicles-are-lost) | Pipeline | 20 + 119 relations | High |
 | 14 | [Hazardous loads and axle load](#14-hazardous-loads-and-axle-load) | Schema | 139 km closed to hazmat | High |
 | 15 | [Size limits merged](#15-separate-size-limits-are-merged-into-one-rule) | Pipeline | 56 segments | High |
-| 16 | [Open roads marked abandoned](#16-open-roads-are-marked-abandoned) | Pipeline | 186 ways; 2.8 km cut off; London 2.9 | High |
+| 16 | [Open roads marked abandoned](#16-open-roads-are-marked-abandoned) | Pipeline, this build | 186 ways; 2.8 km cut off; London 2.9 | High |
 | 17 | [US weights without a unit](#17-us-weights-without-a-unit) | Source | 110 km | Medium |
 | 18 | [Tolls](#18-tolls) | Schema | 361 km of road | High |
 | 19 | [Track grade](#19-how-rough-a-track-is) | Schema | Not measured here | High |
@@ -660,43 +660,57 @@ with height or length.
 
 ### 16. Open roads are marked abandoned
 
-**Wrong:** `is_abandoned` is set on roads whose `highway` tag in OSM is an open road. Going
-by the tags, two kinds are enough: `disused:highway` or `abandoned:highway` with any value, and any other
-`disused` or `abandoned` tag that says `yes`. But those with a colon say what a road used to be. A street
-with `disused:oneway=yes` was one-way once. One with `disused:highway=primary` is a smaller road now.
+**Wrong:** `is_abandoned` is set on roads whose `highway` tag in OSM is an open road. Going by the tags,
+three kinds set it:
 
-**Lost in:** Pipeline.
+- any other `disused:` or `abandoned:` tag that says `yes`. A street with `disused:oneway=yes` was one-way
+  once, and is marked as abandoned. This one looks like a mistake;
+- `disused:highway` or `abandoned:highway`, with any value. That says the road used to be of another class.
+  Castelnau in London, `disused:highway=primary`, is an open residential street now;
+- `disused=yes` or `abandoned=yes`. Here the mapper does say that nobody uses the road.
 
-**This build:** Leaves out what is marked abandoned, so the road has a hole there. Valhalla's OSM build
-goes by the `highway` tag.
+**Lost in:** Pipeline, and this build.
 
-**Size:** Massachusetts:
+**This build:** Leaves out what is marked abandoned, so the road has a hole there. That goes further than
+the flag: it was added for roads that are "no longer maintained", not closed ones. Valhalla's OSM build
+goes by the `highway` tag and keeps them.
 
-- 526 OSM ways with an open `highway` tag are marked, and cars can use 186 of them, 66 km, in OSM's
-  build. 439 of the 526 have `abandoned=yes` or `disused=yes`, so nobody may be using those. The other 87
-  only say what the road used to be.
-- 18 parts of the network, 2.8 km, are cut off here but connected in OSM's build.
+**Size:** OSM ways with an open `highway` tag that are marked, and how many of them cars can use in OSM's
+build:
 
-**Zurich and London:** Zurich: 7 ways, none of them for cars. London: 123 ways, 62 of them open to cars,
-3.1 km. Only one has `disused=yes`. 20 parts, 2.9 km, are cut off here but connected in OSM's build.
+| | Massachusetts | For cars | London | For cars |
+|---|---|---|---|---|
+| Another tag with `yes` | 1 | 0 | 33 | 21, 0.9 km |
+| `disused:highway` or `abandoned:highway` | 85 | 20, 7.8 km | 80 | 36, 2.0 km |
+| `disused=yes` or `abandoned=yes` | 436 | 166, 58.1 km | 1 | 1, 0.1 km |
+
+- Massachusetts: 18 parts of the network, 2.8 km, are cut off here but connected in OSM's build. None of
+  them is down to the first kind.
+
+**Zurich and London:** Zurich: 7 ways, none of them for cars. London: 20 parts, 2.9 km, are cut off here
+but connected in OSM's build. 12 of them, 1.3 km, are down to the first kind.
 
 **Examples:** all in London:
 
 - Goods Way, `c7ceb69f-df2e-451c-8add-c35c530afe46` (w17691742, `highway=tertiary`, `disused:oneway=yes`);
-- Wayland Avenue, `f9c1523f-3104-45ea-b76c-2b8f188bd314` (w794608872, `highway=residential`,
+- Whitefriars Street, `5a1b9260-2ce1-4a2c-8fb6-7f302d6678dd` (w148677470, `highway=residential`,
   `disused:oneway=yes`);
-- Castelnau, `e4c39a07-d62e-4179-94ec-26a84497f0f3` (w522320060, `highway=residential`,
+- Castelnau, `136cc4cc-83a1-4399-962d-2e34f260bdc0` (w51892713, `highway=residential`,
   `disused:highway=primary`).
 
-**Routing:** Homes behind the hole can't be reached by car, and through routes detour.
+**Routing:** Homes behind the hole can't be reached by car, and through routes detour. From one end of
+Goods Way to the other is 0.4 km on OSM's tiles and 3.8 km here.
 
-**Fix:** Pipeline: don't set the flag from `disused:*` or `abandoned:*` on a road with an open `highway`
-tag. Whether plain `disused=yes` should set it is a separate choice.
+**Fix:**
 
-**Issues:** None that we know of.
+- Pipeline: don't set the flag from tags about something other than the road, such as `disused:oneway`.
+- Schema: say what the flag means, and whether a road that only changed class should have it.
+- This build could keep marked roads, as Valhalla's OSM build does.
 
-**Confidence:** High. The two kinds of tag predict the flag on 1,199 of the 1,206 ways in the three areas
-that have any such tag.
+**Issues:** OvertureMaps/schema#132 added the flag.
+
+**Confidence:** High. These tags predict the flag on 1,199 of the 1,206 ways in the three areas that have
+any `disused` or `abandoned` tag.
 
 ### 17. US weights without a unit
 
