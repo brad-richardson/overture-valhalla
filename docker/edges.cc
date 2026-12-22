@@ -5,7 +5,7 @@
 //
 // Writes OUT_DIR/edges.<thread>.tsv. Each pair of directed edges is written once, from the edge
 // whose shape runs forward; access the other way is in `rev`. Shortcuts and transit edges are left
-// out. Works on tiles from any build, Valhalla's own from OSM included.
+// out. node0 and node1 say which edges meet. Works on tiles from any build, Valhalla's own from OSM included.
 //
 // Also writes OUT_DIR/restrictions.<thread>.tsv, one line for each turn that a restriction
 // prohibits. A turn is given by the last two points of the edge it comes from and the first two of
@@ -73,6 +73,15 @@ std::vector<valhalla::midgard::PointLL> shape_of(const graph_tile_ptr& tile,
   if (!edge->forward())
     std::reverse(shape.begin(), shape.end());
   return shape;
+}
+
+// One id for a node, which Valhalla stores once on each level that has roads there. Two roads that
+// touch without meeting are two nodes at one place, so places can't tell them apart.
+uint64_t node_id(const graph_tile_ptr& tile, GraphId id) {
+  uint64_t first = id.value;
+  for (const auto& transition : tile->GetNodeTransitions(tile->node(id)))
+    first = std::min<uint64_t>(first, transition.endnode().value);
+  return first;
 }
 
 bool skipped(const DirectedEdge* edge) {
@@ -176,7 +185,7 @@ void dump(const boost::property_tree::ptree& config, const std::vector<GraphId>&
                     "\tdensity\tsign\tlimits\tcountry\tstate\tname\tnames\ts0_lon\ts0_lat"
                     "\ts1_lon\ts1_lat\te0_lon\te0_lat\te1_lon\te1_lat\tshoulder\thov\tindoor"
                     "\tctry_crossing\tsac_scale\tspeed_type\tlayer\tconditional_speeds\trefs"
-                    "\tall_names\n");
+                    "\tall_names\tnode0\tnode1\n");
   for (size_t i; (i = next++) < tiles.size();) {
     graph_tile_ptr tile = reader.GetGraphTile(tiles[i]);
     if (!tile)
@@ -231,7 +240,7 @@ void dump(const boost::property_tree::ptree& config, const std::vector<GraphId>&
                      "%u\t%lu\t%.7f\t%.7f\t%.7f\t%.7f\t%u\t%d\t%d\t%u\t%u\t%u\t%u\t%u\t%d\t%d\t%d\t%d"
                      "\t%d\t%d\t%u\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%u\t%d\t%s\t%s\t%s"
                      "\t%s\t%zu\t%.6f\t%.6f\t%.6f\t%.6f\t%.6f\t%.6f\t%.6f\t%.6f\t%d\t%d\t%d\t%d\t%d"
-                     "\t%d\t%d\t%zu\t%s\t%s\n",
+                     "\t%d\t%d\t%zu\t%s\t%s\t%llu\t%llu\n",
                      tiles[i].level(), static_cast<unsigned long>(info.wayid()), start.lng(),
                      start.lat(), end.lng(), end.lat(), edge->length(),
                      static_cast<int>(edge->classification()), static_cast<int>(edge->use()),
@@ -249,7 +258,10 @@ void dump(const boost::property_tree::ptree& config, const std::vector<GraphId>&
                      edge->shoulder(), edge->is_hov_only(), edge->indoor(), edge->ctry_crossing(),
                      static_cast<int>(edge->sac_scale()), static_cast<int>(edge->speed_type()),
                      static_cast<int>(info.layer()), info.conditional_speed_limits().size(),
-                     refs.c_str(), all_names.c_str());
+                     refs.c_str(), all_names.c_str(),
+                     static_cast<unsigned long long>(
+                         node_id(tile, GraphId(tiles[i].tileid(), tiles[i].level(), n))),
+                     static_cast<unsigned long long>(node_id(end_tile, edge->endnode())));
       }
     }
     if (reader.OverCommitted())
