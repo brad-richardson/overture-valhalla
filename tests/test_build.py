@@ -359,7 +359,6 @@ def test_flags(project):
         project,
         road("tunnel", LINE, ENDS, road_flags=flag("is_tunnel", "is_indoor", "is_link")),
         road("works", LINE, ENDS, road_flags=flag("is_under_construction")),
-        road("gone", LINE, ENDS, road_flags=flag("is_abandoned")),
     )
     got = {w["segment_id"]: w for w in ways(out)}
     assert [got["tunnel"][k] for k in ("tunnel", "indoor", "link", "bridge")] == [
@@ -369,7 +368,34 @@ def test_flags(project):
         "0",
     ]
     assert (got["works"]["use"], modes(got["works"])) == ("43", (0, 0))
-    assert skipped(out) == {("gone", "road abandoned")}
+
+
+def test_abandoned_roads_stay_unless_something_else_closes_them(project):
+    half = [0.0, 0.5]
+
+    def flag(between=None, *more):
+        return [{"values": ["is_abandoned", *more], "between": between}]
+
+    out = result(
+        project,
+        road("plain", LINE, ENDS),
+        road("whole", LINE, ENDS, road_flags=flag()),
+        road("part", LINE, ENDS, road_flags=flag(half)),
+        road("no cars", LINE, ENDS, road_flags=flag(), access_restrictions=[deny(mode=["car"])]),
+        road("works", LINE, ENDS, road_flags=flag(None, "is_under_construction")),
+        road("denied", LINE, ENDS, road_flags=flag(), access_restrictions=[deny()]),
+        road("half denied", LINE, ENDS, road_flags=flag(half), access_restrictions=[deny(half)]),
+    )
+    got = {}
+    for w in ways(out):
+        got.setdefault(w["segment_id"], []).append(w)
+    everyone = modes(got["plain"][0])
+    assert [modes(w) for w in got["whole"]] == [everyone]
+    assert {modes(w) for w in got["part"]} == {everyone}
+    assert not any(way_modes & CAR for w in got["no cars"] for way_modes in modes(w))
+    assert [modes(w) for w in got["works"]] == [(0, 0)]
+    assert "denied" not in got
+    assert [(w["from_frac"], w["to_frac"]) for w in got["half denied"]] == [(0.5, 1.0)]
 
 
 def test_names(project):

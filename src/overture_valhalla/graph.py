@@ -449,9 +449,6 @@ def _way(seg: dict, t: float, options: Options, skip):
     flags = {
         f for r in seg["road_flags"] or [] if covers(r["between"], t) for f in r["values"] or []
     }
-    if "is_abandoned" in flags:
-        skip("road abandoned")
-        return None
     ferry = seg["subtype"] == "water"
     if ferry:
         # Releases do not say whether a ferry takes cars, so assume it does not.
