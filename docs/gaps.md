@@ -15,8 +15,8 @@ Valhalla's own build from OSM. Then we compare the two in two ways:
   are up to 200 km.
 - **Edges** (`checks/edges.py`). For each road, we compare access, one-way, turn bans, signs, node
   types and every attribute both builds store. We also find the parts of the car network that can't
-  be reached from the main one. We did this for Massachusetts, and to check the larger gaps outside
-  the US, for Zurich and London.
+  be reached from the main one. We did this for Massachusetts, for Zurich and London, and for two large
+  areas: the lower 48 states and Germany.
 
 Unless an entry says otherwise:
 
@@ -29,6 +29,10 @@ Unless an entry says otherwise:
 Sizes for Massachusetts, Boston, Zurich, London and the lower 48 states are all from builds made on
 2026-12-22 with the same code, and so are the trips in the table below. "Lower 48" is a box that takes
 in southern Canada and northern Mexico.
+
+"Germany" is the country with 30 km around it, built the same day. 2,818,000 of the 3,139,000 km in OSM's build
+have a matching edge here. Most of the rest are roads that the two builds cut in different places, and that
+hits motorways hardest, so sizes on motorways are too low.
 
 `checks/expected.toml` has a known-answer trip for several gaps.
 
@@ -48,6 +52,19 @@ Bikes differ most in most areas, because of the bike lanes, contraflow and `bicy
 London, every way our build closed to bikes on a route OSM's build took is tagged
 `bicycle=dismount`.
 
+**Germany, long trips.** 300 trips: 100 by car, 75 by truck, 75 by bike and 50 on foot, three quarters of them
+between towns and the rest within cities. Seven truck trips have no route in either build. Of the other 293, 135
+differ by over 5%, in time or in how much of the route is shared:
+
+| | Trips | Differ | Main cause |
+|---|---|---|---|
+| Car and truck | 168 | 71 | Construction flag at least 24 (gap 3); a rule for heavy trucks read as a rule for all 9 (gap 43); track speeds where a trip starts or ends 7 (gap 19); farm-only roads 5 (gap 42); newer OSM edit 1; not traced 25 |
+| Bike | 75 | 58 | Not split by cause. On 45, either route has over 100 m of road where painted bike lanes differ (gap 20) |
+| Walking | 50 | 6 | Not traced |
+
+Of the 25 not traced, 22 differ by under 5% in time. In 10 of them a road closed by the construction flag lies on
+the route OSM's build takes, so that count may be low.
+
 ### Where a gap is lost
 
 We give one of these for each gap, and keep them apart:
@@ -60,9 +77,9 @@ We give one of these for each gap, and keep them apart:
 
 | Lost in | Gaps |
 |---|---|
-| Pipeline, bug | 14, and part of gap 16 |
-| Pipeline, choice | 4 (9, 10, 22, 23), and part of gap 16 |
-| Schema | 20 |
+| Pipeline, bug | 19, and part of gap 16 |
+| Pipeline, choice | 5 (9, 10, 22, 23, 47), and part of gap 16 |
+| Schema | 21 |
 | Source | 1 (17) |
 | Not known | 1 (38) |
 
@@ -87,7 +104,7 @@ Ranking rules:
 - Next come gaps that change which route is cheapest.
 - Last come gaps that change only what the instructions say.
 
-Gaps 39 to 41 were found last and keep their numbers, so that links to the others still work. Within each
+Gaps 39 to 48 were found last and keep their numbers, so that links to the others still work. Within each
 group, larger and more certain gaps rank higher. Some gaps this build works around rank
 high anyway: anyone reading the data as the schema says still gets them.
 
@@ -96,26 +113,33 @@ high anyway: anyone reading the data as the schema says still gets them.
 | 1 | [Car ferries closed to cars](#1-car-ferries-are-closed-to-cars) | Pipeline, bug | 2,137 km of island roads cut off | High |
 | 2 | [Access rules in the wrong order](#2-access-rules-come-out-in-the-wrong-order) | Pipeline, bug | 11,284 segments | High |
 | 3 | [Open roads marked under construction](#3-open-roads-are-marked-under-construction) | Pipeline, bug | 65 ways; 19.9 km cut off | High |
+| 42 | [Farm-only roads open to all](#42-farm-only-roads-are-open-to-everyone) | Pipeline, bug | Germany: 70,000 km | High |
 | 39 | [Weight limits by axles wipe all access rules](#39-a-weight-limit-by-axles-wipes-all-access-rules) | Pipeline, bug | 1.5 km of one-way road; lower 48 about 260 km | High |
+| 43 | [A rule for one kind of vehicle applies to all](#43-a-rule-for-one-kind-of-vehicle-applies-to-everyone) | Pipeline, bug | Germany: 967 km; world: 1,809 km | High |
+| 11 | [Contraflow for bikes dropped](#11-contraflow-for-bikes-is-dropped) | Pipeline, bug | 37.7 km; Germany 5,267 km | High |
 | 4 | [Timed turn bans dropped](#4-timed-turn-bans-are-dropped) | Pipeline, bug | 548 turns | High |
 | 5 | [U-turns that "only" bans forbid](#5-u-turns-that-only-bans-forbid-are-allowed) | Pipeline, bug | 476 turns | High |
 | 6 | [Turn bans through another road](#6-turn-bans-through-another-road-hit-the-wrong-traffic) | Pipeline, bug | 9 legal turns banned; London 81 | High |
 | 40 | [A closed middle lane closes the road](#40-a-closed-middle-lane-closes-the-road) | Pipeline, bug | Lower 48: 44 km closed to cars | High |
+| 44 | [Closures with a day or a holiday dropped](#44-closures-with-a-day-or-a-public-holiday-are-dropped) | Pipeline, bug | Alps: 264 km; Germany: 118 of 164 km with holidays | High |
 | 7 | [Emergency access roads open to cars](#7-emergency-access-roads-are-open-to-cars) | Pipeline, bug | 66.3 km | High |
 | 8 | [HOV lanes open to all cars](#8-hov-lanes-are-open-to-all-cars) | Schema | 45.5 km | High |
 | 9 | [Implied one-way dropped](#9-one-way-that-osm-only-implies-is-dropped) | Pipeline, choice | 371 roundabout ways, 15.3 km | High |
 | 10 | [One-way for people on foot](#10-one-way-applies-to-people-on-foot) | Pipeline, choice | Nearly every one-way street | High |
-| 11 | [Contraflow for bikes dropped](#11-contraflow-for-bikes-is-dropped) | Pipeline, bug | 37.7 km | Medium |
 | 12 | [Private roads read as open](#12-private-roads-read-as-open-to-all) | Pipeline, bug | 188,158 segments | High |
 | 13 | [Turn bans for some vehicles lost](#13-turn-bans-for-some-vehicles-are-lost) | Pipeline, bug | 20 + 119 relations | High |
 | 14 | [Hazardous loads and axle load](#14-hazardous-loads-and-axle-load) | Schema | 139 km closed to hazmat | High |
 | 15 | [Size limits merged](#15-separate-size-limits-are-merged-into-one-rule) | Pipeline, bug | 56 segments | High |
+| 46 | [Weight limits without their exceptions](#46-weight-limits-lose-their-exceptions) | Pipeline, bug | Germany: 1,700 km | High |
+| 45 | [Times run together](#45-times-are-run-together) | Pipeline, bug | World: 42,616 segments | High |
 | 16 | [Open roads marked abandoned](#16-open-roads-are-marked-abandoned) | Pipeline, bug and choice | 186 ways that cars can use; London 58 | High |
 | 17 | [US weights without a unit](#17-us-weights-without-a-unit) | Source | 110 km | Medium |
 | 18 | [Tolls](#18-tolls) | Schema | 361 km of road | High |
 | 19 | [Track grade](#19-how-rough-a-track-is) | Schema | Not measured here | High |
 | 41 | [Advisory speeds](#41-advisory-speeds-on-ramps) | Schema | Lower 48: 9,236 km | High |
+| 48 | [No speed limit, and walking pace](#48-no-speed-limit-and-walking-pace) | Schema | Germany: 6,700 km without a limit | High |
 | 20 | [Painted bike lanes](#20-painted-bike-lanes) | Schema | 2,266 km | High |
+| 47 | [Cycleways a sign makes compulsory](#47-cycleways-a-sign-makes-compulsory) | Pipeline, choice | Germany: 22,463 km | High |
 | 21 | [Walk your bike](#21-walk-your-bike) | Schema | 49 km | High |
 | 22 | [Bike route networks](#22-bike-route-networks) | Pipeline, choice | 2,342 km | High |
 | 23 | [Bare ground read as gravel](#23-bare-ground-becomes-unpaved) | Pipeline, choice | 6,293 km | High |
@@ -205,6 +229,10 @@ at_destination`.
 - 753 are open to cars against one-way traffic;
 - 296 are open to trucks over a size limit.
 
+**Germany:** 1,844 km of road that bikes may use is closed to them here, mostly forest tracks with
+`vehicle=forestry` and `bicycle=yes`: the bike rule comes first and the general one overrides it. Example:
+`32ce9a2c-f31d-4505-9723-456d4a6725d8` (w41842486), 5.8 km.
+
 **Examples:**
 
 - `ff6f6a94-3efc-4391-ad39-de55551634df` (w8650557), Mount Vernon Street, Boston: `oneway=yes`
@@ -258,6 +286,12 @@ New Mexico, of I-44 and US 75 in Tulsa and of I-35 are open with works on them, 
 `widening`. Of 552 long car and truck trips across the lower 48, 28 take over 5% more or less time than on OSM's
 build. When the request ignores construction, 12 do. Of the 155 that take another route for over 5% of the way,
 the flag is the main cause in 106: it closes a piece of the route OSM's build takes.
+
+**Germany:** 879 OSM ways, 112 km, not counting 342 that were edited since the release. The largest group is
+`construction=minor`: 312 ways, 42 km, half of it motorway. Parts of the A 7 and A 4 near Kirchheim, the A 7 near
+Göttingen and the A 45 near Siegen are closed here, and all are open. Example: the A 7 at Kirchheim,
+`20f6dd1f-50d4-43e5-bb0e-6f2192316da2` (w1417259089). Of 71 long car and truck trips that differ, 17 agree again
+when the request ignores construction, and 7 more get much closer. A detour costs up to 35 minutes.
 
 **Examples:**
 
@@ -580,6 +614,10 @@ and ours doesn't. We haven't split these by tag (`oneway:bicycle=no`, `cycleway=
 **Zurich and London:** Zurich: 752 ways, 70.5 km, such as `25810973-394b-4070-aeef-0f05cd36e5d2`
 (w4389787). London: 1,723 ways, 90.1 km, such as `3c3229e0-1b92-4963-9c8d-397b163628aa` (w554369).
 
+**Germany:** 5,267 km, all tagged `oneway:bicycle=no`, 4,304 km of it residential streets. Example:
+Deichgrafenstraße, `8780e38e-bfb7-4a9d-9e39-209eca611cca` (w389858261), 826 m. The opposite is lost too:
+482 km with `oneway:bicycle=yes` and no `oneway` are one-way for bikes in OSM's build and two-way here.
+
 **Examples:**
 
 - `6b46167a-1468-423b-b1d2-588368968d4c` (w142608863), Marshall Street, Boston;
@@ -592,7 +630,7 @@ and ours doesn't. We haven't split these by tag (`oneway:bicycle=no`, `cycleway=
 
 **Issues:** Reported.
 
-**Confidence:** Medium: measured, but not split by cause.
+**Confidence:** High. Only the Massachusetts size isn't split by tag.
 
 ### 12. Private roads read as open to all
 
@@ -1369,6 +1407,9 @@ roads of the lower 48 build; the tiles themselves are from before the change.
 **Zurich and London:** London: route numbers differ on 641 km, mostly A-roads that have a number in
 OSM's build and none here, such as the A406 (41 km).
 
+**Germany:** 72,329 km has a number in OSM's build and none here, 30,000 km of it district roads such as the
+K 8391. On 39,755 km the road has no name here either; mostly the number was all it had.
+
 **Example:** `cdb0ad7b-07f4-437c-8957-cf866e35e536`, from OvertureMaps/data#459.
 
 **Routing:** Guidance says "turn right" instead of "turn right onto FR 672", and the road can't be
@@ -1492,9 +1533,196 @@ trips across the lower 48, of 720, that take another route for over 5% of the wa
 
 **Confidence:** High.
 
+### 42. Farm-only roads are open to everyone
+
+**Wrong:** `motor_vehicle=agricultural`, the sign "farm traffic only", gives no rule at all. The same goes for
+`vehicle`, `access`, `motorcar` and `hgv`, and for lists such as `agricultural;forestry`. `forestry` alone does
+come through.
+
+**Lost in:** Pipeline, bug. The schema has the purpose `to_farm`, but the converter looks for `agriculture`,
+which OSM doesn't use.
+
+**This build:** Has nothing to go on, so the road is open.
+
+**Size:** Germany: 69,833 km is closed to cars in OSM's build and open here, 67,126 km of it tracks and 1,384 km
+residential or unclassified roads. Another 4,570 km is closed only to trucks. That is 94% of all road that is
+closed to cars in OSM's build and open here.
+
+**Examples:** Three with the sign for farm traffic in OSM (`DE:260` with `1026-36`):
+
+- Mehlsdorf, Brandenburg: `56235c24-a0d5-4b4e-b0af-a07de6aaba08` (w87788055).
+- Near Leipzig: `17ab2c8a-84ee-4b29-b317-d06fdebf18b8` (w32995555).
+- Stangenweg, near Paderborn: `6416b040-4062-4c12-9470-88b0d23fad45` (w36479334).
+
+**Routing:** Cars are sent down farm roads they may not use. From one end of the Mehlsdorf road to the other
+is 0.9 km here and 6.2 km on OSM's build. Long trips hardly notice, because tracks are slow.
+
+**Fix:** Pipeline. Read `agricultural` as `to_farm`, deny everyone else, and split lists at the semicolon.
+
+**Issues:** Reported.
+
+**Confidence:** High.
+
+### 43. A rule for one kind of vehicle applies to everyone
+
+**Wrong:** When part of an `access:` key isn't known, it is left out and the rest is used.
+`access:N3=destination` means "heavy trucks over 12 t only with business here". It comes out as `allowed` when
+`at_destination`, for everyone. `access:winter=no` closes the road all year.
+
+**Lost in:** Pipeline, bug. Gap 40 has the same cause. Keys that start with a mode, such as
+`motor_vehicle:winter`, are skipped, which is right.
+
+**This build:** Follows the rule: the road counts as open to local traffic only, and through trips avoid it.
+
+**Size:** Worldwide, 1,809 km has a rule from such a key. 967 km of that is `access:N3=destination`, all in Germany,
+mostly federal and state roads. 243 km is gap 40, and 127 km is `access:winter=no`.
+
+**Examples:**
+
+- B 209 in Germany: `db3c124f-433b-485e-80cf-4ee9a78b44b2` (w220113783), 2.5 km.
+- L 1076 in Germany: `a36ecc9d-07ee-4597-be99-0060a21b27a2` (w93056358), 3.2 km.
+
+**Routing:** In Germany it is the main cause in 9 of the 71 long car and truck trips that differ. One takes
+20 minutes more.
+
+**Fix:** Pipeline. Drop a rule when part of its key is unknown.
+
+**Issues:** None for this wider form.
+
+**Confidence:** High.
+
+### 44. Closures with a day or a public holiday are dropped
+
+**Wrong:** `no @ (Nov-Apr)` mostly comes through, but `no @ (Nov 15-Apr 15)` never does. Rules that name public
+holidays (`PH`) are often dropped too: `no @ (Sa,Su,PH)`.
+
+**Lost in:** Pipeline, bug. A hyphen after a day is read as the start of an offset.
+
+**This build:** Has nothing to go on, so the road is open all year.
+
+**Size:**
+
+- Alps, streets and larger roads: none of 493 segments, 264 km, with a day in the date have the rule. Of 357
+  with whole months, 254 do.
+- Germany: of 164 km with an access rule that names holidays, 46 km has a rule with a time.
+
+**Examples:**
+
+- D 902 below the Col de l'Iseran, France, closed from 2 November to 31 May:
+  `c2e72761-89ee-41d5-8e80-05affc0128c2` (w25587399), 16.9 km.
+- L 3108, Germany, closed to motorcycles on weekends and holidays: `ebb254df-0187-4cb8-902b-c0a3536ad107`
+  (w163585794), 2.7 km.
+
+**Routing:** In winter, trips are sent over closed passes. We haven't built the Alps, so no trip shows it here.
+
+**Fix:** Pipeline. Read dates with a day, and `PH`. When a second condition isn't known, as in
+`no @ (Apr 14-Oct 31 AND stationary_noise>95)`, drop the rule whole, or a ban on loud motorcycles becomes one on all.
+
+**Issues:** None for the dates.
+
+**Confidence:** High.
+
+### 45. Times are run together
+
+**Wrong:** Commas and spaces go missing from `during`. `Mo-Fr 08:15-09:15,14:45-15:45` comes out as
+`Mo-Fr08:15-09:1514:45-15:45`, and `We,Sa 09:00-15:00` as `WeSa09:00-15:00`. That isn't valid in OSM's syntax for
+opening hours, which the schema names as the format.
+
+**Lost in:** Pipeline, bug.
+
+**This build:** Hands the text to Valhalla's own reader. It rejects a few, such as `SaSu`. We haven't checked that
+it reads the others right.
+
+**Size:** Worldwide, 42,616 of the 129,080 segments with a timed rule: 11,785 have lost a comma, and 38,810 the space
+after the days. Many have both.
+
+**Examples:**
+
+- Southfield Cottages, London: `00a7ed67-6f8a-4bef-a3d8-e97d60182cc4` (w22672092), local traffic only at school
+  times.
+- Bismarckplatz, Ulm: `008c76ae-2e84-44ec-8ca2-a676f196d6f6` (w328972785), 30 km/h at night.
+
+**Routing:** A reader that follows the format can't read the rule, so bans and limits at certain times are lost.
+
+**Fix:** Pipeline. Keep the commas and spaces.
+
+**Issues:** Reported.
+
+**Confidence:** High for the data. The effect on routes isn't measured.
+
+### 46. Weight limits lose their exceptions
+
+**Wrong:** `maxweight=3.5` with `maxweight:conditional=none @ destination` lets heavier trucks in if they have
+business there. The limit comes through, but the exception doesn't.
+
+**Lost in:** Pipeline, bug.
+
+**This build:** Applies the limit to every truck. Valhalla's OSM build does the same, so the comparison doesn't show
+it.
+
+**Size:** Germany: 1,741 km has such an exception, for local, delivery or farm traffic. 1,536 km of it has a weight
+rule, and at most 48 km has the exception too. 437 km has a limit in `maxweightrating`, and 427 km of that has no
+weight rule at all.
+
+**Examples:** `2fc35f41-3e79-4507-afda-6309a2affd6b` (w59389627, 3.5 t except farm and forest traffic) and
+`9c49764e-9b7d-441d-9bf6-8cf1be5ed8d5` (w45198443, 4 t with the same exception).
+
+**Routing:** Deliveries can't reach addresses they may go to.
+
+**Fix:** Pipeline. Add an `allowed` rule with the purpose after the limit.
+
+**Issues:** Reported.
+
+**Confidence:** High.
+
+### 47. Cycleways a sign makes compulsory
+
+**Wrong:** `bicycle=use_sidepath` says that bikes must use the cycleway beside the road, not the road. No rule comes
+out.
+
+**Lost in:** Pipeline, choice. `denied` for `bicycle` would say most of it, but someone has to decide: some bikes may
+still use the road.
+
+**This build:** Lets bikes on the road as on any other. Valhalla's OSM build lets them too, but avoids it.
+
+**Size:** Germany: 22,463 km of road, mostly primary, secondary and tertiary.
+
+**Example:** B 252, `0aea7426-6930-494c-ac41-e0298a1a0243` (w53033964), 3.5 km.
+
+**Routing:** Bikes can be sent along main roads they aren't allowed on. We haven't measured how often: only 2 of
+the 58 bike trips that differ pass over 100 m of such road.
+
+**Fix:** Pipeline, once it is decided how to write it.
+
+**Issues:** None.
+
+**Confidence:** High for the size.
+
+### 48. No speed limit, and walking pace
+
+**Wrong:** `maxspeed=none`, as on much of the Autobahn, gives no speed rule, so it looks the same as a limit nobody
+has mapped. `maxspeed=walk` gives none either.
+
+**Lost in:** Schema. `speed_limits` needs a number.
+
+**This build:** Uses the default for the class. On 5,841 km that is the same 105 km/h that OSM's build uses. On
+526 km it is 89 instead of 105.
+
+**Size:** Germany, matched roads only: 6,700 km without a limit and 262 km at walking pace.
+
+**Example:** A 81, `79445850-ac39-4c63-86ff-94b17ba0f7e8` (w6137892).
+
+**Routing:** Little change for this build. A map that shows limits can't tell "no limit" from "not known".
+
+**Fix:** Schema. A way to say that there is no limit.
+
+**Issues:** None.
+
+**Confidence:** High.
+
 ## What the schema has
 
-The 20 gaps marked Schema, checked against OvertureMaps/schema main at `84ca8f8` (2026-12-17). For each: what comes
+The 21 gaps marked Schema, checked against OvertureMaps/schema main at `84ca8f8` (2026-12-17). For each: what comes
 closest today, and why it doesn't hold the fact.
 
 | # | Fact | Closest in the schema |
@@ -1504,6 +1732,7 @@ closest today, and why it doesn't hold the fact.
 | 18 | Tolls | Nothing on segments. `infrastructure` has the class `toll_booth`, a point |
 | 19 | Track grade | `road_surface`: seven materials, no quality |
 | 41 | Advisory speed | `speed_limits` has `max_speed`, `min_speed` and `is_max_speed_variable`, all legal limits |
+| 48 | No speed limit | `speed_limits` has `max_speed` and `min_speed`, both with a number. Leaving the rule out means not known |
 | 20 | Painted bike lane | `designated` for `bicycle`. It says nothing of a lane, and access rules have no side |
 | 21 | Walk your bike | `denied` for `bicycle` could say half of it: no riding. Not that you may walk it |
 | 24 | Hiking difficulty | Nothing beyond `class=path` |
@@ -1532,7 +1761,11 @@ closest today, and why it doesn't hold the fact.
 - **Why 1,807 km is a cul-de-sac in OSM's build and a road here.**
 - **Destination-only ways:** 348 km are destination-only in OSM's build and not here, 195 km of them
   drive-throughs (gap 29). It was 926 km before this build marked private paths.
-- **Conditional speed limits** (2 edges) and **layer** (1 km): too few to matter here.
+- **Emission zones:** 328 km in Germany has a rule by fuel or emissions, such as `no @ (fuel=diesel AND emissions
+  <= euro_6)`. None come through, and Valhalla doesn't use them. The zones themselves aren't on roads in OSM.
+- **Vignettes:** no road in OSM has a tag for one, so they show in neither build.
+- **Tolls for trucks only** (`toll:hgv`): 529 km in Germany. See gap 18.
+- **Conditional speed limits** (2 edges in Massachusetts, 159 km in Germany) and **layer** (1 km): too few to matter here.
 
 ## The network that can't be reached
 
@@ -1608,6 +1841,10 @@ These aren't gaps, but they do show up as differences when comparing with OSM.
 
 ## Not a gap, but looks like one
 
+- **Limits that differ by direction.** 6,258 km in Germany has a limit here and none in OSM's build, which doesn't show
+  `maxspeed:forward` and `maxspeed:backward` as a limit. The speed it drives is mostly the same.
+- **Bikes on trails with a mountain bike grade.** Where OSM has `bicycle=no` and `mtb:scale`, OSM's build opens
+  the trail to bikes and ours doesn't: 1,669 km in Germany. Ours follows the tag.
 - **Different dates.** A release's OSM data is a few weeks older than any OSM extract you compare it
   with. `checks/osm.py` marks ways added or edited since. Of the 249 turns that OSM's build bans at
   junctions or through a short road and this build doesn't, about a fifth were edited in OSM since the
