@@ -424,12 +424,16 @@ def test_names(project):
     "network, ref, expected",
     [("US:I", "95", "I 95"), ("US:US", "1", "US 1"), ("US:MA", "2A", "MA 2A"), ("US:MA", None, ""),
      ("US:MO:Supplemental", "B", "MO B"), ("de:national", "B 2", "B 2"), (None, "A1", "A1"),
-     # A state's own networks keep the state's letters.
-     ("US:US:Business", "20", "US 20 Business"), ("US:VA:Secondary", "725", "VA 725"),
-     ("US:TX:Loop", "360", "TX 360 Loop"), ("US:TX:FM", "1378", "TX 1378"), ("US:TX:FM:Spur", "121", "TX 121"),
-     ("US:TX:Park", "8", "TX 8"), ("US:VT:Town", "117", "VT 117"), ("US:BIA", "7", "BIA 7"),
+     # A state's own networks get the state's letters, or those OSM has there.
+     ("US:US:Business", "20", "US 20 Business"), ("US:VA:Secondary", "725", "SR 725"),
+     ("US:TX:Loop", "360", "Loop 360"), ("US:TX:FM", "1378", "FM 1378"), ("US:TX:FM:Spur", "121", "FM 121 Spur"),
+     ("US:TX:Park", "8", "PR 8"), ("US:VT:Town", "117", "VT 117"), ("US:BIA", "7", "BIA 7"),
      ("US:PR:tertiary", "570", "PR 570"), ("US:PR:primary_urban", "2", "PR 2"), ("US:MD:Former", "351", "MD 351"),
      ("US:NM:old", "327", "NM 327"), ("US:IA:Detour", "27", "IA 27"),
+     ("US:TX", "71", "TX 71"), ("US:TX:Toll", "45", "TX 45 Toll"), ("US:TX:RM", "2222", "RM 2222"), ("US:VA", "7", "VA 7"),
+     ("US:OH", "4", "SR 4"), ("US:FL:Toll", "528", "SR 528 Toll"), ("US:WA:Spur", "20", "SR 20 Spur"), ("US:MI", "22", "M 22"),
+     ("US:NE", "2", "N-2"), ("US:UT", "276", "SR 276"), ("US:UT:FA", "1364", "FA 1364"), ("US:NE:Link", "17B", "L-17B"), ("US:TN", "840", "TN 840"), ("US:TN:secondary", "96", "SR 96"),
+     ("US:US:Historic", "66", "US 66 Hist"), ("US:USFS:minor", "672", "FR 672"), ("US:NFSR:Klamath:NF", "12", "NF 12"),
      # A county's don't: they are written as OSM writes them.
      ("US:MN:Itasca:CSAH", "7", "CR 7"), ("US:MN:Aitkin:CR", "54", "CR 54"), ("US:NY:Saint_Lawrence", "27", "CR 27"),
      ("US:FL:CR", "210", "CR 210"), ("US:FL:CR:Alternate", "210", "CR 210 Alternate"), ("US:OH:LUC", "21", "CR 21"),
