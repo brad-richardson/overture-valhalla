@@ -1,10 +1,12 @@
 import math
+from itertools import pairwise
 
+import duckdb
 import pytest
 from conftest import deny, parquet, point, road, tsv, when
 
 from overture_valhalla import loader
-from overture_valhalla.graph import TURNING
+from overture_valhalla.graph import TURNING, _metres
 from overture_valhalla.loader import SchemaError, build
 from overture_valhalla.points import ALL, BOLLARD, GATE, MOTORWAY_JUNCTION, read
 from overture_valhalla.rules import (
@@ -201,13 +203,16 @@ def test_private_paths_stay_closed_to_cars(project):
         road("closed", LINE, ENDS, cls="footway", access_restrictions=[deny(), *private]),
         road("street", LINE, ENDS, access_restrictions=[deny(), *private]),
         road("open", LINE, ENDS, cls="cycleway", access_restrictions=[rule("allowed")]),
-    )
+        road("bikes", LINE, ENDS, access_restrictions=[
+            rule("allowed", mode=["bicycle"], recognized=["as_private"])]),
+    )  # fmt: skip
     got = {w["segment_id"]: (modes(w)[0], w["destination"]) for w in ways(out)}
     assert got == {
-        "path": (FOOT | BIKE, "0"),
-        "closed": (FOOT, "0"),
+        "path": (FOOT | BIKE, "1"),  # as in Valhalla: only to reach a place on it
+        "closed": (FOOT, "1"),
         "street": (EVERYONE, "1"),
         "open": (BIKE, "0"),
+        "bikes": (EVERYONE, "0"),  # cars may still drive through
     }
 
 
@@ -454,8 +459,8 @@ def test_signs(project):
     names = {str(w["way_id"]): w["segment_id"] for w in ways(out)}
     got = {names[r.pop("way_id")]: list(r.values()) for r in table(out, "signs")}
     assert got == {
-        "ramp": ["I 95 North", "MA 2", "Elm St", "Boston", ""],
-        "street": ["", "", "", "Boston;I 95 North;MA 2;Elm St", ""],
+        "ramp": ["", "I 95 North", "MA 2", "Elm St", "Boston", ""],
+        "street": ["", "", "", "", "Boston;I 95 North;MA 2;Elm St", ""],
     }
     assert skipped(out) == {("main", "sign: symbols"),
                             ("main", "sign: repeated where the turn it describes is impossible")}  # fmt: skip
@@ -539,6 +544,59 @@ def test_points_sit_on_the_vertex_at_the_same_spot(project):
     assert len(ways(out)) == 1
 
 
+def _exits(project, *rows, **tags):
+    """Exit number of each segment at a junction at (0.002, 0), reached from the west."""
+    rows = [road("in", [(0, 0), (0.002, 0)], [("a", 0.0), ("j", 1.0)], cls="motorway",
+                 access_restrictions=[BACKWARD]), *rows]  # fmt: skip
+    out = result(project, *rows, points=[point("motorway_junction", (0.002, 0), **tags)])
+    names = {str(w["way_id"]): (w["segment_id"], w["from_frac"]) for w in ways(out)}
+    return {names[r["way_id"]]: r["number"] for r in table(out, "signs")}, out
+
+
+def _branch(id, y, link=True, **kw):
+    kw = {"access_restrictions": [BACKWARD], **kw}
+    return road(id, [(0.002, 0), (0.003, y), (0.004, y)], [("j", 0.0), (f"{id}-end", 1.0)],
+                cls="motorway", **({"subclass": "link"} if link else {}), **kw)  # fmt: skip
+
+
+def test_left_and_right_exits_get_their_own_numbers(project):
+    tags = {"ref": "1A-B", "ref__left": "1B", "ref__right": "1A;1C"}
+    roads = _branch("right", -0.0002), _branch("on", 0, link=False), _branch("left", 0.0002)
+    found, out = _exits(project, *roads, **tags)
+    assert found == {("left", 0.0): "1B", ("right", 0.0): "1A;1C"}
+    assert {p["exit_number"] for p in table(out, "points")} == {"1A-B"}
+    # Both ramps on one side of the road that carries on.
+    found, _ = _exits(project, _branch("on", 0.0003, link=False), *roads[::2], **tags)
+    assert found == {("left", 0.0): "1B", ("right", 0.0): "1A;1C"}
+
+
+def test_one_sided_exit_numbers(project):
+    roads = _branch("right", -0.0002), _branch("left", 0.0002)
+    assert _exits(project, *roads, ref="5", ref__left="4")[0] == {("left", 0.0): "4"}
+    assert _exits(project, *roads, ref="5")[0] == {}
+    # With one way out there is no left or right.
+    assert _exits(project, roads[0], ref="5", ref__left="4")[0] == {}
+
+
+def test_an_exit_number_stays_at_its_junction(project):
+    # `through` arrives, passes the junction and carries on past c. Drawn either way.
+    line, at = [(0, 0), (0.002, 0), (0.003, 0), (0.004, 0)], [0.0, 0.5, 0.75, 1.0]
+    for drawn in (1, -1):
+        connectors = [(c, a if drawn > 0 else 1 - a) for c, a in zip("ajcd", at)][::drawn]
+        heading = "backward" if drawn > 0 else "forward"
+        through = road("through", line[::drawn], connectors, cls="motorway", subclass="link",
+                       access_restrictions=[deny(heading=heading)])  # fmt: skip
+        tags = {"ref__left": "4", "ref__right": "5"}
+        points = [point("motorway_junction", (0.002, 0), **tags)]
+        out = result(project, through, _branch("left", 0.0002), points=points)
+        way = {str(w["way_id"]): (w["segment_id"], w["from_frac"], w["to_frac"]) for w in ways(out)}
+        piece = (0.5, 0.75) if drawn > 0 else (0.25, 0.5)
+        assert {r["number"]: way[r["way_id"]] for r in table(out, "signs")} == {
+            "4": ("left", 0.0, 1.0),
+            "5": ("through", *map(pytest.approx, piece)),
+        }
+
+
 def test_a_barrier_cuts_the_road(project):
     out = result(project, road("r", LINE, ENDS), points=[point("gate", LINE[1])])
     assert (len(ways(out)), len(edges(out))) == (1, 2)
@@ -573,11 +631,42 @@ def test_later_source_replaces_a_point(project):
     ("bollard", {"bus": "yes"}, BOLLARD, FOOT | BIKE | 256 | BUS),
     ("bollard", {"access": "yes"}, BOLLARD, ALL),
     ("jersey_barrier", {"access": "yes"}, 0, 0),
+    ("bollard", {"bollard": "rising"}, GATE, ALL),
+    ("barrier", {"barrier": "yes"}, GATE, ALL),
+    ("barrier", {"barrier": "yes", "access": "no"}, GATE, 0),
+    ("barrier", {"barrier": "bar"}, BOLLARD, FOOT | BIKE | 256),
+    ("barrier", {"barrier": "fence"}, 0, 0),
 ])  # fmt: skip
 def test_who_may_pass_a_barrier(kind, tags, node_type, access):
     found = read(kind, tags)
     assert (found.type, found.access) == (node_type, access)
     assert found.splits
+
+
+def test_barriers_valhalla_does_not_know_are_passed_over():
+    assert read("barrier", {"barrier": "log"}) is None
+    assert read("barrier", {}) is None
+
+
+# Segment 6910f4a7-46ca-4981-81f9-c34306f6e047 of release 2026-11-18.0 (from OpenStreetMap, ODbL)
+BENT = [
+    (-72.6775267, 41.6585525), (-72.6774994, 41.6584497), (-72.6774704, 41.6583412),
+    (-72.6774354, 41.6582193), (-72.6773392, 41.6577476), (-72.6773361, 41.6577062),
+    (-72.6772982, 41.6575196), (-72.6772506, 41.6572927), (-72.6771713, 41.6569145),
+    (-72.6771648, 41.6568676), (-72.6771622, 41.6568101), (-72.6771661, 41.6567613),
+    (-72.6771948, 41.6567095), (-72.6772432, 41.6566637), (-72.6773078, 41.6566318),
+    (-72.6773124, 41.6566295), (-72.6774704, 41.6565876), (-72.6775631, 41.6565585),
+    (-72.677665, 41.6565456), (-72.6777212, 41.6565485), (-72.6778087, 41.65657), (-72.6779346, 41.6566054), (-72.6780688, 41.6566435), (-72.6784918, 41.6567661), (-72.6786669, 41.6568195), (-72.6787022, 41.6568308), (-72.6788147, 41.6568633), (-72.6789588, 41.6569069),
+]  # fmt: skip
+
+
+def test_connectors_land_on_their_vertex(project):
+    """Overture measures `at` on the WGS84 ellipsoid. On a sphere this one is 24 cm off."""
+    connectors = [("a", 0.0), ("m", 0.600747682), ("b", 1.0)]
+    out = result(project, road("r", BENT, connectors), points=[point("gate", BENT[14])])
+    joined = [n for n in table(out, "waynodes") if n["intersection"] == "1"]
+    assert len(joined) == 3
+    assert [p["node_id"] for p in table(out, "points")] == [joined[1]["node_id"]]
 
 
 def test_signs_that_face_a_compass_direction_are_ignored():
@@ -636,6 +725,15 @@ def test_made_connectors_join_an_earlier_source(project):
     assert _joins(out) == {("m", "t"), ("m", "n")}
     assert summary["  joined to an earlier source's connector"] == 1
     assert summary["  touching an earlier source's road between its connectors"] == 1
+
+
+def test_sql_and_python_measure_alike():
+    con = duckdb.connect()
+    con.execute(loader._METRES)
+    for a, b in pairwise(BENT):
+        assert con.execute("SELECT metres(?, ?, ?, ?)", [*a, *b]).fetchone()[0] == pytest.approx(
+            _metres(*a, *b), rel=1e-9
+        )
 
 
 def test_make_connectors_must_be_true_or_false(project):

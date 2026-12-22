@@ -374,6 +374,29 @@ def test_exit_numbers_reach_the_instructions(tiles, tmp_path):
     assert nodes == [(*fork, 9)]
 
 
+def test_left_and_right_exits_are_announced(tiles):
+    fork, one_way = (10.0, 1.01), [deny(heading="backward")]
+
+    def ramp(id, *coords):
+        return road(id, [fork, *coords], [("f", 0.0), (id, 1.0)], cls="motorway", subclass="link",
+                    access_restrictions=one_way)  # fmt: skip
+
+    travel = tiles(
+        mine=[
+            road("before", [A, fork], [("a", 0.0), ("f", 1.0)], cls="motorway",
+                 access_restrictions=one_way),
+            road("after", [fork, (10.0, 1.03)], [("f", 0.0), ("z", 1.0)], cls="motorway",
+                 access_restrictions=one_way),
+            ramp("left", (9.998, 1.02)), ramp("right", (10.002, 1.02)),
+        ],
+        points=[point("motorway_junction", fork, ref="7A-B", ref__left="7B", ref__right="7A")],
+    )  # fmt: skip
+    for lon, number in ((9.9985, "7B"), (10.0015, "7A")):
+        trip = travel((10.0, 1.005), (lon, 1.0175), full=True)["trip"]
+        said = " ".join(m["instruction"] for m in trip["legs"][0]["maneuvers"])
+        assert f"exit {number} " in said.replace(".", " "), said
+
+
 @pytest.mark.parametrize("side", ["right", "left"])
 def test_driving_side_comes_from_the_config(tiles, side):
     travel = tiles(*block(), west(), side=side)

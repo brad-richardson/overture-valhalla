@@ -42,11 +42,12 @@ road a point belongs to, so we use those on exactly the same spot as a road vert
 | `class` | Valhalla | Notes |
 |---|---|---|
 | `traffic_signals`, `stop`, `give_way` | signal, stop, yield | Which way it faces comes from `source_tags`. |
-| `gate`, `lift_gate`, `swing_gate` | gate | Open to all unless `source_tags` say otherwise. |
+| `gate`, `lift_gate`, `swing_gate` | gate | Open to all unless `source_tags` say otherwise. So is a `bollard` with `bollard=rising`. |
 | `bollard`, `block`, `chain`, `cycle_barrier`, `kissing_gate` | bollard | Closed to motor vehicles unless `source_tags` say otherwise. |
 | `jersey_barrier` | closed to all | |
+| `barrier` | gate, bollard or closed to all | By `barrier` in `source_tags`, as Valhalla does: `yes` is a gate, `fence` closes the way. Others are ignored. |
 | `toll_booth`, `border_control` | same | |
-| `motorway_junction` | exit number | From `ref` in `source_tags`. |
+| `motorway_junction` | exit number and name | From `ref`, `ref:left` and `ref:right` in `source_tags`. Left and right come from the shape of the roads. |
 
 ### Divisions
 

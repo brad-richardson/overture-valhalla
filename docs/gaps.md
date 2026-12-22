@@ -78,9 +78,9 @@ high anyway: anyone reading the data as the schema says still gets them.
 | 3 | [Open roads marked under construction](#3-open-roads-are-marked-under-construction) | Pipeline | 83 ways; 19.9 km cut off | High |
 | 4 | [Timed turn bans dropped](#4-timed-turn-bans-are-dropped) | Pipeline | 548 turns | High |
 | 5 | [U-turns that "only" bans forbid](#5-u-turns-that-only-bans-forbid-are-allowed) | Pipeline | 476 turns | High |
-| 6 | [Turn bans through another road lost](#6-turn-bans-through-another-road-are-lost) | Not checked | 75 turns | Medium |
+| 6 | [Turn bans through another road lost](#6-turn-bans-through-another-road-are-lost) | Pipeline | 75 turns; London 137 | High |
 | 7 | [Emergency access roads open to cars](#7-emergency-access-roads-are-open-to-cars) | Schema | 65.5 km | High |
-| 8 | [HOV lanes open to all cars](#8-hov-lanes-are-open-to-all-cars) | Pipeline | 39.5 km | High |
+| 8 | [HOV lanes open to all cars](#8-hov-lanes-are-open-to-all-cars) | Schema | 39.5 km | High |
 | 9 | [Implied one-way dropped](#9-one-way-that-osm-only-implies-is-dropped) | Pipeline | 371 roundabout ways, 15.2 km | High |
 | 10 | [One-way for people on foot](#10-one-way-applies-to-people-on-foot) | Pipeline | Nearly every one-way street | High |
 | 11 | [Contraflow for bikes dropped](#11-contraflow-for-bikes-is-dropped) | Pipeline | 37.7 km | Medium |
@@ -306,36 +306,69 @@ is two-way.
 
 ### 6. Turn bans through another road are lost
 
-**Wrong:** Some turns are banned by a restriction that runs through another road: its via is a
-way, not a node. OSM's build bans these turns, and here they are open to cars.
+**Wrong:** Some restrictions run through another road: their via is a way, not a node. Nearly all of
+the "only" ones (`only_left_turn` and the like) are missing from Overture. The `no_*` ones are nearly
+all there, but a few start or end on the wrong piece of road.
 
-**Lost in:** Not checked. Either the conversion drops these restrictions, or it writes them in a
-way Valhalla doesn't read.
+**Lost in:** Pipeline.
 
-**This build:** Writes the prohibited transitions it is given.
+- **"Only" restrictions through a road** are dropped. The ones through a node are converted.
+- **Timed ones, and ones for some vehicles,** are dropped too (gaps 4 and 13).
+- **Where several OSM ways become one segment,** or a segment ends partway along the `from` way, the
+  ban can name the wrong connector, or the side of the junction that one-way traffic can't come
+  from. Then it bans a turn nobody can make.
 
-**Size:**
+**This build:** Writes the prohibited transitions it is given. It doesn't guess which piece was meant:
+a ban can also look like this because it's redundant in OSM, and a wrong guess would ban a legal
+turn.
 
-- Massachusetts: 75 turns;
-- Zurich: 2;
-- London: 137.
+**Size:** Restrictions through a road that Overture keeps, of those whose ways are all in the release
+and that weren't edited since:
 
-**Examples:** Each is a turn from one segment to another, through other roads, near the point given.
+| | `no_*` | `only_*` |
+|---|---|---|
+| Massachusetts | 799 of 807 | 0 of 17 |
+| London | 208 of 214 | 3 of 131 |
+| Zurich | 71 of 71 | 0 of 2 |
 
-- `77f2236f-6fe0-42a4-bfd8-9640780b6888` (w567273012) to `a65495da-300f-44ae-bba5-5471b423bc0a`
-  (w567272186), near 42.40212, -71.04529;
-- `ad95764e-d3fd-4182-9fca-56ae13b64472` (w8651648) to `0a989854-4e4e-48db-a8d9-89b30b275112`
-  (w1457660294), near 42.33069, -71.03108;
-- London: `32e64f54-b609-4829-bf9c-30a940f53678` (w958726092) to
-  `73ec6af9-b990-48d7-98c3-ae67d661751d` (w182688272), near 51.46451, -0.16164.
+Turns that OSM's build bans this way and ours leaves open to cars: 75 in Massachusetts, 137 in London
+and 2 in Zurich. "Only" restrictions account for 125 of London's and both of Zurich's. In
+Massachusetts:
+
+| Cause | Turns |
+|---|---|
+| "Only" restriction dropped | 14 |
+| Timed restriction dropped | 3 |
+| `no_*` restriction dropped | 5 |
+| The road between is closed in our build, so no car can make the turn | 13 |
+| Edited since the release, way not in it, or no such restriction in OSM now | 7 |
+| In Overture, but not on the same pieces of road | 33 |
+
+We traced nine of the last group. In six the ban is on the wrong piece. In three our build bans the
+same trip one step earlier or later, so nothing is lost.
+
+**Examples:**
+
+- "Only" dropped: relation 17722841, `only_left_turn` from w277136754 through w1567613371; London:
+  relation 19307558, from w195025002 through w363760443 and w363760442.
+- Wrong side: relation 21463577 (w567273012 through w1562642638 to w567272186), near 42.40212,
+  -71.04529. The ban is on `790a4cee-ec1f-4699-afda-0a2d534f7ed5`, which is one-way and leads away from
+  the junction, not on the segment that ends there.
+- Wrong connector: relation 20266795 (w1241112933 through w747903210 to w1427926766). The
+  via's segment, `9cbe382f-c1c0-4689-8e02-1ca588d7aae7`, meets the first road twice, and the ban names
+  the far end.
 
 **Routing:** Cars may make turns that are banned.
 
-**Fix:** Not known yet.
+**Fix:** Pipeline.
 
-**Issues:** None.
+- Convert "only" restrictions through a road: ban every other way out of each junction on the path.
+- Take the connector where the OSM ways meet, not the end of the segment, and the piece that leads into
+  it.
 
-**Confidence:** Medium: measured, but the cause is not checked.
+**Issues:** Reported.
+
+**Confidence:** High for what is dropped; medium for the 33 on other pieces, as we traced only nine.
 
 ### 7. Emergency access roads are open to cars
 
@@ -373,15 +406,22 @@ no subclass for it and no emergency mode, so it becomes an ordinary service road
 
 ### 8. HOV lanes are open to all cars
 
-**Wrong:** `hov=designated` becomes `allowed` for HOV, with nothing denying other cars.
+**Wrong:** The minimum number of people per car, OSM's `hov:minimum`, is dropped. Only `hov=designated`
+arrives, as `designated` for HOV.
 
-**Lost in:** Pipeline.
+That matters because `designated` alone doesn't ban anyone else: OSM's wiki says it "does not imply a
+prohibition to other road users", and asks for a separate ban where there is one. These roads mostly
+have none. Valhalla infers it. It treats a road as HOV only when it has `hov=designated` and an
+`hov:minimum` of 2 or 3, no `hov:lanes` value other than `designated`, and isn't two-way, reversible,
+alternating or conditional. Without the minimum, nobody can apply that rule to Overture data.
 
-**This build:** Follows the data. It could read a lone `designated` HOV rule as HOV only, but
-doesn't
-yet.
+**Lost in:** Schema. HOV is a travel mode there, and nothing holds an occupancy.
 
-**Size:** Massachusetts: 98 edges, 39.5 km, that OSM's build keeps for HOV, 10.6 km of them ramps.
+**This build:** Follows the data, so the lone `designated` rule doesn't close the road to other cars.
+
+**Size:** Massachusetts: 98 edges (88 OSM ways), 39.5 km, that OSM's build keeps for HOV, 10.6 km of
+them ramps. All 98 have `hov:minimum=2`, and none has an explicit ban on other cars. The 29 segments
+they became don't mention a minimum anywhere.
 
 **Zurich and London:** Neither city has HOV lanes in OSM's build.
 
@@ -393,7 +433,8 @@ yet.
 
 **Routing:** Car routes use HOV lanes and their ramps, and look faster than they are at rush hour.
 
-**Fix:** Pipeline. Where HOV is designated, deny other motor vehicles, as OSM means.
+**Fix:** Schema: a minimum occupancy on access rules, filled from `hov:minimum`. Then a router can apply
+Valhalla's rule, or its own.
 
 **Issues:** None.
 
@@ -1163,21 +1204,23 @@ none here. That counts 13,699 ways in OSM. Neither build has lane connectivity.
 
 ### 36. Exit numbers
 
-**Wrong:**
+**Wrong:** OSM's `junction:ref`, the exit number on a link road, has nowhere to go. What Overture has is
+the number on the junction point, `ref` in its `source_tags`. That isn't enough where a ramp splits:
+Valhalla uses a point's number only for a ramp leaving a main road, not at a fork.
 
-- OSM's `junction:ref` on a link has nowhere to go.
-- This build reads an exit's `ref` but not `ref:left` and `ref:right`, which Valhalla's OSM build
-  uses for exits that split.
+**Lost in:** Schema.
 
-**Lost in:** Schema (`junction:ref`); this build (`ref:left`, `ref:right`).
+**This build:** Takes exit numbers and names from `motorway_junction` points. Where the point has
+`ref:left` and `ref:right`, it puts each on the road that leaves on that side, going by the shape of the
+roads. Valhalla's own OSM build doesn't read those two tags: it gets these numbers from `junction:ref`.
 
-**This build:** Takes exit numbers and names from `motorway_junction` points.
+**Size:** Massachusetts, before this build read `ref:left` and `ref:right`:
 
-**Size:** Massachusetts:
-
-- 421 exits are numbered in OSM's build and not here. All 400 ways behind them carry
+- 421 exits are numbered in OSM's build and not here. All 400 ways behind them carry `junction:ref`. The
+  junction point has the side's own number for 98 of them, only a plain `ref` for 168, a different
+  side's number or a wrong one for 6, and no number for 149.
+- 65 more have different numbers, such as "1b-1a" here and "1a" in OSM's build. All 65 ways carry
   `junction:ref`.
-- 65 more have different numbers, such as "1b-1a" here and "1a" in OSM's build.
 
 **Zurich and London:** Zurich: all 59 exit numbers are the same; London: 4 of 7.
 
@@ -1185,16 +1228,12 @@ none here. That counts 13,699 ways in OSM. Neither build has lane connectivity.
 
 - `e13f5a02-f7e2-4f0f-acda-a498c819fa06` (w5569591, `junction:ref=5W`);
 - `28b924d5-7a15-4028-8494-5dc5a0894016` (w5570609);
-- the junction point `159a64c0-be88-3c7f-811a-547d97d2beb0`, with `ref=1A-1B-55`,
-  `ref:left=1B-55` and `ref:right=1A`, at the start of `663c2b40-df2c-46e7-bad7-2d5c9e83d622`
-  (w9575394).
+- the junction point `159a64c0-be88-3c7f-811a-547d97d2beb0`, with `ref=1A-1B-55`, `ref:left=1B-55` and
+  `ref:right=1A`, at the start of `663c2b40-df2c-46e7-bad7-2d5c9e83d622` (w9575394).
 
 **Routing:** Instructions say "take the exit" without its number.
 
-**Fix:**
-
-- Schema: an exit number on segments or connectors.
-- This build: read `ref:left` and `ref:right`.
+**Fix:** Schema: an exit number on segments or connectors.
 
 **Issues:** OvertureMaps/data#355.
 
