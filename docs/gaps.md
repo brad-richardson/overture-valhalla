@@ -92,7 +92,7 @@ high anyway: anyone reading the data as the schema says still gets them.
 | 13 | [Turn bans for some vehicles lost](#13-turn-bans-for-some-vehicles-are-lost) | Pipeline | 20 + 119 relations | High |
 | 14 | [Hazardous loads and axle load](#14-hazardous-loads-and-axle-load) | Schema | 139 km closed to hazmat | High |
 | 15 | [Size limits merged](#15-separate-size-limits-are-merged-into-one-rule) | Pipeline | 56 segments | High |
-| 16 | [Open roads marked abandoned](#16-open-roads-are-marked-abandoned) | Pipeline, this build | 186 ways; 2.8 km cut off; London 2.9 | High |
+| 16 | [Open roads marked abandoned](#16-open-roads-are-marked-abandoned) | Pipeline | 186 ways that cars can use; London 58 | High |
 | 17 | [US weights without a unit](#17-us-weights-without-a-unit) | Source | 110 km | Medium |
 | 18 | [Tolls](#18-tolls) | Schema | 361 km of road | High |
 | 19 | [Track grade](#19-how-rough-a-track-is) | Schema | Not measured here | High |
@@ -387,7 +387,9 @@ same trip one step earlier or later, so nothing is lost.
   traffic out of Jackson Road: 42 m on OSM's tiles, 984 m on ours.
 - Relation 2746409, London: `only_straight_on` through Holloway Road (w685540638). Its bans on
   `14bd2622-dd41-42fd-a999-8a4f5739cf10` keep traffic already on Holloway Road from carrying on along it.
-  A test trip of 11.9 km becomes 15.4 km. Without the two bans it is 11.9 km again.
+  While this build left out the roads in gap 16, they turned a test trip of 11.9 km into 15.4 km, and
+  without the two bans it was 11.9 km again. The trip now takes Highbury Place instead, which was still
+  open to cars in OSM when the release was made, and is 11.0 km.
 - Wrong side: relation 21463577 (w567273012 through w1562642638 to w567272186), near 42.40212,
   -71.04529. The ban is on `790a4cee-ec1f-4699-afda-0a2d534f7ed5`, which is one-way and leads away from
   the junction, not on the segment that ends there.
@@ -692,11 +694,11 @@ three kinds set it:
   Castelnau in London, `disused:highway=primary`, is an open residential street now;
 - `disused=yes` or `abandoned=yes`. Here the mapper does say that nobody uses the road.
 
-**Lost in:** Pipeline, and this build.
+**Lost in:** Pipeline.
 
-**This build:** Leaves out what is marked abandoned, so the road has a hole there. That goes further than
-the flag: it was added for roads that are "no longer maintained", not closed ones. Valhalla's OSM build
-goes by the `highway` tag and keeps them.
+**This build:** Ignores the flag, so the road is open unless an access rule or another flag closes it. The
+flag was added for roads that are "no longer maintained", not closed ones, and Valhalla's OSM build keeps
+these roads too. An earlier version left them out.
 
 **Size:** OSM ways with an open `highway` tag that are marked, and how many of them cars can use in OSM's
 build:
@@ -707,11 +709,14 @@ build:
 | `disused:highway` or `abandoned:highway` | 85 | 20, 7.8 km | 80 | 36, 2.0 km |
 | `disused=yes` or `abandoned=yes` | 436 | 166, 58.1 km | 1 | 1, 0.1 km |
 
-- Massachusetts: 18 parts of the network, 2.8 km, are cut off here but connected in OSM's build. None of
-  them is down to the first kind.
+- Massachusetts: leaving out marked roads cuts off 18 parts of the network, 2.8 km, that are connected in
+  OSM's build. None of them is down to the first kind.
+- Three marked tracks, 1.3 km, are `smoothness=impassable`, and two marked service roads, 0.2 km, are for
+  emergency vehicles only (gap 7). OSM's build closes all five to cars. Overture has neither tag, so they
+  are open here.
 
-**Zurich and London:** Zurich: 7 ways, none of them for cars. London: 20 parts, 2.9 km, are cut off here
-but connected in OSM's build. 12 of them, 1.3 km, are down to the first kind.
+**Zurich and London:** Zurich: 7 ways, none of them for cars. London: leaving them out cuts off 20 parts,
+2.9 km. 12 of them, 1.3 km, are down to the first kind.
 
 **Examples:** all in London:
 
@@ -721,14 +726,14 @@ but connected in OSM's build. 12 of them, 1.3 km, are down to the first kind.
 - Castelnau, `136cc4cc-83a1-4399-962d-2e34f260bdc0` (w51892713, `highway=residential`,
   `disused:highway=primary`).
 
-**Routing:** Homes behind the hole can't be reached by car, and through routes detour. From one end of
-Goods Way to the other is 0.4 km on OSM's tiles and 3.8 km here.
+**Routing:** For anyone who leaves out marked roads, homes behind the hole can't be reached by car, and
+through routes detour. From one end of Goods Way to the other is 0.4 km on OSM's tiles, and 3.8 km
+without the marked roads.
 
 **Fix:**
 
 - Pipeline: don't set the flag from tags about something other than the road, such as `disused:oneway`.
 - Schema: say what the flag means, and whether a road that only changed class should have it.
-- This build could keep marked roads, as Valhalla's OSM build does.
 
 **Issues:** OvertureMaps/schema#132 added the flag.
 
@@ -1388,10 +1393,10 @@ both builds, and says why each part is cut off.
 
 | Massachusetts | OSM's build | This build |
 |---|---|---|
-| Drivable | 214,549 km | 214,056 km |
-| Cut off from the main network | 1,169 km | 3,263 km |
-| Cut off in both | 1,120 km | 1,046 km |
-| Cut off, but joined by road in the other build | 49 km | 81 km |
+| Drivable | 214,549 km | 214,123 km |
+| Cut off from the main network | 1,169 km | 3,264 km |
+| Cut off in both | 1,120 km | 1,050 km |
+| Cut off, but joined by road in the other build | 49 km | 78 km |
 | Cut off, but joined by car ferry in the other build | 0 | 2,137 km |
 
 | Zurich | OSM's build | This build |
@@ -1402,9 +1407,9 @@ both builds, and says why each part is cut off.
 
 | London | OSM's build | This build |
 |---|---|---|
-| Drivable | 10,132 km | 9,860 km |
-| Cut off from the main network | 443 km | 206 km |
-| Cut off, but joined by road in the other build | 3.7 km | 11.0 km |
+| Drivable | 10,132 km | 9,863 km |
+| Cut off from the main network | 443 km | 204 km |
+| Cut off, but joined by road in the other build | 3.7 km | 7.9 km |
 
 | Lower 48 states | OSM's build | This build |
 |---|---|---|
@@ -1414,14 +1419,16 @@ both builds, and says why each part is cut off.
 | Cut off, but joined by road in the other build | 1,375 km | 2,921 km |
 | Cut off, but joined by car ferry in the other build | 0 | 30,846 km |
 
-Massachusetts' 81 km are 134 parts:
+The lower 48 build still left out the roads flagged as abandoned (gap 16), so more is cut off there than
+would be now.
+
+Massachusetts' 78 km are 116 parts:
 
 | Cause | Parts | Km |
 |---|---|---|
 | At the edge of the area, where OSM's build has more roads | 32 | 46.0 |
 | Construction flag (gap 3, plus 2.6 km of I 95 in Connecticut beside such a road) | 57 | 22.5 |
 | Edited in OSM since the release, most of it Braintree Hill Park | 14 | 8.4 |
-| Abandoned flag (gap 16) | 18 | 2.8 |
 | Closed to cars or to everyone in this build | 10 | 0.8 |
 | Roads that meet but aren't joined | 3 | 0.2 |
 
@@ -1432,10 +1439,11 @@ they are in OSM's build, and see which parts that joins.
 Both builds count as joined only where edges end at the same node. Only the roads' own access counts, so
 turn bans, timed rules, gates and bollards don't cut anything off here.
 
-**Roads that meet but aren't joined** are rare. In two of those three places, two connectors sit on the
-spot of one OSM node, at 42.03816, -72.61741. The other is Abbott Lane, at 42.49006, -71.28936, where a
-connector is missing. An earlier version of this list made this a gap of its own, with up to 0.9 km here
-and 3.1 km in London. London's turned out to be gap 16, and most of the rest roads closed to cars. OvertureMaps/data#620 reports one in Fort Worth.
+**Roads that meet but aren't joined** are rare. In two of those three places, two connectors sit on the spot
+of one OSM node, at 42.03816, -72.61741. The other is Abbott Lane, at 42.49006, -71.28936, where a connector
+is missing. An earlier version of this list made this a gap of its own, with up to 0.9 km here and 3.1 km in
+London. London's turned out to be gap 16, before this build kept those roads, and most of the rest roads
+closed to cars. OvertureMaps/data#620 reports one in Fort Worth.
 
 The 49,045 segments of class `unknown`, nearly all from TomTom, are left out of this build. They
 would join at most 16 more parts, 4.1 km, and all of those are cut off in OSM's build too. So leaving

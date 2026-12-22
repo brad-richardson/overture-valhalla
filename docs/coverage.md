@@ -31,7 +31,7 @@ Rules that cover part of a segment (`between`) cut it there, so each part gets i
 | `road_surface` | surface | |
 | `road_flags` `is_bridge`, `is_tunnel`, `is_link`, `is_indoor` | same | |
 | … `is_under_construction` | construction | Closed unless a request sets `ignore_construction`. |
-| … `is_abandoned` | left out | |
+| … `is_abandoned` | nothing | The road stays open unless an access rule or another flag closes it, as in Valhalla's OSM build. |
 | `level_rules` | layer | Requests can ask for one with `preferred_layer`. |
 
 ### Infrastructure points
