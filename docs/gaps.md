@@ -660,8 +660,9 @@ with height or length.
 
 ### 16. Open roads are marked abandoned
 
-**Wrong:** `is_abandoned` is set on roads whose `highway` tag in OSM is an open road. Any tag that starts
-with `disused:` or `abandoned:` seems to be enough, though those say what a road used to be. A street
+**Wrong:** `is_abandoned` is set on roads whose `highway` tag in OSM is an open road. Going
+by the tags, two kinds are enough: `disused:highway` or `abandoned:highway` with any value, and any other
+`disused` or `abandoned` tag that says `yes`. But those with a colon say what a road used to be. A street
 with `disused:oneway=yes` was one-way once. One with `disused:highway=primary` is a smaller road now.
 
 **Lost in:** Pipeline.
@@ -689,11 +690,13 @@ goes by the `highway` tag.
 
 **Routing:** Homes behind the hole can't be reached by car, and through routes detour.
 
-**Fix:** Pipeline: set the flag from the `highway` tag, not from tags about what the road used to be.
+**Fix:** Pipeline: don't set the flag from `disused:*` or `abandoned:*` on a road with an open `highway`
+tag. Whether plain `disused=yes` should set it is a separate choice.
 
 **Issues:** None that we know of.
 
-**Confidence:** High for the wrong flag. How it is set is a guess from the tags.
+**Confidence:** High. The two kinds of tag predict the flag on 1,199 of the 1,206 ways in the three areas
+that have any such tag.
 
 ### 17. US weights without a unit
 
