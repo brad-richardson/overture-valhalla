@@ -339,7 +339,7 @@ def test_signals_face_one_direction(tiles):
     }  # fmt: skip
 
 
-def test_exit_numbers_reach_the_instructions(tiles):
+def test_exit_numbers_reach_the_instructions(tiles, tmp_path):
     fork, one_way = (10.0, 1.01), [deny(heading="backward")]
     travel = tiles(
         mine=[
@@ -354,6 +354,24 @@ def test_exit_numbers_reach_the_instructions(tiles):
     )  # fmt: skip
     trip = travel((10.0, 1.005), (10.0015, 1.0175), full=True)["trip"]
     assert any("exit 11" in m["instruction"] for m in trip["legs"][0]["maneuvers"])
+
+    # checks/edges.py compares signs by the road they are on, and node types by where they are.
+    subprocess.run(
+        ["docker", "run", "--rm", "-v", f"{travel.volume}:/tiles:ro", "-v", f"{tmp_path}:/out",
+         "--entrypoint", "overture-valhalla-edges", BUILDER, "/tiles/valhalla.json", "/out", "1"],
+        check=True, capture_output=True,
+    )  # fmt: skip
+    signs = duckdb.sql(
+        f"""SELECT round(s0_lon, 6), round(s0_lat, 6), signs
+            FROM read_csv('{tmp_path}/directed.*.tsv', delim='\t', types={{'signs': 'VARCHAR'}})
+            WHERE signs <> ''"""
+    ).fetchall()
+    assert signs == [(*fork, "0:0:11")]
+    nodes = duckdb.sql(
+        f"""SELECT round(lon, 6), round(lat, 6), type
+            FROM read_csv('{tmp_path}/nodes.*.tsv', delim='\t') WHERE type = 9"""
+    ).fetchall()
+    assert nodes == [(*fork, 9)]
 
 
 @pytest.mark.parametrize("side", ["right", "left"])

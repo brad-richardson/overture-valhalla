@@ -11,6 +11,12 @@
 // prohibits. A turn is given by the last two points of the edge it comes from and the first two of
 // the edge it goes onto, so the two builds can be compared even where they cut roads differently.
 // Valhalla doesn't read a restriction's type when routing: every stored one prohibits its path.
+//
+// Also writes OUT_DIR/directed.<thread>.tsv, one line for each directed edge with a sign, turn lanes,
+// or a signal, stop or yield at its end, given by its first two and last two points in the direction
+// it runs; and OUT_DIR/nodes.<thread>.tsv, one line for each node that is more than a plain
+// intersection of roads open to all: a gate, bollard, toll booth and the like, a signal, a name, or
+// access for only some.
 #include <valhalla/baldr/accessrestriction.h>
 #include <valhalla/baldr/complexrestriction.h>
 #include <valhalla/baldr/admininfo.h>
@@ -19,6 +25,8 @@
 #include <valhalla/baldr/graphreader.h>
 #include <valhalla/baldr/graphtile.h>
 #include <valhalla/baldr/nodeinfo.h>
+#include <valhalla/baldr/sign.h>
+#include <valhalla/baldr/signinfo.h>
 #include <valhalla/baldr/tilehierarchy.h>
 #include <valhalla/config.h>
 
@@ -42,6 +50,20 @@ std::string clean(std::string s) {
     if (c == '\t' || c == '\n' || c == '\r')
       c = ' ';
   return s;
+}
+
+// Signs as type:route number:text, joined with |.
+std::string signs_text(const std::vector<SignInfo>& signs) {
+  std::string out;
+  for (const auto& sign : signs) {
+    if (sign.type() == Sign::Type::kLinguistic)
+      continue;
+    auto text = clean(sign.text());
+    std::replace(text.begin(), text.end(), '|', '/');
+    out += (out.empty() ? "" : "|") + std::to_string(static_cast<int>(sign.type())) + ":" +
+           (sign.is_route_num() ? "1" : "0") + ":" + text;
+  }
+  return out;
 }
 
 // The edge's shape in the direction it runs.
@@ -108,6 +130,30 @@ void restrictions(FILE* out, GraphReader& reader, const graph_tile_ptr& tile, Gr
   }
 }
 
+// A directed edge with a sign, turn lanes, or a signal, stop or yield at its end.
+void directed(FILE* out, const graph_tile_ptr& tile, uint32_t e, const DirectedEdge* edge) {
+  if (!edge->sign() && !edge->turnlanes() && !edge->laneconnectivity() &&
+      !edge->traffic_signal() && !edge->stop_sign() && !edge->yield_sign())
+    return;
+  const auto shape = shape_of(tile, edge);
+  if (shape.size() < 2)
+    return;
+  const auto &s0 = shape[0], &s1 = shape[1], &e0 = shape[shape.size() - 2], &e1 = shape.back();
+  std::string lanes;
+  if (edge->turnlanes())
+    for (const auto mask : tile->turnlanes(e))
+      lanes += (lanes.empty() ? "" : ",") + std::to_string(mask);
+  const auto signs = edge->sign() ? signs_text(tile->GetSigns(e)) : std::string();
+  std::fprintf(out,
+               "%lu\t%d\t%d\t%u\t%.6f\t%.6f\t%.6f\t%.6f\t%.6f\t%.6f\t%.6f\t%.6f\t%d\t%d\t%d\t%d\t%s"
+               "\t%s\n",
+               static_cast<unsigned long>(tile->edgeinfo(edge).wayid()),
+               static_cast<int>(edge->classification()), static_cast<int>(edge->use()),
+               edge->forwardaccess(), s0.lng(), s0.lat(), s1.lng(), s1.lat(), e0.lng(), e0.lat(),
+               e1.lng(), e1.lat(), edge->traffic_signal(), edge->stop_sign(), edge->yield_sign(),
+               edge->laneconnectivity(), lanes.c_str(), signs.c_str());
+}
+
 void dump(const boost::property_tree::ptree& config, const std::vector<GraphId>& tiles,
           std::atomic<size_t>& next, const std::string& dir, int thread) {
   GraphReader reader(config.get_child("mjolnir"));
@@ -115,6 +161,12 @@ void dump(const boost::property_tree::ptree& config, const std::vector<GraphId>&
   const auto turns_path = dir + "/restrictions." + std::to_string(thread) + ".tsv";
   FILE* out = std::fopen(path.c_str(), "w");
   FILE* turns = std::fopen(turns_path.c_str(), "w");
+  FILE* directs = std::fopen((dir + "/directed." + std::to_string(thread) + ".tsv").c_str(), "w");
+  FILE* nodes = std::fopen((dir + "/nodes." + std::to_string(thread) + ".tsv").c_str(), "w");
+  std::fprintf(directs, "way_id\tclass\tuse\taccess\ts0_lon\ts0_lat\ts1_lon\ts1_lat\te0_lon\te0_lat"
+                        "\te1_lon\te1_lat\tsignal\tstop\tyield\tlane_connectivity\tturn_lanes\tsigns\n");
+  std::fprintf(nodes, "level\tlon\tlat\ttype\taccess\tsignal\ttagged_access\tprivate_access"
+                      "\tcash_only_toll\tsigns\n");
   std::fprintf(turns, "kind\ttype\tmodes\ttimed\tvias\tp_lon\tp_lat\tj_lon\tj_lat\tk_lon\tk_lat"
                       "\tq_lon\tq_lat\tfrom_way\tto_way\n");
   std::fprintf(out, "level\tway_id\tlon0\tlat0\tlon1\tlat1\tlength\tclass\tuse\tfwd\trev\tspeed"
@@ -122,7 +174,9 @@ void dump(const boost::property_tree::ptree& config, const std::vector<GraphId>&
                     "\tlanes\tcycle_lane\tbike_network\tsidewalk_left\tsidewalk_right\tdestonly"
                     "\tdestonly_hgv\tnot_thru\ttruck_route\tinternal\tdismount\tuse_sidepath\tlit"
                     "\tdensity\tsign\tlimits\tcountry\tstate\tname\tnames\ts0_lon\ts0_lat"
-                    "\ts1_lon\ts1_lat\te0_lon\te0_lat\te1_lon\te1_lat\n");
+                    "\ts1_lon\ts1_lat\te0_lon\te0_lat\te1_lon\te1_lat\tshoulder\thov\tindoor"
+                    "\tctry_crossing\tsac_scale\tspeed_type\tlayer\tconditional_speeds\trefs"
+                    "\tall_names\n");
   for (size_t i; (i = next++) < tiles.size();) {
     graph_tile_ptr tile = reader.GetGraphTile(tiles[i]);
     if (!tile)
@@ -132,11 +186,21 @@ void dump(const boost::property_tree::ptree& config, const std::vector<GraphId>&
       const NodeInfo* node = tile->node(n);
       const auto start = node->latlng(base);
       const auto admin = tile->admininfo(node->admin_index());
+      if (node->type() != NodeType::kStreetIntersection || node->traffic_signal() ||
+          node->named_intersection() || node->tagged_access() || node->private_access() ||
+          node->cash_only_toll() || (node->access() & kVehicularAccess) != kVehicularAccess) {
+        const auto signs = node->named_intersection() ? signs_text(tile->GetSigns(n, true)) : "";
+        std::fprintf(nodes, "%u\t%.7f\t%.7f\t%d\t%u\t%d\t%d\t%d\t%d\t%s\n", tiles[i].level(),
+                     start.lng(), start.lat(), static_cast<int>(node->type()), node->access(),
+                     node->traffic_signal(), node->tagged_access(), node->private_access(),
+                     node->cash_only_toll(), signs.c_str());
+      }
       for (uint32_t e = node->edge_index(); e < node->edge_index() + node->edge_count(); ++e) {
         const DirectedEdge* edge = tile->directededge(e);
         if (skipped(edge))
           continue;
         restrictions(turns, reader, tile, GraphId(tiles[i].tileid(), tiles[i].level(), e), edge);
+        directed(directs, tile, e, edge);
         if (!edge->forward())
           continue;
         graph_tile_ptr end_tile = tile;
@@ -152,6 +216,13 @@ void dump(const boost::property_tree::ptree& config, const std::vector<GraphId>&
           }
         }
         const auto names = info.GetNames();
+        std::string refs, all_names;
+        for (const auto& [name, route] : info.GetNames(false)) {
+          auto& to = route ? refs : all_names;
+          auto text = clean(name);
+          std::replace(text.begin(), text.end(), '|', '/');
+          to += (to.empty() ? "" : "|") + text;
+        }
         // The first two and last two points of the shape, which is never shorter than two.
         const auto& shape = info.shape();
         const auto &s0 = shape[0], &s1 = shape[1], &e0 = shape[shape.size() - 2],
@@ -159,7 +230,8 @@ void dump(const boost::property_tree::ptree& config, const std::vector<GraphId>&
         std::fprintf(out,
                      "%u\t%lu\t%.7f\t%.7f\t%.7f\t%.7f\t%u\t%d\t%d\t%u\t%u\t%u\t%u\t%u\t%d\t%d\t%d\t%d"
                      "\t%d\t%d\t%u\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%u\t%d\t%s\t%s\t%s"
-                     "\t%s\t%zu\t%.6f\t%.6f\t%.6f\t%.6f\t%.6f\t%.6f\t%.6f\t%.6f\n",
+                     "\t%s\t%zu\t%.6f\t%.6f\t%.6f\t%.6f\t%.6f\t%.6f\t%.6f\t%.6f\t%d\t%d\t%d\t%d\t%d"
+                     "\t%d\t%d\t%zu\t%s\t%s\n",
                      tiles[i].level(), static_cast<unsigned long>(info.wayid()), start.lng(),
                      start.lat(), end.lng(), end.lat(), edge->length(),
                      static_cast<int>(edge->classification()), static_cast<int>(edge->use()),
@@ -173,7 +245,11 @@ void dump(const boost::property_tree::ptree& config, const std::vector<GraphId>&
                      edge->sign(), limits.c_str(), clean(admin.country_iso()).c_str(),
                      clean(admin.state_iso()).c_str(),
                      clean(names.empty() ? "" : names.front()).c_str(), names.size(), s0.lng(),
-                     s0.lat(), s1.lng(), s1.lat(), e0.lng(), e0.lat(), e1.lng(), e1.lat());
+                     s0.lat(), s1.lng(), s1.lat(), e0.lng(), e0.lat(), e1.lng(), e1.lat(),
+                     edge->shoulder(), edge->is_hov_only(), edge->indoor(), edge->ctry_crossing(),
+                     static_cast<int>(edge->sac_scale()), static_cast<int>(edge->speed_type()),
+                     static_cast<int>(info.layer()), info.conditional_speed_limits().size(),
+                     refs.c_str(), all_names.c_str());
       }
     }
     if (reader.OverCommitted())
@@ -181,6 +257,8 @@ void dump(const boost::property_tree::ptree& config, const std::vector<GraphId>&
   }
   std::fclose(out);
   std::fclose(turns);
+  std::fclose(directs);
+  std::fclose(nodes);
 }
 
 } // namespace

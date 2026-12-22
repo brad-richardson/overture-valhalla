@@ -92,7 +92,7 @@ each difference comes from.
 Across Massachusetts, 386 of 400 trips took the same route in about the same time (within 10% or a
 minute, and half a km), with car and truck trips up to 200 km in a straight line. Of the 9 car and
 truck trips that differ, 5 start or end on a track, which the two builds drive at different speeds
-(see [tracktype](gaps.md#not-in-the-schema)), one goes over roads edited in OSM since Overture's
+(see [tracktype](gaps.md#18-how-rough-a-track-is)), one goes over roads edited in OSM since Overture's
 release, and 3 take another route of about the same time.
 
 An earlier comparison, 1,000 random trips against OSM of 2026-11-01 with no admin areas on either side:
