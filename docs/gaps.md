@@ -58,12 +58,13 @@ differ by over 5%, in time or in how much of the route is shared:
 
 | | Trips | Differ | Main cause |
 |---|---|---|---|
-| Car and truck | 168 | 71 | Construction flag at least 24 (gap 3); a rule for heavy trucks read as a rule for all 9 (gap 43); track speeds where a trip starts or ends 7 (gap 19); farm-only roads 5 (gap 42); newer OSM edit 1; not traced 25 |
-| Bike | 75 | 58 | Not split by cause. On 45, either route has over 100 m of road where painted bike lanes differ (gap 20) |
+| Car and truck | 168 | 71 | Construction flag 35 (gap 3); a rule for heavy trucks read as a rule for all 7 (gap 43); farm-only roads 7 (gap 42); track speeds where a trip starts or ends 7 (gap 19); a rule for the middle lane 3 (gap 40); a weight limit lost 1 (gap 39); a turn ban on the wrong movement 1; newer OSM edits 2; the two routes cost nearly the same 7; not known 1 |
+| Bike | 75 | 58 | Surface 27 (gap 23) and 2 from other surface values; painted bike lanes 8 (gap 20); farm-only roads 6 (gap 42); bike routes 3 (gap 22); track grade 3 (gap 19); contraflow 3 (gap 11); bicycle streets 2; construction flag 1; not known 3 |
 | Walking | 50 | 6 | Not traced |
 
-Of the 25 not traced, 22 differ by under 5% in time. In 10 of them a road closed by the construction flag lies on
-the route OSM's build takes, so that count may be low.
+To find these causes we drove both routes on both builds and compared the cost of every stretch. The first version of
+this table gave the construction flag 24 trips and left 25 open. It relied on a rerun with construction
+ignored, and on long trips that rerun misses motorways that are open again.
 
 ### Where a gap is lost
 
@@ -138,11 +139,11 @@ high anyway: anyone reading the data as the schema says still gets them.
 | 19 | [Track grade](#19-how-rough-a-track-is) | Schema | Not measured here | High |
 | 41 | [Advisory speeds](#41-advisory-speeds-on-ramps) | Schema | Lower 48: 9,236 km | High |
 | 48 | [No speed limit, and walking pace](#48-no-speed-limit-and-walking-pace) | Schema | Germany: 6,700 km without a limit | High |
+| 23 | [Bare ground and compacted gravel read as gravel](#23-bare-ground-becomes-unpaved) | Pipeline, choice; schema for `compacted` | 6,293 km; Germany 11,000 km of `compacted` | High |
 | 20 | [Painted bike lanes](#20-painted-bike-lanes) | Schema | 2,266 km | High |
 | 47 | [Cycleways a sign makes compulsory](#47-cycleways-a-sign-makes-compulsory) | Pipeline, choice | Germany: 22,463 km | High |
 | 21 | [Walk your bike](#21-walk-your-bike) | Schema | 49 km | High |
 | 22 | [Bike route networks](#22-bike-route-networks) | Pipeline, choice | 2,342 km | High |
-| 23 | [Bare ground read as gravel](#23-bare-ground-becomes-unpaved) | Pipeline, choice | 6,293 km | High |
 | 24 | [Hiking difficulty](#24-hiking-difficulty) | Schema | 1,011 km | High |
 | 25 | [Roundabouts](#25-roundabouts) | Schema | 24.6 km after inference | High |
 | 26 | [Lane counts](#26-lane-counts) | Schema | 7,101 km | High |
@@ -290,8 +291,8 @@ the flag is the main cause in 106: it closes a piece of the route OSM's build ta
 **Germany:** 879 OSM ways, 112 km, not counting 342 that were edited since the release. The largest group is
 `construction=minor`: 312 ways, 42 km, half of it motorway. Parts of the A 7 and A 4 near Kirchheim, the A 7 near
 Göttingen and the A 45 near Siegen are closed here, and all are open. Example: the A 7 at Kirchheim,
-`20f6dd1f-50d4-43e5-bb0e-6f2192316da2` (w1417259089). Of 71 long car and truck trips that differ, 17 agree again
-when the request ignores construction, and 7 more get much closer. A detour costs up to 35 minutes.
+`20f6dd1f-50d4-43e5-bb0e-6f2192316da2` (w1417259089). It is the main cause in 35 of the 71
+long car and truck trips that differ. A detour costs up to 35 minutes.
 
 **Examples:**
 
@@ -1000,14 +1001,15 @@ clearest.
 earth and the other a firm, rolled surface. An earlier version of this entry also named `dirt` and
 `earth`. That was wrong: they come out as `dirt`.
 
-**Lost in:** Pipeline, choice.
+**Lost in:** Pipeline, choice, for `ground`. `compacted` has no value in the schema that fits.
 
 **This build:** Nothing: the data doesn't say.
 
 **Size:**
 
 - Massachusetts: 5,280 km of `ground` and 1,013 km of `compacted` read as gravel;
-- lower 48: 226,000 km of `ground` and 108,000 km of `compacted`.
+- lower 48: 226,000 km of `ground` and 108,000 km of `compacted`;
+- Germany: 11,000 km of `compacted` that reads as a rougher surface than in OSM's build.
 
 **Zurich and London:** Zurich: 1,137 km of `compacted` and 151 km of `ground`. London: 85 km and 116 km.
 
@@ -1017,9 +1019,12 @@ earth and the other a firm, rolled surface. An earlier version of this entry als
 - `b7ff1a45-6064-425b-b6a9-8c5daed0e78a` (w541001869);
 - `10419e09-5c0d-435a-9f15-5e0620ec733f` (w825440375).
 
-**Routing:** Valhalla reads `unpaved` as gravel, so to bikes bare ground looks smoother than it is.
+**Routing:** Valhalla reads `unpaved` as gravel, so to bikes bare ground looks smoother than it is, and a firm
+compacted path looks rougher. In Germany this is the main cause in 27 of the 58 long bike trips that differ, most
+of it from `compacted`: bikes leave good forest and field tracks.
 
-**Fix:** Pipeline. Map `ground` to the schema's `dirt`. `compacted` needs a value of its own, or `gravel`.
+**Fix:** Pipeline. Map `ground` to the schema's `dirt`. `compacted` needs a value of its own. `gravel` wouldn't
+help bikes: it reads as the same rough surface.
 
 **Issues:** None.
 
@@ -1481,6 +1486,9 @@ in the list add about 116 km.
 Cumberland Gap Tunnel has `maxwidth=8'6"`, which turns away Valhalla's default truck (2.6 m wide) on OSM's build
 but not on ours, so one truck trip takes 28% less time here.
 
+**Also in Germany:** `maxweight:conditional=none @ (psv)`, no limit for buses, does the same. The K 26 in Hamm has a limit
+of 2.8 t in OSM and no rule at all here: `8f9b9b70-a021-4d84-902c-06df3a9bb6b6` (w434793985).
+
 **Fix:** Pipeline. Drop the one rule that can't be written, and keep the others.
 
 **Issues:** None.
@@ -1497,6 +1505,7 @@ lane, the one between the two directions. They become `denied` with no condition
 **This build:** Closes the road, as the rule says. The rule looks the same as one for a closed road.
 
 **Size:** Lower 48: 548 OSM ways, about 44 km, nearly all short pieces of trunk and primary roads.
+Worldwide, 243 km has such a rule.
 
 **Examples:**
 
@@ -1505,7 +1514,9 @@ lane, the one between the two directions. They become `denied` with no condition
 - North Mississippi Avenue, near Atoka, Oklahoma: `87994e02-0731-4453-ba20-7049eb521e8d` (w442132340).
 
 **Routing:** A closed piece of 40 m sends long trips another way. It is the main cause in 9 of the 204 long
-trips across the lower 48, of 720, that take another route for over 5% of the way: 8 by car and 1 by bike.
+trips across the lower 48, of 720, that take another route for over 5% of the way: 8 by car and 1 by bike. In
+Germany it is the main cause in 3 of 71. One can't use the B 27, B 31 and B 500 through the Black Forest, which are
+closed here at eight places.
 
 **Fix:** Pipeline. Leave out rules for the `both_ways` lane, or give the schema a way to say which lane.
 
@@ -1555,7 +1566,8 @@ closed to cars in OSM's build and open here.
 - Stangenweg, near Paderborn: `6416b040-4062-4c12-9470-88b0d23fad45` (w36479334).
 
 **Routing:** Cars are sent down farm roads they may not use. From one end of the Mehlsdorf road to the other
-is 0.9 km here and 6.2 km on OSM's build. Long trips hardly notice, because tracks are slow.
+is 0.9 km here and 6.2 km on OSM's build. It is the main cause in 7 of the 71 long car and truck trips in Germany
+that differ, and in 6 of the 58 bike trips: `access=agricultural` closes a track to bikes too.
 
 **Fix:** Pipeline. Read `agricultural` as `to_farm`, deny everyone else, and split lists at the semicolon.
 
@@ -1582,7 +1594,7 @@ mostly federal and state roads. 243 km is gap 40, and 127 km is `access:winter=n
 - B 209 in Germany: `db3c124f-433b-485e-80cf-4ee9a78b44b2` (w220113783), 2.5 km.
 - L 1076 in Germany: `a36ecc9d-07ee-4597-be99-0060a21b27a2` (w93056358), 3.2 km.
 
-**Routing:** In Germany it is the main cause in 9 of the 71 long car and truck trips that differ. One takes
+**Routing:** In Germany it is the main cause in 7 of the 71 long car and truck trips that differ. One takes
 20 minutes more.
 
 **Fix:** Pipeline. Drop a rule when part of its key is unknown.
@@ -1689,8 +1701,8 @@ still use the road.
 
 **Example:** B 252, `0aea7426-6930-494c-ac41-e0298a1a0243` (w53033964), 3.5 km.
 
-**Routing:** Bikes can be sent along main roads they aren't allowed on. We haven't measured how often: only 2 of
-the 58 bike trips that differ pass over 100 m of such road.
+**Routing:** Bikes can be sent along main roads they aren't allowed on. In Germany it is the main cause in
+none of the 58 bike trips that differ, and adds over 10% of the difference in 5.
 
 **Fix:** Pipeline, once it is decided how to write it.
 
