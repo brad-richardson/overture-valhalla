@@ -241,7 +241,8 @@ road, that are cut off here and connected in OSM's build.
 Few of these are motorways, but they do the most harm. Parts of I-40 at Hinton and Clinton, Oklahoma, and at Tijeras,
 New Mexico, of I-44 and US 75 in Tulsa and of I-35 are open with works on them, `construction=minor` or
 `widening`. Of 552 long car and truck trips across the lower 48, 28 take over 5% more or less time than on OSM's
-build. When the request ignores construction, 12 do.
+build. When the request ignores construction, 12 do. Of the 155 that take another route for over 5% of the way,
+the flag is the main cause in 106: it closes a piece of the route OSM's build takes.
 
 **Examples:**
 
@@ -1422,15 +1423,15 @@ lane, the one between the two directions. They become `denied` with no condition
 
 **This build:** Closes the road, as the rule says. The rule looks the same as one for a closed road.
 
-**Size:** Lower 48: about 500 OSM ways, 44 km, nearly all short pieces of trunk and primary roads.
+**Size:** Lower 48: 548 OSM ways, about 44 km, nearly all short pieces of trunk and primary roads.
 
 **Examples:**
 
 - US 54, Guymon, Oklahoma: `d6eab318-9752-4d2c-90e0-a5da3e9a5944` (w299596947), 39 m.
 - US 69 and US 75, Durant, Oklahoma (w442132340).
 
-**Routing:** A closed piece of 40 m sends long trips another way: two of the car trips that still differ most
-when construction is ignored, by 10% and 7%, meet one.
+**Routing:** A closed piece of 40 m sends long trips another way. It is the main cause in 9 of the 204 long
+trips across the lower 48, of 720, that take another route for over 5% of the way: 8 by car and 1 by bike.
 
 **Fix:** Pipeline. Leave out rules for the `both_ways` lane, or give the schema a way to say which lane.
 
