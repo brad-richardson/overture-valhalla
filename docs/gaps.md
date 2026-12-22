@@ -1415,7 +1415,7 @@ whole segment it is joined into. Other tags go with missing rules in the same wa
 - Two limits of one kind on the whole segment, such as `maxweight` and `maxweight:hgv_articulated`: 389 of 389
   segments with these two. On only part of a segment, the two limits come out right, unless another tag in
   this list is there too.
-- A condition for trailers, such as `maxweight:hgv:conditional=80000 lbs @ (trailer)`: all 654 segments.
+- A condition for trailers, such as `maxweight:hgv:conditional=80000 lbs @ (trailer)`: 654 of 655.
 - `oneway:bicycle=yes` on only some of the ways in a segment: 723 of 727. With only `no`: 1 of 1,448.
 - `destination:ref=401 East/est`, on ten ramps in Ontario.
 
