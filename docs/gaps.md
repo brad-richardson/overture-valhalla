@@ -380,7 +380,9 @@ same trip one step earlier or later, so nothing is lost.
   traffic out of Jackson Road: 42 m on OSM's tiles, 984 m on ours.
 - Relation 2746409, London: `only_straight_on` through Holloway Road (w685540638). Its bans on
   `14bd2622-dd41-42fd-a999-8a4f5739cf10` keep traffic already on Holloway Road from carrying on along it.
-  A test trip of 11.9 km becomes 15.4 km. Without the two bans it is 11.9 km again.
+  While this build left out the roads in gap 16, they turned a test trip of 11.9 km into 15.4 km, and
+  without the two bans it was 11.9 km again. The trip now takes Highbury Place instead, which was still
+  open to cars in OSM when the release was made, and is 11.0 km.
 - Wrong side: relation 21463577 (w567273012 through w1562642638 to w567272186), near 42.40212,
   -71.04529. The ban is on `790a4cee-ec1f-4699-afda-0a2d534f7ed5`, which is one-way and leads away from
   the junction, not on the segment that ends there.
