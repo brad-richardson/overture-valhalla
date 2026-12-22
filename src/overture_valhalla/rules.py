@@ -167,7 +167,9 @@ def access(rules, default: int, t: float, heading: str, skip) -> Access:
             if when.get("heading"):
                 wrong_way &= ~modes
             destination = destination | modes if purposes else destination & ~modes
-            if rule["access_type"] == "designated" and modes & TRUCK and not purposes:
+            # From hgv=designated. OSM's motor_vehicle=designated says nothing about trucks.
+            hgv = "hgv" in (when.get("mode") or [])
+            if rule["access_type"] == "designated" and hgv and not purposes:
                 truck_route = True
 
     allowed &= ~wrong_way
