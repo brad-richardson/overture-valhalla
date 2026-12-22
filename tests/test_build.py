@@ -192,6 +192,15 @@ def test_crossings_are_paved_unless_tagged(project):
     assert got == {"footway": "3", "crossing": "1", "gravel": "5"}
 
 
+def test_use_of_ways_left_to_people_on_foot(project):
+    walk = [deny(), rule("allowed", mode=["foot"])]
+    out = result(project, *(road(c, LINE, ENDS, cls=c, access_restrictions=walk)
+                            for c in ("residential", "service", "track", "bridleway")))  # fmt: skip
+    assert {modes(w)[0] for w in ways(out)} == {FOOT}
+    got = {w["segment_id"]: w["use"] for w in ways(out)}
+    assert got == {"residential": "28", "service": "28", "track": "3", "bridleway": "28"}
+
+
 def test_destination_only_and_truck_routes(project):
     private = rule("allowed", recognized=["as_private"])
     trucks = rule("allowed", mode=["hgv"], using=["to_deliver"])

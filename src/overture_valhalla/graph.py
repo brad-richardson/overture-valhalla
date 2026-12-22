@@ -551,7 +551,7 @@ def _way(seg: dict, t: float, options: Options, skip):
     if use not in (FERRY, STEPS) and not ferry:  # as Valhalla does for roads left to one mode
         if not modes & (FOOT | CAR) and modes & BIKE:
             use = CYCLEWAY
-        elif modes == FOOT and use in (ROAD, SERVICE, TRACK, LIVING_STREET):
+        elif modes == FOOT and use in (ROAD, SERVICE, LIVING_STREET, BRIDLEWAY):  # not tracks
             use = PEDESTRIAN
     cycle_lane = 0
     if use in (CYCLEWAY, FOOTWAY, PATH) and modes & BIKE:  # separated, dedicated or shared
