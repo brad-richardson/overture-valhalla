@@ -1128,8 +1128,12 @@ all sit exactly on one. See [findings](findings.md#signals-stops-and-gates).
 **Zurich and London:** Zurich: 1,698 roads end at a signal in OSM's build and 1,659 here. London:
 6,855 in OSM's build and 8,165 here. We haven't looked into why London has more here.
 
-**Routing:** Valhalla adds time for signals and stops. Where a point is missed, the route looks
-quicker than it is.
+**Routing:** For motor traffic, Valhalla 3.9.3 adds 2 seconds at a signal and nothing at a stop sign.
+Signals also make a few kinds of turn less attractive, such as one across oncoming traffic onto another
+class of road. So where a signal is missed, times are too short and some turns look easier than they are.
+A stop sign should count in those turns too, but Valhalla looks at the sign at the far end of the road
+you arrive on, not the one at the junction. We saw both on a small made-up junction. So a missed stop
+sign hardly changes routes.
 
 **Fix:** Schema. A link from the point to its connector, and which way it faces.
 
