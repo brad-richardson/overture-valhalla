@@ -16,6 +16,7 @@ to the application (who may use a footway, how fast a track is) follow Valhalla'
 from __future__ import annotations
 
 import math
+import re
 import struct
 from bisect import bisect_left, bisect_right
 from collections.abc import Iterable
@@ -429,19 +430,67 @@ def _refs(routes, t: float) -> str:
     """Route numbers the way Valhalla's guidance expects them, such as `I 95;US 1`."""
     refs: dict[str, None] = {}
     for r in routes or []:
-        if not r["ref"] or not covers(r["between"], t):
-            continue
-        ref, network = _name(r["ref"]), (r["network"] or "").split(":")
-        # US:I, US:US and US:MA name the system. Elsewhere the ref is already complete (A 8, M1).
-        # Missouri's lettered routes are signed as MO B, as OSM tags them.
-        lettered = network[2:] == ["Supplemental"] and network[1] == "MO"
-        if network[0] == "US" and len(network) > 1 and (ref[:1].isdigit() or lettered):
-            ref = " ".join([network[1], ref, *(n for n in network[2:3] if n in BANNERS)])
-        refs[ref] = None
+        if r["ref"] and covers(r["between"], t):
+            refs[_route_number(_name(r["ref"]), (r["network"] or "").split(":"))] = None
     return ";".join(refs)
 
 
 BANNERS = {"Business", "Bypass", "Alternate", "Truck", "Spur", "Loop"}
+# What can follow a state in a network's name and isn't a county, in any case: `US:TX:Loop`, but `US:TX:Loving`.
+STATEWIDE = {b.lower() for b in BANNERS} | set(
+    "beltway byway connector detour express former freeway frontage future historic indian intercounty "
+    "legislative link local minimum_maintenance_state_forest named old parkway primary primary_urban rec "
+    "recreational rustic scenic secondary supplemental temporary tertiary thruway toll tour town trunk "
+    "turnpike unconstructed".split()
+)
+NOT_COUNTIES = {("TX", "Park"), ("VA", "Herndon")}  # park roads, and a town
+COUNTY_LETTERS = {"WI": "CTH", "LA": "PR"}  # elsewhere CR, the most common form in OSM
+HAS_LETTERS = re.compile(r"(CR|CTH|CH|CSAH|PR)[ -]?(?=\d)|(CR|CTH|CH|CSAH|PR) ", re.IGNORECASE)
+
+
+def _route_number(ref: str, network: list[str]) -> str:
+    """`I 95`, `MA 2A`, `CR 7`: the letters come from the network, `US:I`, `US:MA` or `US:MN:Itasca:CSAH`.
+
+    Outside the US the ref is already complete (A 8, M1).
+    """
+    if network[0] != "US" or len(network) < 2:
+        return ref
+    state, *rest = network[1:]
+    county = _county(state, rest)
+    if county is None:
+        # Missouri's lettered routes are signed as MO B, as OSM tags them.
+        lettered = rest == ["Supplemental"] and state == "MO"
+        if not (ref[:1].isdigit() or lettered):
+            return ref
+        return " ".join([state, ref, *(n for n in rest[:1] if n in BANNERS)])
+    if m := HAS_LETTERS.match(ref):  # some refs already say CR 10, or Cr 10
+        return m[0].upper() + ref[m.end() :]
+    # Michigan's are mostly bare in OSM, as are lettered ones in Illinois (A15) and South Carolina
+    # (S-46-159).
+    bare = state == "MI" or (state in ("IL", "SC") and not ref[:1].isdigit())
+    if not county or bare:
+        return ref
+    return " ".join([COUNTY_LETTERS.get(state, "CR"), ref, *(n for n in rest if n in BANNERS)])
+
+
+def _county(state: str, rest: list[str]) -> bool | None:
+    """Whether a network is a county's: `US:FL:CR`, `US:WI:Dane`, `US:OH:LUC`, `US:MN:Itasca:CSAH`.
+
+    None for a state's own network, and False for one inside a county, such as a township's.
+    """
+    if len(state) != 2 or state in ("US", "NF", "FS") or not rest:
+        return None
+    if {"CR", "CSAH", "County"} & set(rest):
+        return True
+    place = rest[0]
+    named = (
+        place.lower() not in STATEWIDE
+        and (state, place) not in NOT_COUNTIES
+        and not place.isupper()
+    )
+    if not named and not (state == "OH" and len(place) == 3):  # Ohio's counties go by three letters
+        return None
+    return all(n in BANNERS for n in rest[1:])
 
 
 def _way(seg: dict, t: float, options: Options, skip):

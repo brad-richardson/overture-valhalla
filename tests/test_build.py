@@ -423,12 +423,36 @@ def test_names(project):
 @pytest.mark.parametrize(
     "network, ref, expected",
     [("US:I", "95", "I 95"), ("US:US", "1", "US 1"), ("US:MA", "2A", "MA 2A"), ("US:MA", None, ""),
-     ("US:MO:Supplemental", "B", "MO B"), ("US:WI:Dane", "Z", "Z"), ("de:national", "B 2", "B 2"), (None, "A1", "A1")],
+     ("US:MO:Supplemental", "B", "MO B"), ("de:national", "B 2", "B 2"), (None, "A1", "A1"),
+     # A state's own networks keep the state's letters.
+     ("US:US:Business", "20", "US 20 Business"), ("US:VA:Secondary", "725", "VA 725"),
+     ("US:TX:Loop", "360", "TX 360 Loop"), ("US:TX:FM", "1378", "TX 1378"), ("US:TX:FM:Spur", "121", "TX 121"),
+     ("US:TX:Park", "8", "TX 8"), ("US:VT:Town", "117", "VT 117"), ("US:BIA", "7", "BIA 7"),
+     ("US:PR:tertiary", "570", "PR 570"), ("US:PR:primary_urban", "2", "PR 2"), ("US:MD:Former", "351", "MD 351"),
+     ("US:NM:old", "327", "NM 327"), ("US:IA:Detour", "27", "IA 27"),
+     # A county's don't: they are written as OSM writes them.
+     ("US:MN:Itasca:CSAH", "7", "CR 7"), ("US:MN:Aitkin:CR", "54", "CR 54"), ("US:NY:Saint_Lawrence", "27", "CR 27"),
+     ("US:FL:CR", "210", "CR 210"), ("US:FL:CR:Alternate", "210", "CR 210 Alternate"), ("US:OH:LUC", "21", "CR 21"),
+     ("US:WY:Park", "8", "CR 8"), ("US:WV:County", "9/57", "CR 9/57"), ("US:IA:CR", "G28", "CR G28"),
+     ("US:OK:Washita", "E1234", "CR E1234"), ("US:GA:Paulding", "CR 2360", "CR 2360"),
+     ("US:CA:CR", "CR A9", "CR A9"), ("US:GA:Pickens", "Cr 203", "CR 203"),
+     ("US:CO:Saguache", "NN14", "CR NN14"), ("US:NJ:Essex:Spur", "577", "CR 577 Spur"), ("US:WI:Dodge", "CTH B", "CTH B"), ("US:WI:Dane", "ZZ", "CTH ZZ"),
+     ("US:WI:Dane", "Z", "CTH Z"), ("US:LA:Natchitoches", "439", "PR 439"),
+     # Where the letters aren't clear, the number stands alone.
+     ("US:MI:CR", "F97", "F97"), ("US:MI:Delta", "535", "535"), ("US:IL:McHenry", "A15", "A15"), ("US:SC:York", "S-46-159", "S-46-159"),
+     ("US:FL:CR", "Old 50", "CR Old 50"), ("US:OH:GAL:Green", "21", "21")],
 )  # fmt: skip
 def test_route_numbers(project, network, ref, expected):
     routes = [{"network": network, "ref": ref, "between": None}]
     (way,) = ways(result(project, road("x", LINE, ENDS, routes=routes)))
     assert way["ref"] == expected
+
+
+def test_several_route_numbers_on_a_road(project):
+    routes = [{"network": n, "ref": r, "between": None}
+              for n, r in (("US:MN", "7"), ("US:MN:Itasca:CSAH", "7"), ("US:US", "2"), ("US:MN:Itasca:CSAH", "7"))]  # fmt: skip
+    (way,) = ways(result(project, road("x", LINE, ENDS, routes=routes)))
+    assert way["ref"] == "MN 7;CR 7;US 2"
 
 
 def test_ferries(project):
