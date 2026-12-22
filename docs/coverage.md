@@ -14,7 +14,7 @@ Rules that cover part of a segment (`between`) cut it there, so each part gets i
 | `subtype` `road`, `water` | road, ferry | Ferries carry foot and bikes only, unless `cars_on_ferries = true`. |
 | `class` | road class, use, and default speed, surface and access | Defaults are those of Valhalla's `lua/graph.lua`. |
 | `subclass`, `subclass_rules` | use, link | `link`, `sidewalk`, `crosswalk`, `parking_aisle`, `driveway`, `alley`, `cycle_crossing` |
-| `names.primary`, `common` rules | name | Including `between`, and `side` as left and right names. |
+| `names.primary`, `common` rules | name | Including `between`, and `side` as left and right names. A name with semicolons is several names, as in OSM. |
 | `names` `official` rules | official name | |
 | `names` `alternate`, `short` rules | alternate name | Only if `alternate_names = true`. Valhalla ignores them by default too. |
 | `routes` `network`, `ref` | route number | `US:I` + `95` becomes `I 95`, the form Valhalla's instructions expect. County routes in the US get `CR` (`CTH` in Wisconsin, `PR` in Louisiana): `US:MN:Itasca:CSAH` + `7` becomes `CR 7`. The number stays bare for townships, in Michigan, and for lettered roads in Illinois and South Carolina. State roads get the letters OSM uses there: `FM 1378`, `SR 4` in Ohio, `N-2` in Nebraska, otherwise the state's (`MA 2A`). |

@@ -399,6 +399,11 @@ def _name(value: str | None) -> str:
     return _text(value).replace(";", ",")
 
 
+def _split(value: str | None) -> str:
+    """A road's name, or several with semicolons between them, as OSM and Valhalla have them."""
+    return ";".join(dict.fromkeys(n for part in (value or "").split(";") if (n := _text(part))))
+
+
 def _names(seg: dict, t: float) -> dict[str, str]:
     """Names for the piece around t. Translations are left out: see docs/coverage.md."""
     names = seg["names"] or {}
@@ -417,8 +422,8 @@ def _names(seg: dict, t: float) -> dict[str, str]:
         elif r["variant"] == "official":
             found["official"] = r["value"]
         else:
-            alternate[_name(r["value"])] = None
-    found = {k: _name(v) for k, v in found.items()}
+            alternate[_split(r["value"])] = None
+    found = {k: _split(v) for k, v in found.items()}
     if found["left"] or found["right"]:  # Valhalla wants both sides or neither
         found["left"] = found["left"] or found["name"]
         found["right"] = found["right"] or found["name"]

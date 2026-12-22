@@ -466,7 +466,7 @@ def test_names(project):
     (way,) = ways(
         result(project, road("x", LINE, ENDS, names=names), options="alternate_names = true")
     )
-    assert way["alt_name"] == "Old, Post Road"
+    assert way["alt_name"] == "Old;Post Road"
 
 
 @pytest.mark.parametrize(
