@@ -83,7 +83,13 @@ MAX_VIAS = 31
 # Valhalla applies a turn restriction without a mode to these
 TURNING = CAR | MOPED | TAXI | BUS | BIKE | TRUCK | EMERGENCY | MOTORCYCLE
 SHORT_TON = 0.90718474  # tonnes
+WGS84_A, WGS84_E2 = 6378137.0, 0.00669437999014
 SNAP_M = 1.0  # use an existing vertex when a cut falls within this distance of it
+BRANCH_M = 30.0  # how far past a junction to look, to tell the left exit from the right one
+SHARP = 120  # degrees
+# Between the turns from one side and from the other, to tell whose exits they are.
+CLEAR = 20  # degrees
+LINK = 8  # where `link` is in the columns of a way
 CUT_AT = ("access_restrictions", "speed_limits", "road_flags", "road_surface", "subclass_rules",
           "level_rules", "routes")  # fmt: skip
 
@@ -99,7 +105,7 @@ TABLES = {
     "access": "way_id type value modes direction except_destination during",
     "speeds": "way_id kmh during",
     "restrictions": "from_way via_node vias to_way modes during",
-    "signs": "way_id ref ref_to street forward backward",
+    "signs": "way_id number ref ref_to street forward backward",
     "way_map": "way_id segment_id source from_frac to_frac",
     "skipped": "segment_id source reason",
 }
@@ -126,11 +132,24 @@ class Piece(NamedTuple):
     cars: tuple[bool, bool]  # forward, backward
 
 
+class Branch(NamedTuple):
+    """A way that cars take into or out of a node where the left and right exits have numbers."""
+
+    node: int
+    way: int
+    leaves: bool
+    bearing: float  # of travel
+    link: bool
+    left: str
+    right: str
+
+
 class Batch(NamedTuple):
     counts: dict[str, int]
     pieces: dict[str, list[Piece]]  # only for segments that rules refer to
     transitions: list[tuple[str, str, dict]]
     destinations: list[tuple[str, str, dict]]
+    branches: list[Branch]
 
 
 class Files:
@@ -177,9 +196,8 @@ class Line:
 
     def __init__(self, coords):
         dist = [0.0]
-        for (x0, y0), (x1, y1) in pairwise(coords):
-            kx = 111320.0 * math.cos(math.radians((y0 + y1) / 2))
-            dist.append(dist[-1] + math.hypot((x1 - x0) * kx, (y1 - y0) * 110540.0))
+        for a, b in pairwise(coords):
+            dist.append(dist[-1] + _metres(*a, *b))
         self.length = dist[-1]
         total = self.length or 1.0
         self.vertices = [Vertex(d / total, x, y) for d, (x, y) in zip(dist, coords)]
@@ -234,6 +252,19 @@ class Line:
                 found.append((v, point))
         return found
 
+    def bearing(self, v: Vertex, step: int) -> float:
+        """Of the line from v to the point BRANCH_M further on (step 1) or back (step -1)."""
+        i, reach = self.vertices.index(v), BRANCH_M / (self.length or 1.0)
+        last = v
+        while 0 <= (i := i + step) < len(self.vertices):
+            here, last = last, self.vertices[i]
+            if (gone := abs(last.frac - v.frac)) >= reach:
+                r = 1 - (gone - reach) / (abs(last.frac - here.frac) or 1.0)
+                lon = here.lon + (last.lon - here.lon) * r
+                lat = here.lat + (last.lat - here.lat) * r
+                return _bearing(v.lon, v.lat, lon, lat)
+        return _bearing(v.lon, v.lat, last.lon, last.lat)
+
     def pieces(self):
         cuts = [i for i, v in enumerate(self.vertices) if v.cut]
         for a, b in pairwise(cuts):
@@ -241,11 +272,30 @@ class Line:
                 yield self.vertices[a : b + 1]
 
 
+def _metres(lon0: float, lat0: float, lon1: float, lat1: float) -> float:
+    """Length on the WGS84 ellipsoid, which Overture's `at` and `between` are fractions of.
+
+    With a sphere, a connector on a long road lands metres from its vertex, so a second node is
+    made beside it, and a gate or signal on the vertex is no longer at the junction.
+    """
+    sin2 = math.sin(math.radians((lat0 + lat1) / 2)) ** 2
+    w = 1 - WGS84_E2 * sin2
+    east = WGS84_A / math.sqrt(w)
+    north = east * (1 - WGS84_E2) / w
+    return math.hypot(math.radians(lon1 - lon0) * east * math.sqrt(1 - sin2),
+                      math.radians(lat1 - lat0) * north)  # fmt: skip
+
+
+def _bearing(lon0: float, lat0: float, lon1: float, lat1: float) -> float:
+    kx = math.cos(math.radians((lat0 + lat1) / 2))
+    return math.degrees(math.atan2((lon1 - lon0) * kx, lat1 - lat0))
+
+
 def flatten(rows: Iterable[dict], out: Path, part: int, first_way: int, first_node: int,
             options: Options) -> Batch:  # fmt: skip
     """Write one batch. Way ids count up from first_way and new node ids from first_node."""
     way, node, restricted = first_way - 1, first_node - 1, 0
-    batch = Batch({}, {}, [], [])
+    batch = Batch({}, {}, [], [], [])
     with Files(
         out, part, "ways", "waynodes", "points", "access", "speeds", "way_map", "skipped"
     ) as files:
@@ -271,7 +321,11 @@ def flatten(rows: Iterable[dict], out: Path, part: int, first_way: int, first_no
                     node += 1
                     v.node = node
             for v, point in points:
-                emit("points", v.node, *point[:-2], *map(_name, point[-2:]))
+                *numbers, number, name, _, _ = point
+                # A semicolon in a number does separate two of them.
+                emit("points", v.node, *numbers, _text(number), _name(name))
+            # The road past such a point gets a way of its own, to hold the number.
+            split = {v: p for v, p in points if p.exit_left or p.exit_right}
             # Turn restrictions and signs name the pieces of the segments they refer to, so those
             # keep a way for each piece.
             join = not seg["referenced"]
@@ -287,7 +341,8 @@ def flatten(rows: Iterable[dict], out: Path, part: int, first_way: int, first_no
                 made = known[key]
                 if made is None:
                     runs.append(([], ()))  # a gap: nothing joins across it
-                elif join and runs and runs[-1][1] == made and runs[-1][0][-1] is piece[0]:
+                elif (join and runs and runs[-1][1] == made and runs[-1][0][-1] is piece[0]
+                      and split.keys().isdisjoint((runs[-1][0][0], piece[0], piece[-1]))):  # fmt: skip
                     runs[-1][0].extend(piece[1:])
                 else:
                     runs.append((list(piece), made))
@@ -308,6 +363,16 @@ def flatten(rows: Iterable[dict], out: Path, part: int, first_way: int, first_no
                     restricted += 1
                 for kmh, during in timed_speeds:
                     emit("speeds", way, kmh, _text(during))
+                for v, step in ((start, 1), (end, -1)):
+                    if not (point := split.get(v)):
+                        continue
+                    away = line.bearing(v, step)
+                    for leaves, open_ in ((True, cars[step < 0]), (False, cars[step > 0])):
+                        if open_:
+                            batch.branches.append(Branch(
+                                v.node, way, leaves, away if leaves else away + 180,
+                                bool(columns[LINK]), _text(point.exit_left),
+                                _text(point.exit_right)))  # fmt: skip
                 if seg["referenced"]:
                     batch.pieces.setdefault(seg["id"], []).append(
                         Piece(way, start.connector, end.connector, start.frac, end.frac, cars)
@@ -440,12 +505,15 @@ def _way(seg: dict, t: float, options: Options, skip):
     names = _names(seg, t)
     if names["alternate"] and not options.alternate_names:
         names["alternate"] = ""
+    # On a way with no cars, it's walkers and bikes that Valhalla keeps from cutting through.
+    users = CAR if modes & CAR else modes
+    private = (forward.destination | backward.destination) & users == users
     columns = [
         names["name"], names["left"], names["right"], names["official"], names["alternate"],
         _refs(seg["routes"], t), road_class, use,
         int(subclass == "link" or "is_link" in flags), forward.modes, backward.modes,
         # Valhalla's own build keeps through traffic off driveways and parking aisles.
-        int(bool((forward.destination | backward.destination) & CAR) or subclass in PRIVATE_USE),
+        int(private or subclass in PRIVATE_USE),
         int(bool((forward.destination | backward.destination) & TRUCK) or subclass in PRIVATE_USE),
         int(forward.truck_route or backward.truck_route),
         # Whole km/h, as Valhalla rounds them: 50 mph is 80, where 80.5 would become 81.
@@ -480,11 +548,50 @@ def connect(batches: list[Batch], node_of, out: Path) -> dict[str, int]:
         for seg_id, source, rule in (x for b in batches for x in b.destinations):
             if reason := _sign(pieces, rule, signs):
                 files.emit("skipped", seg_id, source, f"sign: {reason}")
+        for way, number in _exit_numbers(x for b in batches for x in b.branches):
+            signs.setdefault(way, {})["number"] = {number: None}
         for way, sign in sorted(signs.items()):
             columns = TABLES["signs"].split()[1:]
             files.emit("signs", way, *(";".join(sign.get(c, ())) for c in columns))
             counts["signs"] += 1
     return counts
+
+
+def _exit_numbers(branches: Iterable[Branch]) -> Iterable[tuple[int, str]]:
+    """(way, exit number) where a point numbers the left and right exits separately.
+
+    Other ways out of the point keep its plain exit number. So does a two-way ramp: Valhalla would
+    show a number on it to traffic coming the other way too.
+    """
+    nodes: dict[int, list[Branch]] = {}
+    for b in branches:
+        nodes.setdefault(b.node, []).append(b)
+    for at in nodes.values():
+        both_ways = {b.way for b in at if not b.leaves}
+        # Traffic may arrive from more than one side, as on a two-way road, and what is left for one is
+        # right for the other. The exits are for those who turn least to take them.
+        sides: dict[tuple[int, int], tuple[float, Branch]] = {}
+        for bearing in {b.bearing for b in at if not b.leaves}:
+            # Clockwise from the left. A sharper turn is the other direction of a two-way road.
+            turns = [((b.bearing - bearing + 180) % 360 - 180, b) for b in at if b.leaves]
+            out = sorted((t, b.way, b) for t, b in turns if abs(t) <= SHARP)
+            links = [x for x in out if x[2].link]
+            # Two ramps beside a road that carries on: the numbers are for the ramps.
+            out = links if len(links) > 1 else out
+            if len(out) > 1:
+                (t0, left, b), (t1, right, _) = out[0], out[-1]
+                turn = max(abs(t0), abs(t1))
+                if turn < sides.get((left, right), (360.0, b))[0]:
+                    sides[left, right] = turn, b
+        if not sides:
+            continue
+        (turn, (left, right), b), *others = sorted((t, k, b) for k, (t, b) in sides.items())
+        if others and others[0][0] - turn < CLEAR:
+            continue
+        if b.left and left not in both_ways:
+            yield left, b.left
+        if b.right and right not in both_ways:
+            yield right, b.right
 
 
 def _leaving(pieces: list[Piece], connector: str, heading: str | None) -> list[int]:

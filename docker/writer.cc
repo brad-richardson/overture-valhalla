@@ -179,12 +179,13 @@ void write(const std::string& in, const std::string& out) {
   size_t complex_count = 0;
 
   struct Sign {
-    uint32_t ref, ref_to, street, forward, backward;
+    uint32_t number, ref, ref_to, street, forward, backward;
   };
   std::unordered_map<uint64_t, Sign> signs;
-  read_table(in, "signs", "way_id ref ref_to street forward backward", [&](const auto& c) {
+  read_table(in, "signs", "way_id number ref ref_to street forward backward", [&](const auto& c) {
     auto text = [&](int i) { return osmdata.name_offset_map.index(c[i]); };
-    signs[number<uint64_t>(c[0])] = {text(1), text(2), text(3), text(4), text(5)};
+    signs[number<uint64_t>(c[0])] = {text(1), text(2), text(3),
+                                      text(4), text(5), text(6)};
   });
 
   struct Point {
@@ -248,6 +249,7 @@ void write(const std::string& in, const std::string& out) {
                [&](const auto& c) {
                  OSMWay w = make_way(c, osmdata);
                  if (auto it = signs.find(w.way_id()); it != signs.end()) {
+                   w.set_junction_ref_index(it->second.number);
                    w.set_destination_ref_index(it->second.ref);
                    w.set_destination_ref_to_index(it->second.ref_to);
                    w.set_destination_street_index(it->second.street);

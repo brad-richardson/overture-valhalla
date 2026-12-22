@@ -68,6 +68,7 @@ def tiles(project, image, zones, tmp_path):
             return result if full else [s["id"] for s in result["segments"]]
 
         travel.call = call
+        travel.volume = volume
         return travel
 
     yield start
@@ -178,6 +179,47 @@ def test_turn_restrictions(tiles):
     assert through(NEAR_A, NEAR_D) == LONG
     assert through(NEAR_A, (10.0, 1.005)) == ["south", "west"]
     assert through((10.0, 1.005), NEAR_D) == ["west", "north"]
+
+
+def test_the_edge_dump_lists_each_prohibited_turn(tiles, tmp_path):
+    """checks/edges.py compares builds by what docker/edges.cc writes out."""
+    travel = tiles(
+        road("south", [A, B], [("a", 0.0), ("b", 1.0)], prohibited_transitions=[
+            ban([("a", "west")], heading="backward"),
+            ban([("a", "west"), ("d", "north")], heading="backward"),
+        ]),
+        road("east", [B, C], [("b", 0.0), ("c", 1.0)], prohibited_transitions=[
+            ban([("c", "north")], final="backward", heading="forward", mode=["hgv"]),
+        ]),
+        road("north", [D, C], [("d", 0.0), ("c", 1.0)], prohibited_transitions=[
+            ban([("d", "west")], final="backward", heading="backward", during="Mo-Fr07:00-09:00"),
+        ]),
+        west(),
+    )  # fmt: skip
+    subprocess.run(
+        ["docker", "run", "--rm", "-v", f"{travel.volume}:/tiles:ro", "-v", f"{tmp_path}:/out",
+         "--entrypoint", "overture-valhalla-edges", BUILDER, "/tiles/valhalla.json", "/out", "1"],
+        check=True, capture_output=True,
+    )  # fmt: skip
+    turns = duckdb.sql(f"SELECT * FROM read_csv('{tmp_path}/restrictions.*.tsv', delim='\t')")
+
+    def at(*points):
+        return tuple(round(v, 6) for point in points for v in point)
+
+    found = {
+        (kind, at(p, j, k, q)): (modes & 1 > 0, modes & 8 > 0, bool(timed), vias > 0)
+        for kind, modes, timed, vias, *xy in turns.select(
+            "kind, modes, timed, vias, p_lon, p_lat, j_lon, j_lat, k_lon, k_lat, q_lon, q_lat"
+        ).fetchall()
+        for p, j, k, q in [zip(xy[::2], xy[1::2])]
+    }  # fmt: skip
+    # (car, truck, at certain times, through another road), where a simple one is for all vehicles
+    assert found == {
+        ("simple", at(B, A, A, D)): (False, False, False, False),
+        ("complex", at(B, A, D, C)): (True, True, False, True),
+        ("complex", at(B, C, C, D)): (False, True, False, False),
+        ("complex", at(C, D, D, A)): (True, True, True, False),
+    }
 
 
 def test_ferry_takes_cars_only_if_asked(tiles):
@@ -297,7 +339,7 @@ def test_signals_face_one_direction(tiles):
     }  # fmt: skip
 
 
-def test_exit_numbers_reach_the_instructions(tiles):
+def test_exit_numbers_reach_the_instructions(tiles, tmp_path):
     fork, one_way = (10.0, 1.01), [deny(heading="backward")]
     travel = tiles(
         mine=[
@@ -312,6 +354,47 @@ def test_exit_numbers_reach_the_instructions(tiles):
     )  # fmt: skip
     trip = travel((10.0, 1.005), (10.0015, 1.0175), full=True)["trip"]
     assert any("exit 11" in m["instruction"] for m in trip["legs"][0]["maneuvers"])
+
+    # checks/edges.py compares signs by the road they are on, and node types by where they are.
+    subprocess.run(
+        ["docker", "run", "--rm", "-v", f"{travel.volume}:/tiles:ro", "-v", f"{tmp_path}:/out",
+         "--entrypoint", "overture-valhalla-edges", BUILDER, "/tiles/valhalla.json", "/out", "1"],
+        check=True, capture_output=True,
+    )  # fmt: skip
+    signs = duckdb.sql(
+        f"""SELECT round(s0_lon, 6), round(s0_lat, 6), signs
+            FROM read_csv('{tmp_path}/directed.*.tsv', delim='\t', types={{'signs': 'VARCHAR'}})
+            WHERE signs <> ''"""
+    ).fetchall()
+    assert signs == [(*fork, "0:0:11")]
+    nodes = duckdb.sql(
+        f"""SELECT round(lon, 6), round(lat, 6), type
+            FROM read_csv('{tmp_path}/nodes.*.tsv', delim='\t') WHERE type = 9"""
+    ).fetchall()
+    assert nodes == [(*fork, 9)]
+
+
+def test_left_and_right_exits_are_announced(tiles):
+    fork, one_way = (10.0, 1.01), [deny(heading="backward")]
+
+    def ramp(id, *coords):
+        return road(id, [fork, *coords], [("f", 0.0), (id, 1.0)], cls="motorway", subclass="link",
+                    access_restrictions=one_way)  # fmt: skip
+
+    travel = tiles(
+        mine=[
+            road("before", [A, fork], [("a", 0.0), ("f", 1.0)], cls="motorway",
+                 access_restrictions=one_way),
+            road("after", [fork, (10.0, 1.03)], [("f", 0.0), ("z", 1.0)], cls="motorway",
+                 access_restrictions=one_way),
+            ramp("left", (9.998, 1.02)), ramp("right", (10.002, 1.02)),
+        ],
+        points=[point("motorway_junction", fork, ref="7A-B", ref__left="7B", ref__right="7A")],
+    )  # fmt: skip
+    for lon, number in ((9.9985, "7B"), (10.0015, "7A")):
+        trip = travel((10.0, 1.005), (lon, 1.0175), full=True)["trip"]
+        said = " ".join(m["instruction"] for m in trip["legs"][0]["maneuvers"])
+        assert f"exit {number} " in said.replace(".", " "), said
 
 
 @pytest.mark.parametrize("side", ["right", "left"])

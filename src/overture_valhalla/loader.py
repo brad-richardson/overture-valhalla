@@ -15,7 +15,7 @@ from pathlib import Path
 import duckdb
 
 from . import admins, points, roundabouts
-from .graph import CLASSES, Batch, Options, connect, flatten
+from .graph import CLASSES, WGS84_A, WGS84_E2, Batch, Options, connect, flatten
 from .schema import REQUIRED, USED, columns, problem
 
 PART = 100_000  # segments flattened by one process at a time
@@ -203,6 +203,15 @@ def _load_divisions(con, rank: int, src: dict, base: Path) -> list[str]:
     return []
 
 
+# graph.py's _metres, in SQL.
+_METRES = f"""CREATE OR REPLACE TEMP MACRO wgs84_w(lat0, lat1) AS
+                1 - {WGS84_E2} * sin(radians((lat0 + lat1) / 2)) ** 2;
+              CREATE OR REPLACE TEMP MACRO metres(lon0, lat0, lon1, lat1) AS
+                sqrt((radians(lon1 - lon0) * cos(radians((lat0 + lat1) / 2))) ** 2
+                     + (radians(lat1 - lat0) * {1 - WGS84_E2} / wgs84_w(lat0, lat1)) ** 2)
+                * {WGS84_A} / sqrt(wgs84_w(lat0, lat1))"""
+
+
 def _vertices(table: str, where: str = "true") -> str:
     """Every vertex of the segments in `table`, with its length fraction measured as graph.py does."""
     return f"""(
@@ -212,8 +221,7 @@ def _vertices(table: str, where: str = "true") -> str:
                max(d) OVER (PARTITION BY id) AS length
         FROM (
           SELECT *, coalesce(sum(step) OVER (PARTITION BY id ORDER BY i), 0) AS d FROM (
-            SELECT *, sqrt(((x - lag(x) OVER w) * 111320.0 * cos(radians((y + lag(y) OVER w) / 2)))
-                           ** 2 + ((y - lag(y) OVER w) * 110540.0) ** 2) AS step
+            SELECT *, metres(lag(x) OVER w, lag(y) OVER w, x, y) AS step
             FROM (
               SELECT id, i, n, ST_X(ST_PointN(geometry, i::INT)) AS x, ST_Y(ST_PointN(geometry, i::INT)) AS y
               FROM (SELECT id, geometry, ST_NPoints(geometry) AS n,
@@ -229,6 +237,7 @@ def _make_connectors(con, rank: int, label: str, earlier: list[int]) -> dict[str
     Where one lands on a connector of an earlier source, that connector's id is used, so the two
     sources join. Lines that cross without a shared vertex are not joined: one may be a bridge.
     """
+    con.execute(_METRES)
     con.execute(f"CREATE TEMP TABLE v_{rank} AS SELECT * FROM {_vertices(f'src_{rank}')}")
     con.execute(
         f"""CREATE TEMP TABLE made_{rank} AS
