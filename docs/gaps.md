@@ -54,8 +54,23 @@ We give one of these for each gap, and keep them apart:
 
 - **Source**: the source data doesn't have it, or has it wrong.
 - **Schema**: the Overture schema has nowhere to put it.
-- **Pipeline**: the schema could hold it, but Overture's conversion from OSM loses or changes it.
+- **Pipeline, bug**: the schema could hold it, but Overture's conversion from OSM loses or changes it.
+- **Pipeline, choice**: the schema could hold it, and someone has to decide what the data should say first.
 - **This build**: Overture has it, and we don't use it yet.
+
+| Lost in | Gaps |
+|---|---|
+| Pipeline, bug | 14, and part of gap 16 |
+| Pipeline, choice | 4 (9, 10, 22, 23), and part of gap 16 |
+| Schema | 20 |
+| Source | 1 (17) |
+| Not known | 1 (38) |
+
+**Comparing against OSM can't show OSM's own mistakes.** They are in both builds, so nothing differs. One gap in
+the source means one we noticed, not that OSM has only one.
+
+We checked every Schema gap against the schema's main branch of 2026-12-17: see
+[what the schema has](#what-the-schema-has).
 
 **Confidence**:
 
@@ -78,32 +93,32 @@ high anyway: anyone reading the data as the schema says still gets them.
 
 | # | Gap | Lost in | Massachusetts | Confidence |
 |---|---|---|---|---|
-| 1 | [Car ferries closed to cars](#1-car-ferries-are-closed-to-cars) | Pipeline | 2,137 km of island roads cut off | High |
-| 2 | [Access rules in the wrong order](#2-access-rules-come-out-in-the-wrong-order) | Pipeline | 11,284 segments | High |
-| 3 | [Open roads marked under construction](#3-open-roads-are-marked-under-construction) | Pipeline | 65 ways; 19.9 km cut off | High |
-| 39 | [Weight limits by axles wipe all access rules](#39-a-weight-limit-by-axles-wipes-all-access-rules) | Pipeline | 1.5 km of one-way road; lower 48 about 260 km | High |
-| 4 | [Timed turn bans dropped](#4-timed-turn-bans-are-dropped) | Pipeline | 548 turns | High |
-| 5 | [U-turns that "only" bans forbid](#5-u-turns-that-only-bans-forbid-are-allowed) | Pipeline | 476 turns | High |
-| 6 | [Turn bans through another road](#6-turn-bans-through-another-road-hit-the-wrong-traffic) | Pipeline | 9 legal turns banned; London 81 | High |
-| 40 | [A closed middle lane closes the road](#40-a-closed-middle-lane-closes-the-road) | Pipeline | Lower 48: 44 km closed to cars | High |
-| 7 | [Emergency access roads open to cars](#7-emergency-access-roads-are-open-to-cars) | Schema | 66.3 km | High |
+| 1 | [Car ferries closed to cars](#1-car-ferries-are-closed-to-cars) | Pipeline, bug | 2,137 km of island roads cut off | High |
+| 2 | [Access rules in the wrong order](#2-access-rules-come-out-in-the-wrong-order) | Pipeline, bug | 11,284 segments | High |
+| 3 | [Open roads marked under construction](#3-open-roads-are-marked-under-construction) | Pipeline, bug | 65 ways; 19.9 km cut off | High |
+| 39 | [Weight limits by axles wipe all access rules](#39-a-weight-limit-by-axles-wipes-all-access-rules) | Pipeline, bug | 1.5 km of one-way road; lower 48 about 260 km | High |
+| 4 | [Timed turn bans dropped](#4-timed-turn-bans-are-dropped) | Pipeline, bug | 548 turns | High |
+| 5 | [U-turns that "only" bans forbid](#5-u-turns-that-only-bans-forbid-are-allowed) | Pipeline, bug | 476 turns | High |
+| 6 | [Turn bans through another road](#6-turn-bans-through-another-road-hit-the-wrong-traffic) | Pipeline, bug | 9 legal turns banned; London 81 | High |
+| 40 | [A closed middle lane closes the road](#40-a-closed-middle-lane-closes-the-road) | Pipeline, bug | Lower 48: 44 km closed to cars | High |
+| 7 | [Emergency access roads open to cars](#7-emergency-access-roads-are-open-to-cars) | Pipeline, bug | 66.3 km | High |
 | 8 | [HOV lanes open to all cars](#8-hov-lanes-are-open-to-all-cars) | Schema | 45.5 km | High |
-| 9 | [Implied one-way dropped](#9-one-way-that-osm-only-implies-is-dropped) | Pipeline | 371 roundabout ways, 15.3 km | High |
-| 10 | [One-way for people on foot](#10-one-way-applies-to-people-on-foot) | Pipeline | Nearly every one-way street | High |
-| 11 | [Contraflow for bikes dropped](#11-contraflow-for-bikes-is-dropped) | Pipeline | 37.7 km | Medium |
-| 12 | [Private roads read as open](#12-private-roads-read-as-open-to-all) | Pipeline | 188,158 segments | High |
-| 13 | [Turn bans for some vehicles lost](#13-turn-bans-for-some-vehicles-are-lost) | Pipeline | 20 + 119 relations | High |
+| 9 | [Implied one-way dropped](#9-one-way-that-osm-only-implies-is-dropped) | Pipeline, choice | 371 roundabout ways, 15.3 km | High |
+| 10 | [One-way for people on foot](#10-one-way-applies-to-people-on-foot) | Pipeline, choice | Nearly every one-way street | High |
+| 11 | [Contraflow for bikes dropped](#11-contraflow-for-bikes-is-dropped) | Pipeline, bug | 37.7 km | Medium |
+| 12 | [Private roads read as open](#12-private-roads-read-as-open-to-all) | Pipeline, bug | 188,158 segments | High |
+| 13 | [Turn bans for some vehicles lost](#13-turn-bans-for-some-vehicles-are-lost) | Pipeline, bug | 20 + 119 relations | High |
 | 14 | [Hazardous loads and axle load](#14-hazardous-loads-and-axle-load) | Schema | 139 km closed to hazmat | High |
-| 15 | [Size limits merged](#15-separate-size-limits-are-merged-into-one-rule) | Pipeline | 56 segments | High |
-| 16 | [Open roads marked abandoned](#16-open-roads-are-marked-abandoned) | Pipeline | 186 ways that cars can use; London 58 | High |
+| 15 | [Size limits merged](#15-separate-size-limits-are-merged-into-one-rule) | Pipeline, bug | 56 segments | High |
+| 16 | [Open roads marked abandoned](#16-open-roads-are-marked-abandoned) | Pipeline, bug and choice | 186 ways that cars can use; London 58 | High |
 | 17 | [US weights without a unit](#17-us-weights-without-a-unit) | Source | 110 km | Medium |
 | 18 | [Tolls](#18-tolls) | Schema | 361 km of road | High |
 | 19 | [Track grade](#19-how-rough-a-track-is) | Schema | Not measured here | High |
 | 41 | [Advisory speeds](#41-advisory-speeds-on-ramps) | Schema | Lower 48: 9,236 km | High |
 | 20 | [Painted bike lanes](#20-painted-bike-lanes) | Schema | 2,266 km | High |
 | 21 | [Walk your bike](#21-walk-your-bike) | Schema | 49 km | High |
-| 22 | [Bike route networks](#22-bike-route-networks) | Schema | 2,342 km | High |
-| 23 | [Bare ground read as gravel](#23-bare-ground-becomes-unpaved) | Pipeline | 6,293 km | High |
+| 22 | [Bike route networks](#22-bike-route-networks) | Pipeline, choice | 2,342 km | High |
+| 23 | [Bare ground read as gravel](#23-bare-ground-becomes-unpaved) | Pipeline, choice | 6,293 km | High |
 | 24 | [Hiking difficulty](#24-hiking-difficulty) | Schema | 1,011 km | High |
 | 25 | [Roundabouts](#25-roundabouts) | Schema | 24.6 km after inference | High |
 | 26 | [Lane counts](#26-lane-counts) | Schema | 7,101 km | High |
@@ -117,7 +132,7 @@ high anyway: anyone reading the data as the schema says still gets them.
 | 34 | [Turn lanes](#34-turn-lanes) | Schema | 18,976 roads | High |
 | 35 | [Direction of a numbered route](#35-which-way-a-numbered-route-runs) | Schema | 1,922 km | High |
 | 36 | [Exit numbers](#36-exit-numbers) | Schema | 321 exits; 60 differ | High |
-| 37 | [A road's own number](#37-a-roads-own-number) | Pipeline | Not split out here | High |
+| 37 | [A road's own number](#37-a-roads-own-number) | Pipeline, bug | Not split out here | High |
 | 38 | [Guide signs](#38-guide-signs) | Not checked | 251 + 112 missing | Low |
 
 ## Impossible or illegal routes
@@ -127,7 +142,7 @@ high anyway: anyone reading the data as the schema says still gets them.
 **Wrong:** No ferry in the Massachusetts data has an access rule, so nothing says which ferries take
 cars.
 
-**Lost in:** Pipeline, which only converts access tags for roads. OSM has it, as `motor_vehicle`,
+**Lost in:** Pipeline, bug: it only converts access tags for roads. OSM has it, as `motor_vehicle`,
 `motorcar` and `hgv` on the ferry route. The schema has room for it, since water segments take
 `access_restrictions`.
 
@@ -179,7 +194,7 @@ should also say what a ferry with no rule means.
 `oneway=yes` with `hgv=destination` becomes `denied: backward` followed by `allowed: hgv
 at_destination`.
 
-**Lost in:** Pipeline.
+**Lost in:** Pipeline, bug.
 
 **This build:** A rule with a heading or a size limit outranks a general `allowed`. See
 [findings](findings.md#overture-data).
@@ -214,7 +229,7 @@ reads as trucks-only.
 `highway=secondary` with a leftover `construction=road`, and `construction=minor`, which in OSM
 means works on a road that stays open. Valhalla's OSM build closes only `highway=construction`.
 
-**Lost in:** Pipeline, which reads a `construction` tag on an open road as the road being closed.
+**Lost in:** Pipeline, bug: it reads a `construction` tag on an open road as the road being closed.
 Some of the tags are import leftovers that should go in OSM too (source).
 
 **This build:** Makes the road Valhalla's construction use, which is closed unless
@@ -274,7 +289,7 @@ have an access rule that closes them to everyone.
 An earlier version of this entry also counted relations that have a plain `restriction` too. Overture
 bans those turns at all times, which is what the tags say, so that isn't a gap.
 
-**Lost in:** Pipeline.
+**Lost in:** Pipeline, bug.
 
 **This build:** Follows the data.
 
@@ -312,7 +327,7 @@ in London, and 90 of 93 in São Paulo.
 **Wrong:** `only_straight_on` bans every other turn, including the U-turn back onto the road you
 came from. The conversion lists only the other roads.
 
-**Lost in:** Pipeline. The schema can say it: Massachusetts has 2,780 other U-turn rules.
+**Lost in:** Pipeline, bug. The schema can say it: Massachusetts has 2,780 other U-turn rules.
 
 **This build:** Nothing.
 
@@ -343,7 +358,7 @@ is two-way.
 puts the bans for the end of V on V itself, so they apply to everyone on V, not just to traffic from F.
 That bans legal turns.
 
-**Lost in:** Pipeline.
+**Lost in:** Pipeline, bug.
 
 - **"Only" restrictions through a road:** `V → X` is written where it should be `F → V → X`.
 - **`no_*` restrictions through a road** are nearly all there. A few start or end on the wrong piece of
@@ -421,13 +436,14 @@ same trip one step earlier or later, so nothing is lost.
 
 ### 7. Emergency access roads are open to cars
 
-**Wrong:** OSM's `service=emergency_access` marks a road for emergency vehicles only. The schema has
-no subclass for it and no emergency mode, so it becomes an ordinary service road. Some come out as
-`allowed: as_private` only.
+**Wrong:** OSM's `service=emergency_access` marks a road for emergency vehicles only. It becomes an ordinary
+service road. Some come out as `allowed: as_private` only.
 
-**Lost in:** Schema.
+**Lost in:** Pipeline, bug. The schema has the travel mode `emergency`, so `denied`, then `allowed` for
+`emergency`, can be written today. An earlier version of this entry said there was no such mode. That was wrong.
 
-**This build:** Treats them as ordinary service roads.
+**This build:** Treats them as ordinary service roads. It already reads those two rules as it should, so it needs
+no change once they are there.
 
 **Size:** Massachusetts:
 
@@ -446,8 +462,8 @@ no subclass for it and no emergency mode, so it becomes an ordinary service road
 
 **Fix:**
 
-- Schema: an emergency mode, or a subclass.
-- Pipeline: with either, a `denied` rule for everyone but emergency vehicles.
+- Pipeline: a `denied` rule, then an `allowed` one for `emergency`.
+- Schema: its own docs suggest a status, `as_emergency_responder`, in place of the mode. Ask which one to use.
 
 **Issues:** None.
 
@@ -495,7 +511,7 @@ Valhalla's rule, or its own.
 unless
 tagged otherwise, but only an explicit `oneway` tag is converted.
 
-**Lost in:** Pipeline.
+**Lost in:** Pipeline, choice.
 
 **This build:** Nothing yet. These roundabouts also aren't found by
 [inference](#inferred-roundabouts), because the loop isn't one-way.
@@ -531,7 +547,7 @@ tagged otherwise, but only an explicit `oneway` tag is converted.
 
 **Wrong:** `oneway=yes` becomes `denied: backward` with no mode.
 
-**Lost in:** Pipeline.
+**Lost in:** Pipeline, choice.
 
 **This build:** Lets people on foot walk both ways, unless a rule names them. Like Valhalla, it does keep
 them to one way on paths, footways and steps.
@@ -553,7 +569,7 @@ them to one way on paths, footways and steps.
 **Wrong:** `oneway:bicycle=no` is dropped, so streets that are two-way for bikes are one-way for
 them too.
 
-**Lost in:** Pipeline.
+**Lost in:** Pipeline, bug.
 
 **This build:** Nothing: the data doesn't say.
 
@@ -583,7 +599,7 @@ and ours doesn't. We haven't split these by tag (`oneway:bicycle=no`, `cycleway=
 **Wrong:** `access=private` becomes a single rule, `allowed` when `recognized: as_private`, with
 nothing denying anyone else. Destination, customers, delivery and permit do the same.
 
-**Lost in:** Pipeline. The schema's own examples include the denial.
+**Lost in:** Pipeline, bug. The schema's own examples include the denial.
 
 **This build:** Treats such a road as open only to trips that start or end on it, as Valhalla does
 with OSM.
@@ -607,7 +623,7 @@ with OSM.
 
 **Wrong:** `restriction:hgv`, `restriction:bus` and exceptions such as `except=bicycle` are lost.
 
-**Lost in:** Pipeline. The schema has `when.mode` for this.
+**Lost in:** Pipeline, bug. The schema has `when.mode` for this.
 
 **This build:** Nothing.
 
@@ -672,7 +688,7 @@ hazmat mode, and it limits axle count, not axle load.
 height
 is over 8 ft *and* length is over 24 ft.
 
-**Lost in:** Pipeline.
+**Lost in:** Pipeline, bug.
 
 **This build:** Applies each condition as its own limit. With this, Valhalla's statistics count 179
 edges with a length limit, against 106 before and 193 in OSM's build.
@@ -705,7 +721,7 @@ three kinds set it:
   Castelnau in London, `disused:highway=primary`, is an open residential street now;
 - `disused=yes` or `abandoned=yes`. Here the mapper does say that nobody uses the road.
 
-**Lost in:** Pipeline.
+**Lost in:** Pipeline: a bug for the first kind, a choice for the second. The third is what the mapper wrote.
 
 **This build:** Ignores the flag, so the road is open unless an access rule or another flag closes it. The
 flag was added for roads that are "no longer maintained", not closed ones, and Valhalla's OSM build keeps
@@ -910,9 +926,12 @@ to walk.
 
 ### 22. Bike route networks
 
-**Wrong:** OSM bicycle route relations have nowhere to go.
+**Wrong:** OSM's bicycle route relations are left out. Only road routes are converted.
 
-**Lost in:** Schema.
+**Lost in:** Pipeline, choice. `routes` has a free `network`, `name` and `ref`, so a bike route fits, with a network
+such as `ncn`. A few road routes in the release already have `lcn` there. But `network` is described as a
+"highway system" and nothing says what kind of route it is, so anyone who reads `routes` as road numbers would
+show bike routes too. We had this under Schema before.
 
 **This build:** Nothing.
 
@@ -930,7 +949,8 @@ to walk.
 
 **Routing:** Valhalla's bike routes prefer roads on a signed bike network.
 
-**Fix:** Schema. Bike routes, as road routes are now.
+**Fix:** Pipeline, once it's decided how to tell bike routes from road routes. A field for the kind of route would be
+clearest.
 
 **Issues:** None.
 
@@ -942,7 +962,7 @@ to walk.
 earth and the other a firm, rolled surface. An earlier version of this entry also named `dirt` and
 `earth`. That was wrong: they come out as `dirt`.
 
-**Lost in:** Pipeline.
+**Lost in:** Pipeline, choice.
 
 **This build:** Nothing: the data doesn't say.
 
@@ -1331,7 +1351,7 @@ read the two tags.
 **Wrong:** A road's own number is dropped where no route relation carries it: OSM's `ref` on forest,
 BLM and county roads.
 
-**Lost in:** Pipeline.
+**Lost in:** Pipeline, bug.
 
 **This build:** Nothing. Where a route does carry the number, this build adds the letters from the route's
 network. County roads used to get the state's: county road 7 (`US:MN:Itasca:CSAH`) read "MN 7", and so did
@@ -1397,7 +1417,7 @@ whole segment it is joined into. Other tags go with missing rules in the same wa
 - `oneway=-1` on only some of the ways: 197 of 300. Where all the ways have it: none of 355.
 - `destination:ref=401 East/est`, on ten ramps in Ontario.
 
-**Lost in:** Pipeline.
+**Lost in:** Pipeline, bug.
 
 **This build:** Has nothing to go on, so the road is open both ways to everyone.
 
@@ -1425,7 +1445,7 @@ but not on ours, so one truck trip takes 28% less time here.
 **Wrong:** `access:lanes:both_ways=no` and `access:both_ways=no` say that nobody may drive in the middle
 lane, the one between the two directions. They become `denied` with no condition, which closes the whole road.
 
-**Lost in:** Pipeline.
+**Lost in:** Pipeline, bug.
 
 **This build:** Closes the road, as the rule says. The rule looks the same as one for a closed road.
 
@@ -1465,6 +1485,34 @@ trips across the lower 48, of 720, that take another route for over 5% of the wa
 **Issues:** None.
 
 **Confidence:** High.
+
+## What the schema has
+
+The 20 gaps marked Schema, checked against OvertureMaps/schema main at `84ca8f8` (2026-12-17). For each: what comes
+closest today, and why it doesn't hold the fact.
+
+| # | Fact | Closest in the schema |
+|---|---|---|
+| 8 | People needed for an HOV lane | Travel mode `hov`. No number of people: `when.vehicle` has axles, height, length, weight and width |
+| 14 | Hazardous loads, axle load | `when.vehicle` has `axle_count` and `weight` of the vehicle, not weight per axle. No mode, purpose or status for hazardous loads |
+| 18 | Tolls | Nothing on segments. `infrastructure` has the class `toll_booth`, a point |
+| 19 | Track grade | `road_surface`: seven materials, no quality |
+| 41 | Advisory speed | `speed_limits` has `max_speed`, `min_speed` and `is_max_speed_variable`, all legal limits |
+| 20 | Painted bike lane | `designated` for `bicycle`. It says nothing of a lane, and access rules have no side |
+| 21 | Walk your bike | `denied` for `bicycle` could say half of it: no riding. Not that you may walk it |
+| 24 | Hiking difficulty | Nothing beyond `class=path` |
+| 25 | Roundabout | Nothing: not in `road_flags` or `subclass` |
+| 26 | Lane count | Nothing. `width_rules` is metres |
+| 27 | Shared or split path | `designated` for `foot` and `bicycle` says both may use it, not whether they are kept apart |
+| 28 | Shoulder | Nothing. `width_rules` counts a shoulder in the total |
+| 29 | Drive-through | `subclass` has `parking_aisle`, `driveway` and `alley` for service roads |
+| 30 | Ferry crossing time | Nothing: water segments have no field of their own, and `speed_limits` is only on roads |
+| 31 | Signals, stops, gates | `infrastructure` has the classes. No link to a connector or segment; the facing only in raw `source_tags` |
+| 32 | Sidewalk, lighting | `subclass=sidewalk` is for a sidewalk with its own line; `street_lamp` is a point |
+| 33 | Elevator | Nothing: no such class in `infrastructure` or on segments |
+| 34 | Turn lanes | `destinations` has the text and symbols of a sign, not the lane |
+| 35 | Direction of a route | Only in words, in the route's `name`. `routes` can't be limited to a heading |
+| 36 | Exit number | `destinations` labels could hold it as type `unknown`, which doesn't say it's an exit. Else only `source_tags` of the junction point |
 
 ## Not compared yet
 
