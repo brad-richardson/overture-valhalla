@@ -466,9 +466,9 @@ def _route_number(ref: str, network: list[str]) -> str:
     if m := HAS_LETTERS.match(ref):  # some refs already say CR 10, or Cr 10
         return m[0].upper() + ref[m.end() :]
     # Michigan's are mostly bare in OSM, as are lettered ones in Illinois (A15) and South Carolina
-    # (S-46-159). Refs with a word in them, such as Old 50, are left as they are.
+    # (S-46-159).
     bare = state == "MI" or (state in ("IL", "SC") and not ref[:1].isdigit())
-    if not county or bare or re.search("[a-z]{2}", ref):
+    if not county or bare:
         return ref
     return " ".join([COUNTY_LETTERS.get(state, "CR"), ref, *(n for n in rest if n in BANNERS)])
 

@@ -440,7 +440,7 @@ def test_names(project):
      ("US:WI:Dane", "Z", "CTH Z"), ("US:LA:Natchitoches", "439", "PR 439"),
      # Where the letters aren't clear, the number stands alone.
      ("US:MI:CR", "F97", "F97"), ("US:MI:Delta", "535", "535"), ("US:IL:McHenry", "A15", "A15"), ("US:SC:York", "S-46-159", "S-46-159"),
-     ("US:FL:CR", "Old 50", "Old 50"), ("US:OH:GAL:Green", "21", "21")],
+     ("US:FL:CR", "Old 50", "CR Old 50"), ("US:OH:GAL:Green", "21", "21")],
 )  # fmt: skip
 def test_route_numbers(project, network, ref, expected):
     routes = [{"network": network, "ref": ref, "between": None}]
