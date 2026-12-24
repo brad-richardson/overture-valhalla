@@ -82,6 +82,39 @@ the direction a signal faces. That is only in `source_tags` now.
 The join through `sources` could supply what Overture has no field for. Of the Massachusetts roads for
 cars, OSM has a lane count for 83%, bike lanes for 7%, turn lanes for 1.8%, and marks 0.5% as roundabouts.
 
+## Turns at stop signs and signals
+
+Valhalla makes some turns less attractive where the driver has to stop: those across oncoming traffic onto
+another class of road, and from ramp to ramp. Up to 3.9.3 it looks for the sign at the far end of the road the
+driver arrives on, so it mostly counts signs that they don't meet. `SIGNS=1 docker compose up -d` corrects those
+turns after the build, with `docker/signs.cc`. It is off by default.
+
+It looks at the end of the road the driver arrives on. If there is no sign, it looks further back, because a
+crosswalk cuts the road in pieces and the sign then sits on the piece before. It goes back up to 30 m, and never
+past a node where another road for cars joins. Nothing else in the tiles changes.
+
+We checked every such turn against OSM's own nodes, on tiles built from Overture 2026-11-18.0:
+
+| Turns where the driver meets a sign | Turns | Right without it | Right with it |
+|---|--:|--:|--:|
+| Boston | 3,734 | 6% | 95% |
+| London | 2,686 | 20% | 91% |
+| Massachusetts | 32,457 | 10% | 96% |
+
+Of the turns without a sign, 99.9% or more are right with it, and 98.5% to 99.3% without. Left out:
+1% to 2% of the turns, which we could not match to OSM, and up to 1% where OSM doesn't make clear who a sign is for.
+
+**Routes:** of 21,968 car trips in the three areas, 1,217 (5.5%) take another way. No trip lost its route. In 95%
+the new way costs no more than the old one when every sign in OSM is counted. Whether the new ways are better in
+the real world we can't say: we have no travel times for them.
+
+**What it still gets wrong:**
+
+- A signal on the cut itself counts for both directions, because tiles don't keep which way it faces.
+- Tiles don't say where on a road a sign is, so one far back on the piece before a crosswalk counts too.
+- Where one piece has two signs, Valhalla keeps only one.
+- Signs more than 30 m behind a cut are missed. Looking further finds a few more and adds more wrong ones.
+
 ## Compared with OSM
 
 `checks/osm.py` makes the same trips here and on Valhalla's own build from OSM, and lists the ways

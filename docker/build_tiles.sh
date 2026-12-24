@@ -29,3 +29,8 @@ valhalla_build_config --mjolnir-tile-dir /tiles/graph --mjolnir-tile-extract '' 
   --mjolnir-concurrency "${THREADS:-$(nproc)}" > /tiles/valhalla.json
 overture-valhalla-writer /load /tiles/graph
 valhalla_build_tiles -c /tiles/valhalla.json -s constructedges -e cleanup
+
+# Off unless asked for: count stop signs and signals in the turns of the drivers who meet them.
+if [ "${SIGNS:-0}" = 1 ]; then
+  overture-valhalla-signs /tiles/valhalla.json "${THREADS:-$(nproc)}"
+fi

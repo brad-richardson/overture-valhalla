@@ -7,6 +7,7 @@ services:
     image: overture-valhalla-builder:${VALHALLA_VERSION:-3.9.3}
     environment:
       TIMEZONES: "${TIMEZONES:-1}"   # 0 ignores rules for certain times of day
+      SIGNS: "${SIGNS:-0}"           # 1 corrects turns at stop signs and signals (docs/findings.md)
       THREADS: "${THREADS:-}"        # default: all cores. Fewer threads need less memory.
     volumes:
       - ${LOAD:-./build}:/load:ro
