@@ -6,7 +6,8 @@ from pathlib import Path
 from .loader import SchemaError, build
 from .lookup import ValhallaError, geojson, http, route
 
-# The background map comes from OpenFreeMap, which needs no key. Nothing is sent anywhere else.
+# The background map comes from OpenFreeMap, which needs no key. Nothing is sent anywhere else. The map
+# brings its own credit. We add the route's, and `compact: false` keeps it visible on small screens.
 PAGE = """<!DOCTYPE html>
 <html lang="en">
 <meta charset="utf-8">
@@ -23,7 +24,9 @@ for (const f of route.features)
   for (const p of f.geometry.type === "Point" ? [f.geometry.coordinates] : f.geometry.coordinates)
     bounds.extend(p);
 const map = new maplibregl.Map({container: "map", bounds, fitBoundsOptions: {padding: 60},
-  style: "https://tiles.openfreemap.org/styles/positron"});
+  style: "https://tiles.openfreemap.org/styles/positron", attributionControl: {compact: false,
+    customAttribution: `Route: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap
+      contributors</a>, <a href="https://overturemaps.org">Overture Maps Foundation</a>`}});
 map.addControl(new maplibregl.NavigationControl());
 map.on("load", () => {
   map.addSource("route", {type: "geojson", data: route});
