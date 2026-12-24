@@ -447,6 +447,14 @@ path = "divisions.parquet"
     ]  # fmt: skip
     # Each edge keeps to the side of the country it starts in.
     assert [e["drive_on_right"] for e in reply["edges"]] == [True, True, False]
+    # The tiles were built with borders and time zones, and the license file among them says so.
+    text = subprocess.run(
+        ["docker", "run", "--rm", "-v", f"{travel.volume}:/tiles:ro", "--entrypoint", "cat", STOCK,
+         "/tiles/graph/LICENSE.txt"],
+        check=True, capture_output=True, text=True,
+    ).stdout  # fmt: skip
+    assert "OpenStreetMap contributors, Overture Maps Foundation" in text
+    assert "geoBoundaries" in text and "timezone-boundary-builder" in text
 
 
 def test_weights_in_the_us_are_right_after_valhalla_reads_them_as_short_tons(tiles, tmp_path):

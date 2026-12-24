@@ -55,7 +55,8 @@ FROM (SELECT unnest(sources) AS s FROM 'data/lu/segments.parquet')
 GROUP BY ALL;
 ```
 
-**Your own data** keeps its own license. Check that it allows what you plan, above all if you share the tiles (below).
+**Your own data** keeps its own license, which the build doesn't know. Check that it allows what you plan, above all
+if you share the tiles (below).
 
 ## What the ODbL asks
 
@@ -73,7 +74,8 @@ finished tiles as one. Then you must:
   distribute over the internet (4.6).
 
 The OSMF asks for the credit and the license link "in a location (such as a relevant directory) where users would be
-likely to look for it, such as a readme file". The build doesn't write such a file yet, so add one next to the tiles.
+likely to look for it, such as a readme file". The build writes one, `LICENSE.txt`, in the tile folder. Keep it with
+the tiles, and add the license of any data of your own.
 
 **If you show routes to others**, on a site, in an app or through an API. The OSMF's Attribution Guidelines say:
 

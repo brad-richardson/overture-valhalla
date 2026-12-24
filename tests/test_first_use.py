@@ -2,7 +2,9 @@
 
 import io
 import json
+import subprocess
 import urllib.error
+from pathlib import Path
 
 import pytest
 
@@ -49,3 +51,20 @@ def test_the_map_has_the_route_and_no_way_out_of_the_script(monkeypatch, tmp_pat
     assert turn["geometry"]["coordinates"] == (2.00001, 1.00001)
     text = page.read_text()
     assert "Onto \\u003c/script> Street" in text and "ROUTE" not in text
+    # The credit is always in view, with a link to the license of the data.
+    credit = text.split("customAttribution")[1].split("`")[1]
+    assert 'href="https://www.openstreetmap.org/copyright">OpenStreetMap' in credit
+    assert "Overture Maps Foundation" in credit and "compact: false" in text
+
+
+@pytest.mark.parametrize("admin", ["", "/tiles/admin.sqlite"])
+@pytest.mark.parametrize("zones", ["", "/tiles/timezones.sqlite"])
+def test_the_license_file_names_only_the_sources_that_were_used(admin, zones):
+    script = Path(__file__).parent.parent / "docker/write_license.sh"
+    text = subprocess.run(["bash", script, admin, zones], check=True, capture_output=True, text=True).stdout  # fmt: skip
+    assert "(c) OpenStreetMap contributors, Overture Maps Foundation" in text
+    assert "https://opendatacommons.org/licenses/odbl/1-0/" in text
+    assert "https://www.openstreetmap.org/copyright" in text
+    assert "has its own license" in text
+    assert ("geoBoundaries" in text and "CC BY 4.0" in text) == bool(admin)
+    assert ("timezone-boundary-builder" in text) == bool(zones)

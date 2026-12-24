@@ -34,3 +34,6 @@ valhalla_build_tiles -c /tiles/valhalla.json -s constructedges -e cleanup
 if [ "${SIGNS:-0}" = 1 ]; then
   overture-valhalla-signs /tiles/valhalla.json "${THREADS:-$(nproc)}"
 fi
+
+# In the tile folder itself, so that it goes along when someone copies the tiles.
+write_license.sh "$admin" "$zones" > /tiles/graph/LICENSE.txt
