@@ -1,15 +1,24 @@
 # overture-valhalla (prototype)
 
-Build routing tiles for an **unmodified** [Valhalla](https://github.com/valhalla/valhalla) from data
-that follows the [Overture schema](https://docs.overturemaps.org/schema/). There is no OSM file or
-OSM-format conversion involved, and routes can be traced back to Overture segment ids.
+Build routing tiles for an **unmodified** [Valhalla](https://github.com/valhalla/valhalla) from
+[Overture Maps](https://overturemaps.org) data, or from your own data in the
+[Overture schema](https://docs.overturemaps.org/schema/). Valhalla is an open-source routing engine. It normally
+builds its road network from OpenStreetMap (OSM) files. Here there is no OSM file and no conversion to an OSM format,
+and every route can be traced back to the Overture segments it uses.
 
-It covers car, truck, bus, bicycle and walking routes, and every field of the Overture segment type
-that Valhalla has a counterpart for: access rules, size and time limits, turn restrictions, speeds,
-names, route numbers, signs, levels and ferries. Traffic signals, stop signs, gates and exit numbers come
-from Overture's `infrastructure` points. [Schema coverage](docs/coverage.md) lists them all.
+This is a prototype that you run yourself. It comes without support or any promise about its results.
 
-[What works and what doesn't yet](docs/what-works.md) says in plain words what to expect.
+## What works today
+
+- **Routes** for cars, trucks, buses, bikes and people on foot, with directions, in any country or box you choose.
+- **Rules from the data:** who may use a road, one-way streets, turn bans, truck size and weight limits, speed
+  limits, and closures at certain times.
+- **Points from the data:** traffic signals, stop signs, gates and exit numbers.
+- **Your own roads or changes**, such as a closure, on top of Overture's. [How](docs/input.md)
+- **Valhalla 3.9.0 to 3.9.3.** Other versions are refused.
+
+The largest area we built is the lower 48 US states. [What works and what doesn't yet](docs/what-works.md) has
+the details, and [schema coverage](docs/coverage.md) lists every field.
 
 ## Try it
 
@@ -71,6 +80,26 @@ has, so delete `data/lu` and run it again to get a newer release.
 
 To remove everything, run `docker compose down -v` and delete the folder.
 
+For a country as large as Germany, see [large areas](docs/large-areas.md) first.
+
+## How it compares with Valhalla on OSM
+
+We made the same 400 random trips in each area on both builds. "Same" means the time is within 10% or a minute, and the
+length within 10% or half a kilometer. It doesn't mean that the route is right, or that every street was checked.
+
+| | Car, of 200 | Truck, of 60 | Walking, of 70 | Bike, of 70 | All |
+|---|---|---|---|---|---|
+| Massachusetts | 194 | 57 | 68 | 67 | 97% |
+| São Paulo | 194 | 57 | 69 | 63 | 96% |
+| Boston | 194 | 56 | 69 | 59 | 95% |
+| Nairobi | 186 | 52 | 70 | 68 | 94% |
+| London | 188 | 55 | 70 | 60 | 93% |
+| Zurich | 185 | 54 | 67 | 54 | 90% |
+| Luxembourg | 173 | 49 | 68 | 57 | 87% |
+
+Long trips differ more. By a stricter count, 204 of 720 trips across the lower 48 states differ by over 5% in time or
+length. For 707 of the 720, the time is within 10%. [More on both](docs/what-works.md#how-often-the-route-is-the-same).
+
 ### Compare with OSM
 
 This makes 400 trips in Luxembourg on Overture's data and on Valhalla's own build from OSM, and lists those that
@@ -84,91 +113,20 @@ uv run python checks/osm.py luxembourg                   # about 1 minute; repor
 
 [checks/osm.py](checks/osm.py) says how to do the same for the other cities.
 
-### A large area
+## Known limits
 
-The commands are the same. What it took on a 20-core, 62 GB machine shared with other work:
+- **Detours around open motorways** that the data marks as under construction. This is the main cause of the
+  differences on long trips.
+- **No car ferries by default**, because Overture doesn't say which ferries take cars. A setting opens all of them.
+- **Bikes do worst:** Overture has no field for painted bike lanes and says too little about surfaces.
+- **"Avoid tolls" does nothing,** and there is no lane guidance.
+- **No updates and no live traffic.** Each new Overture release needs a new build.
+- **Turns at stop signs and signals:** Valhalla mostly counts signs that the driver doesn't meet. `SIGNS=1` corrects
+  that and is off by default. We haven't shown that it gives better routes on real roads.
+  [Details](docs/findings.md#turns-at-stop-signs-and-signals)
+- **Not tried:** ARM machines and a build of the whole world.
 
-| | Luxembourg | Massachusetts | Germany | Lower 48 states |
-|---|---|---|---|---|
-| Road segments | 0.26 million | 1.87 million | 17.6 million | 61.9 million |
-| Cores used | 4 | 20 | 4 | 4 |
-| Download | 0.1 GB, 20 s | 0.5 GB | 4.6 GB, 1 min | 17.5 GB, 5 min |
-| `build`: time and memory | 11 s, 1 GB | 16 s, 9 GB | 25 min, 13 GB | 48 min, 15 GB |
-| `build` folder | 0.1 GB | 2 GB | 8 GB | 33 GB |
-| Tiles: time and memory | 10 s¹, 0.4 GB | 46 s, 4 GB | 21 min, up to 18 GB² | 1 h 45 min, up to 18 GB² |
-| Finished tiles | 0.1 GB | 0.65 GB | 5.9 GB | 21 GB |
-
-¹ With time zones, but without compiling the writer and downloading Valhalla's image, which happen once.<br>
-² The limit we set. We didn't measure how much of it was needed.
-
-"Lower 48" is a box that takes in southern Canada and northern Mexico, and Germany includes 30 km around it. While
-tiles are being built, Valhalla's working files take a few times the space of the finished tiles. On
-8 cores the lower 48 took 25 minutes and 1 h 13 min.
-
-To use less memory, run `THREADS=4 docker compose up -d`, and put `setup = ["SET memory_limit = '8GB'"]` at the top of the
-config for `build`. [Findings](docs/findings.md#scale) has more.
-
-## Input
-
-Column types and allowed values come from Overture's own
-[pydantic models](https://github.com/OvertureMaps/schema), and every source is checked against them
-before anything is written. Segments need `id`, `class`, `geometry` and `connectors`. Every other column
-is optional, and [schema.py](src/overture_valhalla/schema.py) lists what is used. As in Overture,
-segments join only where both list the same connector id. Lines that merely cross do not join, because
-one may be a bridge.
-
-The config lists one or more sources, each a GeoParquet `path` or a DuckDB `query`. They apply in order:
-
-| `type` | What it has | If an id is already there |
-|---|---|---|
-| `segment` (default) | whole segments | replaces the segment |
-| `overlay` | `id` and any columns except `geometry`, `connectors` and `subtype` | changes only those columns |
-| `infrastructure` | points: `class`, `geometry` and preferably `source_tags` | replaces the point on the same spot |
-| `division_area` | countries and states: `division_id`, `subtype`, `country`, `geometry`, and `region` for states | replaces the area |
-| `division` | `id` and `norms`, for the side traffic keeps to | replaces the division |
-
-In an overlay, an empty value leaves the segment as it is, and an empty list clears the column.
-
-Countries and states from Overture's divisions theme become Valhalla's admin database, which
-Valhalla's own build makes from OSM boundaries. Every road then has its country and state codes, and
-traffic keeps to the side its country's `division` gives. Valhalla also uses the country for a few
-naming rules. It charges for crossing a border only at a border control point, not where areas meet. `driving_side` is used where
-divisions don't say. Only areas around the roads are kept. Valhalla's
-per-country defaults for who may use which roads are left out, since access comes from the data.
-
-If your columns have other names or another form, say how to get ours with `columns`. Each is the name of
-a column or a DuckDB expression:
-
-```toml
-[[source]]
-name = "my-roads"
-path = "roads.parquet"
-columns = { id = "road_no", class = "lower(road_type)", names = "{'primary': street}" }
-make_connectors = true
-
-[[source]]
-name = "closures"
-type = "overlay"
-path = "closures.parquet"    # id and access_restrictions
-```
-
-Roads without `connectors` can have them made with `make_connectors = true`. Each segment gets one at
-both ends and wherever it shares a vertex with another segment of the same source, to 7 decimal places.
-Lines that cross without a shared vertex stay apart, because one may be a bridge. Where a point lands on
-a connector of an earlier source, that connector is used, so your roads join the Overture network
-there. The summary counts points that touch an earlier road between its connectors, which do not join.
-A made connector's id is the source's name, `@` and its position, such as `my-roads@-71.0589000,42.3601000`,
-which is what turn restrictions in that source must use.
-
-Tried on Boston without Overture's connectors, this made 219,791 where Overture has 225,015, and 399 of
-400 trips came out the same. The other lost turn restrictions that named Overture's connector ids.
-
-| Setting | |
-|---|---|
-| `driving_side` | `"right"` or `"left"`. Required. With divisions, used only where they don't say. |
-| `cars_on_ferries` | Default `false`, because Overture does not say which ferries take cars. |
-| `alternate_names` | Default `false`, as in Valhalla. |
-| `infer_roundabouts` | Default `true`. The schema has no way to mark a roundabout, so the build finds them from the shape of the roads. See [gaps](docs/gaps.md#inferred-roundabouts). |
+[What doesn't work yet](docs/what-works.md#what-doesnt-work-yet) has the full table, with what helps.
 
 ## How it works
 
@@ -184,26 +142,24 @@ look at OSM again. We write those intermediate files and let Valhalla do everyth
 
 Anything left out is counted in the build output and listed by id in `build/skipped.parquet`.
 
-## Release check
+## More
 
-`uv run python checks/release.py` makes 2,000 fixed trips in five cities on the two newest Overture
-releases. It reports trips that broke, got slower or took another way, and what changed on the roads
-they use: closed, removed, no longer joined, a new speed limit and so on. It needs Docker and takes
-about 10 minutes. [GitHub runs it](.github/workflows/release-check.yml) each month, and the run fails
-if a release breaks more than 2% of a city's trips by one mode, or slows more than 5%.
-[Findings](docs/findings.md#release-check) has the first results.
+- [Input](docs/input.md): the config, your own data, and all settings
+- [Large areas](docs/large-areas.md): time, memory and disk
+- [Findings](docs/findings.md): what we learned about the data and Valhalla
+- [Gaps](docs/gaps.md): what Overture data can't tell a router, and what this build does about each
+- [Release check](docs/findings.md#release-check): 2,000 fixed trips on the two newest Overture releases, each month
+- [Roadmap](docs/roadmap.md)
 
-## Results
+## License
 
-Of 400 trips across Massachusetts by car, truck, bike and on foot (Overture 2026-11-18.0), 386 take the same route
-in about the same time as on a Valhalla built from OSM. This suggests the transform loses little. It does not say
-which data is better. [What works and what doesn't yet](docs/what-works.md) has the other areas.
-[Findings](docs/findings.md) has the other modes, larger areas, and what we learned about the data.
-[Gaps](docs/gaps.md) lists what Overture data can't tell a router, and what this build does about each.
+The code is under the [MIT license](LICENSE), and so is Valhalla. **The data is not.** Overture publishes its roads,
+borders and signals under the Open Database License (ODbL). Most of it comes from OpenStreetMap. If others use your
+routes, credit OpenStreetMap. If you share tiles, more conditions apply.
+[Licenses and attribution](docs/licenses.md) has the terms, the credit line and what we couldn't confirm.
 
-## What's next
-
-See the [roadmap](docs/roadmap.md).
+Data in the examples and results here: © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright),
+[Overture Maps Foundation](https://overturemaps.org).
 
 ## Background
 
