@@ -12,6 +12,7 @@ For anyone deciding whether to use this. Unless it says otherwise, figures are f
   under construction.
 - **Bikes do worst**, because Overture has no field for painted bike lanes and gives too little about surfaces.
 - It is a prototype. Someone has to run it, and nobody offers support.
+- **If you publish routes or tiles,** the data's license asks for a credit and more: [licenses](licenses.md).
 
 ## How often the route is the same
 
@@ -55,7 +56,7 @@ In travel time the two are closer than that: across the lower 48, 707 of the 720
 | **Speeds** | Limits, also for trucks and for times of day |
 | **Directions** | Street names, route numbers, signs and exit numbers, countries and states |
 | **Signals, stop signs and gates** | From Overture's points |
-| **Your own data** | New roads, or changes to Overture's, such as a closure. [How](../README.md#input) |
+| **Your own data** | New roads, or changes to Overture's, such as a closure. [How](input.md) |
 | **Any country or box** | One script fetches it. The largest we built is the lower 48 states |
 
 ## What doesn't work yet
@@ -82,7 +83,7 @@ Most of these are missing or wrong in the data, so any router that reads Overtur
 - **Try your own area first.** Make a few trips you know, and use
   [the comparison](../README.md#compare-with-osm) where we have trips.
 - **Machine:** a small country runs on a laptop. For Germany plan on 4 cores, 18 GB of memory and an hour, and for the lower
-  48 states on three hours and 100 GB of disk. [What it took](../README.md#a-large-area).
+  48 states on three hours and 100 GB of disk. [What it took](large-areas.md).
 - **New data:** each new release means a new build. There are no updates in between, and no live traffic.
 - **Valhalla's version matters.** Releases 3.9.0 to 3.9.3 work. Others are refused, because we write files whose
   layout can change with each release.
