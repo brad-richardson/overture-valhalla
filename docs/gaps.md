@@ -1253,7 +1253,8 @@ Signals also make a few kinds of turn less attractive, such as one across oncomi
 class of road. So where a signal is missed, times are too short and some turns look easier than they are.
 A stop sign should count in those turns too, but Valhalla looks at the sign at the far end of the road
 you arrive on, not the one at the junction. We saw both on a small made-up junction. So a missed stop
-sign hardly changes routes.
+sign hardly changes routes. `SIGNS=1` corrects that: see
+[findings](findings.md#turns-at-stop-signs-and-signals).
 
 **Fix:** Schema. A link from the point to its connector, and which way it faces.
 
