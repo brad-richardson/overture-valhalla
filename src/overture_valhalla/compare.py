@@ -24,7 +24,7 @@ from typing import NamedTuple
 import duckdb
 
 from .loader import cores
-from .lookup import Call, NoRoute, ValhallaError, http, ways
+from .lookup import Call, NoRoute, ValhallaError, http, map_id, ways
 from .rules import BIKE, BUS, CAR, FOOT, TRUCK
 
 VERSION = os.environ.get("VALHALLA_VERSION", "3.9.3")
@@ -137,8 +137,12 @@ def _service(name: str, make: list[str]) -> Iterator[Call]:
             subprocess.run(["docker", *what], check=False, capture_output=True)
 
 
-def trace_trips(call: Call, trips: list[Trip]) -> dict[str, Made | None]:
+def trace_trips(
+    call: Call, trips: list[Trip], way_map: Path | None = None
+) -> dict[str, Made | None]:
     """Route once per trip. Keep the original geometry separate from the traced way IDs."""
+
+    build_id = map_id(way_map) if way_map else None
 
     def one(trip: Trip):
         body = {"locations": [{"lon": x, "lat": y} for x, y in (trip.start, trip.end)],
@@ -149,7 +153,12 @@ def trace_trips(call: Call, trips: list[Trip]) -> dict[str, Made | None]:
             return None
         summary = found["trip"]["summary"]
         shapes = tuple(leg["shape"] for leg in found["trip"]["legs"])
-        return Made(summary["time"], summary["length"], tuple(ways(call, found, trip.mode)), shapes)
+        return Made(
+            summary["time"],
+            summary["length"],
+            tuple(ways(call, found, trip.mode, build_id=build_id)),
+            shapes,
+        )
 
     with ThreadPoolExecutor(cores()) as pool:
         return dict(zip((t.id for t in trips), pool.map(one, trips)))
@@ -157,7 +166,7 @@ def trace_trips(call: Call, trips: list[Trip]) -> dict[str, Made | None]:
 
 def travel(call: Call, way_map: Path, trips: list[Trip]) -> dict[str, Made | None]:
     """Look up all the trips in one pass over the way map."""
-    made = trace_trips(call, trips)
+    made = trace_trips(call, trips, way_map)
     wanted = {w for m in made.values() if m for w in m.segments}
     if not wanted:
         return made

@@ -66,7 +66,24 @@ def http(url: str) -> Call:
     return call
 
 
-def ways(call: Call, route: dict, costing: str = "auto") -> list[int]:
+def map_id(way_map: Path) -> int:
+    """Read only the file metadata. The map may be large and can be copied on its own."""
+    try:
+        rows = duckdb.execute(
+            "SELECT value FROM parquet_kv_metadata(?) WHERE key = 'ov_build_id'", [str(way_map)]
+        ).fetchall()
+        if len(rows) == 1:
+            return int(rows[0][0])
+    except (duckdb.Error, ValueError, TypeError) as exc:
+        raise ValhallaError(f"Cannot read the build ID in {way_map}: {exc}") from exc
+    raise ValhallaError(
+        f"No build ID in {way_map}. Rebuild the inputs and tiles or use --no-segments."
+    )
+
+
+def ways(
+    call: Call, route: dict, costing: str = "auto", *, build_id: int | None = None
+) -> list[int]:
     """The way ids a /route response travels, in order."""
     way_ids: list[int] = []
     for leg in route["trip"]["legs"]:
@@ -77,9 +94,19 @@ def ways(call: Call, route: dict, costing: str = "auto") -> list[int]:
                     "shape": [{"lon": x, "lat": y} for x, y in piece],
                     "costing": costing,
                     "shape_match": "walk_or_snap",
-                    "filters": {"attributes": ["edge.way_id"], "action": "include"},
+                    "filters": {
+                        "attributes": ["edge.way_id", "osm_changeset"],
+                        "action": "include",
+                    },
                 },
             )
+            # The stock serializer calls the tile header's dataset_id osm_changeset.
+            # Check every piece, including a route that spans a service restart.
+            if build_id is not None and trace.get("osm_changeset") != build_id:
+                raise ValhallaError(
+                    f"Tile build ID {trace.get('osm_changeset', 'missing')} does not match "
+                    f"way map build ID {build_id}. Use the matching --way-map or --no-segments."
+                )
             for edge in trace["edges"]:
                 # Pieces share an end, so the way there may come twice.
                 if not way_ids or way_ids[-1] != edge["way_id"]:
@@ -137,7 +164,7 @@ def _pieces(points: list[tuple[float, float]]) -> list[list[tuple[float, float]]
 
 def segments(call: Call, way_map: Path, route: dict, costing: str = "auto") -> list[dict]:
     """The segments a /route response travels, in order, with their original ids."""
-    way_ids = ways(call, route, costing)
+    way_ids = ways(call, route, costing, build_id=map_id(way_map))
     if not way_ids:
         return []
     rows = duckdb.execute(
@@ -161,12 +188,15 @@ def segments(call: Call, way_map: Path, route: dict, costing: str = "auto") -> l
     return result
 
 
-def route(call: Call, way_map: Path, points: list[tuple[float, float]], costing: str = "auto",
+def route(call: Call, way_map: Path | None, points: list[tuple[float, float]], costing: str = "auto",
           **request) -> dict:  # fmt: skip
     """Travel through (lon, lat) points. Returns Valhalla's response plus `segments`.
 
+    Pass None for way_map to skip segment attribution and the trace request.
     Anything in `request` is passed to Valhalla, for example costing_options or date_time.
     """
     body = {"locations": [{"lon": x, "lat": y} for x, y in points], "costing": costing, **request}
     response = call("route", body)
+    if way_map is None:
+        return response
     return {**response, "segments": segments(call, way_map, response, costing)}

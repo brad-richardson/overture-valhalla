@@ -153,7 +153,7 @@ def main() -> int:
     folder = built(release, args.city)
     trips = read_trips(HERE / "trips" / f"{args.city}.csv")
     with serve(folder) as call:
-        ours = trace_trips(call, trips)
+        ours = trace_trips(call, trips, folder / "way_map.parquet")
     with serve_osm(pbf) as call:
         theirs = trace_trips(call, trips)
 

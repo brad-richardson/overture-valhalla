@@ -26,6 +26,7 @@ from overture_valhalla.compare import (
     kind,
     read_trips,
     report,
+    serve,
     summary,
     travel,
 )  # fmt: skip
@@ -155,6 +156,9 @@ def test_trips_on_two_builds(builds, image):
     assert (drive.kind, walk.kind) == (SLOWER, WITHIN)
     assert drive.causes[0] == ("west", ("auto closed forward", "auto closed backward"))
     assert drive.old.segments == ("south", "west", "north")
+    # Both builds assign IDs starting at one. A stale map can still contain every requested ID.
+    with serve(old) as call, pytest.raises(lookup.ValhallaError, match="does not match"):
+        travel(call, new / "way_map.parquet", [TRIP])
 
     island = [r for r in block() if r["id"] in ("south", "north")]
     old, new = builds(block(), island)
@@ -236,7 +240,7 @@ def test_comparison_keeps_the_route_shape_and_return_visits(tmp_path):
     with duckdb.connect() as con:
         con.execute(
             """COPY (SELECT * FROM (VALUES (1, 'a'), (2, 'a'), (3, 'b')) AS t(way_id, segment_id))
-               TO ? (FORMAT parquet)""",
+               TO ? (FORMAT parquet, KV_METADATA {ov_build_id: '77'})""",
             [str(mapping)],
         )
     shape = _encode([A, B, C, B, A])
@@ -244,6 +248,6 @@ def test_comparison_keeps_the_route_shape_and_return_visits(tmp_path):
     def call(action, body):
         if action == "route":
             return {"trip": {"summary": {"time": 15, "length": 2}, "legs": [{"shape": shape}]}}
-        return {"edges": [{"way_id": i} for i in (1, 2, 3, 2, 1)]}
+        return {"osm_changeset": 77, "edges": [{"way_id": i} for i in (1, 2, 3, 2, 1)]}
 
     assert travel(call, mapping, [TRIP])[TRIP.id] == Made(15, 2, ("a", "b", "a"), (shape,))
