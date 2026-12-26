@@ -1,0 +1,184 @@
+"""Compare local configurations and write the same reports as the monthly release check."""
+
+import csv
+import json
+import math
+import sys
+import tomllib
+from pathlib import Path
+
+import duckdb
+
+from .compare import (
+    KM,
+    SECONDS,
+    SHARE,
+    VERSION,
+    Change,
+    Made,
+    alarms,
+    build_image,
+    compare,
+    distance_changed,
+    read_trips,
+    report,
+    summary,
+)
+from .loader import SchemaError, build
+from .lookup import _decode
+
+
+def metadata(folder: Path) -> dict:
+    """Include source hashes but leave the long list of intermediate files in the manifest."""
+    data = json.loads((folder / "manifest.json").read_text())
+    return {k: v for k, v in data.items() if k != "files"}
+
+
+def _meters(a, b):
+    x, y = map(math.radians, a)
+    lon, lat = map(math.radians, b)
+    h = math.sin((lat - y) / 2) ** 2 + math.cos(y) * math.cos(lat) * math.sin((lon - x) / 2) ** 2
+    return round(12742000 * math.asin(math.sqrt(min(1, h))), 1)
+
+
+def _route(made: Made | None, trip):
+    if not made:
+        return None
+    line = [p for shape in made.shapes for p in _decode(shape)]
+    return {
+        "seconds": made.seconds,
+        "km": made.km,
+        "segments": made.segments,
+        "start": line[0],
+        "end": line[-1],
+        "start_offset_m": _meters(trip.start, line[0]),
+        "end_offset_m": _meters(trip.end, line[-1]),
+    }
+
+
+def result(c: Change) -> dict:
+    both = c.old is not None and c.new is not None
+    return {
+        **c.trip._asdict(),
+        "kind": c.kind,
+        "distance_changed": distance_changed(c.old, c.new) if both else None,
+        "shape_changed": c.old.shapes != c.new.shapes if both else None,
+        "before": _route(c.old, c.trip),
+        "after": _route(c.new, c.trip),
+        "observations": [{"segment": key, "changes": words} for key, words in c.causes],
+    }
+
+
+def _table(data: dict) -> dict:
+    rows = {
+        "Build ID": data["build_id"],
+        "Config": data["config_sha256"][:12],
+        "Python source": data["python_source_sha256"][:12],
+    }
+    rows.update(data["versions"])
+    rows.update(data["options"])
+    for i, source in enumerate(data["sources"], 1):
+        rows[f"Source {i}"] = (
+            f"{source['name']} ({source['type']}) " + source.get("sha256", "no hash")[:12]
+        )
+    for key, label in (
+        ("segments_by_source", "Segments"),
+        ("skipped_by_reason", "Skipped"),
+        ("counts", "Count"),
+    ):
+        rows.update({f"{label} · {name}": n for name, n in data["coverage"][key].items()})
+    return rows
+
+
+def _cell(value):
+    return str(value).replace("|", "&#124;").replace("\n", " ")
+
+
+def _provenance(area: str, pair: tuple[dict, dict]) -> list[str]:
+    left, right = map(_table, pair)
+    rows = ["", f"### {area}", "", "| Build detail | Before | After |", "|---|---|---|"]
+    for key in left | right:
+        if key != "Build ID" and left.get(key) == right.get(key):
+            continue
+        rows.append(
+            f"| {_cell(key)} | {_cell(left.get(key, '—'))} | {_cell(right.get(key, '—'))} |"
+        )
+    return rows
+
+
+def save(
+    folder: Path,
+    results: dict[str, list[Change]],
+    builds: dict[str, tuple[dict, dict]],
+    old="before",
+    new="after",
+    *,
+    title=None,
+) -> str:
+    """Save every observation in JSON. Keep the Markdown short for the CI job summary."""
+    text = report(old, new, results, title=title)
+    data = {
+        "format": 1,
+        "baseline": old,
+        "candidate": new,
+        "valhalla": VERSION,
+        "thresholds": {"share": SHARE, "seconds": SECONDS, "km": KM},
+        "alarms": alarms(results),
+        "areas": {},
+    }
+    lines = [
+        text,
+        "## Builds",
+        "",
+        (
+            f"Valhalla {VERSION}. Each table shows the two build IDs and only the fields that differ. "
+            "Hashes show the first 12 characters. The JSON report includes the full values."
+        ),
+    ]
+    for area, changes in results.items():
+        before, after = builds[area]
+        data["areas"][area] = {
+            "before": before,
+            "after": after,
+            "timezones": any(c.trip.depart for c in changes),
+            "summary": summary(changes),
+            "trips": [result(c) for c in changes],
+        }
+        lines.extend(_provenance(area, (before, after)))
+    text = "\n".join(lines) + "\n"
+    (folder / "report.json").write_text(
+        json.dumps(data, indent=2, allow_nan=False) + "\n", encoding="utf-8"
+    )
+    (folder / "report.md").write_text(text, encoding="utf-8")
+    return text
+
+
+def run(args) -> int:
+    try:
+        trips = read_trips(args.trips)
+        if args.trip is not None:
+            trips = [t for t in trips if t.id == args.trip]
+            if not trips:
+                raise SchemaError(f"unknown trip ID {args.trip!r}")
+        if args.out.exists():
+            raise SchemaError(f"{args.out} already exists. Choose a new directory with --out.")
+        build_image()
+        args.out.mkdir(parents=True)
+        a, b = args.out / "before", args.out / "after"
+        for config, folder in ((args.before, a), (args.after, b)):
+            print(f"Building {folder.name}...", file=sys.stderr, flush=True)
+            build(config, folder)
+        changes = compare(a, b, trips)
+    except (UnicodeError, csv.Error, tomllib.TOMLDecodeError, duckdb.Error) as exc:
+        raise SchemaError(str(exc)) from exc
+    results = {"local": changes}
+    save(
+        args.out, results, {"local": (metadata(a), metadata(b))}, title="# Local routing comparison"
+    )
+    print(
+        f"Compared {len(changes)} trips. Reports in {args.out}/report.md and {args.out}/report.json"
+    )
+    found = alarms(results)
+    for alarm in found:
+        print(f"needs a look: {alarm}", file=sys.stderr)
+    return int(bool(found) and not args.report_only)
