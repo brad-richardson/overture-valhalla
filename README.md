@@ -41,6 +41,12 @@ Select a road to see how the closure affected each trip. The [demo](docs/closure
 synthetic roads and stock Valhalla. The first run downloads dependencies and builds the tile writer.
 The finished page works offline.
 
+To choose your own points, switch modes and inspect roads on a [local map](docs/explore.md), run
+
+```bash
+uv run overture-valhalla explore build/closure-demo/before build/closure-demo/after
+```
+
 To check the same change in CI, [compare two builds](docs/compare.md) with a CSV of trips.
 The command writes a summary and a JSON report with the route endpoints and segment IDs.
 

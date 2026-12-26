@@ -37,10 +37,9 @@ The [street closure demo](closure-demo.md) now shows four routes on one block. A
 detour while a pedestrian still uses the street. Select the street to inspect the rule that changed.
 
 - Publish a prebuilt tile writer to shorten the first run.
-- Extend the map from `route --map` to let you pick two points, switch travel modes and compare
-  the routes before and after an edit.
-- Select a road to see its original segment ID, the applicable rules and any defaults used in
-  the build. Make it easy to try the same steps on [another area](../README.md#another-area).
+
+The [local route explorer](explore.md) lets you pick two points, switch modes and compare routes
+on your own builds. Select a road to inspect its source, segment ID, speed and access rules.
 
 ## Check a dataset before publishing it
 

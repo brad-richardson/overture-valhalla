@@ -50,6 +50,10 @@ def main() -> int:
     sub = parser.add_subparsers(dest="cmd", required=True)
     d = sub.add_parser("demo", help="compare driving and walking around a street closure")
     d.add_argument("--out", type=Path, default=Path("build/closure-demo"), help="new output folder")
+    e = sub.add_parser("explore", help="pick points and inspect routes on one or two local builds")
+    e.add_argument("before", type=Path, nargs="?", default=Path("build"), help="build folder")
+    e.add_argument("after", type=Path, nargs="?", help="second build folder to compare")
+    e.add_argument("--port", type=int, default=0, help="loopback port (default: automatic)")
     b = sub.add_parser("build", help="validate sources and write tile builder input")
     b.add_argument("config", type=Path)
     b.add_argument("--out", type=Path, default=Path("build"))
@@ -82,6 +86,11 @@ def main() -> int:
     r.add_argument("--map", type=Path, metavar="FILE.html", help="also draw the route on a map")
     args = parser.parse_args()
     try:
+        if args.cmd == "explore":
+            from .explore import run
+
+            run([args.before, args.after] if args.after else [args.before], args.port)
+            return 0
         if args.cmd == "compare":
             from .validation import run
 
