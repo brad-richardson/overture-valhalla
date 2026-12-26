@@ -25,7 +25,7 @@ from .compare import (
     summary,
 )
 from .loader import SchemaError, build
-from .lookup import _decode
+from .lookup import ValhallaError, _decode
 
 
 def metadata(folder: Path) -> dict:
@@ -45,6 +45,8 @@ def _route(made: Made | None, trip):
     if not made:
         return None
     line = [p for shape in made.shapes for p in _decode(shape)]
+    if not line:
+        raise ValhallaError(f"{trip.id}: invalid route geometry")
     return {
         "seconds": made.seconds,
         "km": made.km,
@@ -65,8 +67,36 @@ def result(c: Change) -> dict:
         "shape_changed": c.old.shapes != c.new.shapes if both else None,
         "before": _route(c.old, c.trip),
         "after": _route(c.new, c.trip),
+        "divergence": c.divergence,
+        "line_matches": [{"before": s, "after": u} for s, u in c.matches],
         "observations": [{"segment": key, "changes": words} for key, words in c.causes],
     }
+
+
+def _endpoints(row: dict) -> list[str]:
+    def point(pair):
+        return f"{pair[0]:.6f}, {pair[1]:.6f}"
+
+    lines = [
+        "",
+        f"### Trip {_cell(row['id'])} · {row['mode']}",
+        "",
+        "| Points | Start (lon, lat) | End (lon, lat) |",
+        "|---|---|---|",
+        f"| Requested | {point(row['start'])} | {point(row['end'])} |",
+    ]
+    for stage in ("before", "after"):
+        if route := row[stage]:
+            coords = [
+                f"{point(route[key])} ({route[key + '_offset_m']:.1f} m away)"
+                for key in ("start", "end")
+            ]
+            lines.append(f"| {stage.title()} | {coords[0]} | {coords[1]} |")
+        else:
+            lines.append(f"| {stage.title()} | No route | — |")
+    if row["depart"]:
+        lines += ["", f"Requested departure at the origin · {row['depart']}"]
+    return lines
 
 
 def _table(data: dict) -> dict:
@@ -145,6 +175,9 @@ def save(
             "trips": [result(c) for c in changes],
         }
         lines.extend(_provenance(area, (before, after)))
+        if len(changes) == 1:
+            row = data["areas"][area]["trips"][0]
+            lines.extend(_endpoints(row))
     text = "\n".join(lines) + "\n"
     (folder / "report.json").write_text(
         json.dumps(data, indent=2, allow_nan=False) + "\n", encoding="utf-8"
@@ -175,9 +208,8 @@ def run(args) -> int:
     save(
         args.out, results, {"local": (metadata(a), metadata(b))}, title="# Local routing comparison"
     )
-    print(
-        f"Compared {len(changes)} trips. Reports in {args.out}/report.md and {args.out}/report.json"
-    )
+    total = "1 trip" if len(changes) == 1 else f"{len(changes):,} trips"
+    print(f"Compared {total}. Reports in {args.out}/report.md and {args.out}/report.json")
     found = alarms(results)
     for alarm in found:
         print(f"needs a look: {alarm}", file=sys.stderr)

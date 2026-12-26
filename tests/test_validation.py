@@ -121,3 +121,22 @@ def test_rerun_one_trip(monkeypatch, tmp_path):
     assert cli.main() == 0
     rows = json.loads((out / "report.json").read_text())["areas"]["local"]["trips"]
     assert [r["id"] for r in rows] == ["walk"]
+    text = (out / "report.md").read_text()
+    assert "Compared 1 trip." in text
+    assert "Requested | 10.002000, 1.000000" in text
+    assert "After | No route" in text
+
+
+def test_endpoint_offsets_show_on_a_single_rerun():
+    row = {
+        "id": "commute",
+        "mode": "auto",
+        "depart": "2026-12-04T09:00",
+        "start": [0, 0],
+        "end": [1, 1],
+        "before": None,
+        "after": {"start": [0, 0.001], "end": [1, 1], "start_offset_m": 111.2, "end_offset_m": 0},
+    }
+    details = "\n".join(validation._endpoints(row))
+    assert "0.000000, 0.001000 (111.2 m away)" in details
+    assert "2026-12-04T09:00" in details

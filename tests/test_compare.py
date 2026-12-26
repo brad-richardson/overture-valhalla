@@ -67,7 +67,7 @@ def builds(project, tmp_path):
 
 
 def made(minutes, km=5.0):
-    return Made(minutes * 60, km, (), ("abc",))
+    return Made(minutes * 60, km, (), ("???o}@",))
 
 
 @pytest.mark.parametrize(
@@ -115,8 +115,8 @@ def test_a_lost_join_is_found_though_the_road_itself_is_unchanged(builds):
 def test_a_road_with_a_new_id_on_the_same_line_is_not_a_cause(builds):
     renamed = [r if r["id"] != "west" else {**r, "id": "west-2"} for r in block()]
     old, new = (Build(b) for b in builds(block(), renamed))
-    assert new.on_same_line(old, {"west"}) == {"west"}
-    assert new.on_same_line(old, set()) == set()
+    assert new.matching_lines(old, {"west"}) == {"west": ("west-2",)}
+    assert new.matching_lines(old, set()) == {}
 
 
 def test_report_and_alarms():
@@ -251,3 +251,98 @@ def test_comparison_keeps_the_route_shape_and_return_visits(tmp_path):
         return {"osm_changeset": 77, "edges": [{"way_id": i} for i in (1, 2, 3, 2, 1)]}
 
     assert travel(call, mapping, [TRIP])[TRIP.id] == Made(15, 2, ("a", "b", "a"), (shape,))
+
+
+def test_divergence_preserves_return_visits_and_handles_an_insert():
+    before = made(3)._replace(segments=("s", "w", "s", "n"))
+    after = made(3)._replace(segments=("s", "n"))
+    assert Change(TRIP, before, after).divergence == {"index": 1, "before": ("w", "s"), "after": ()}
+    assert Change(TRIP, after, before).divergence == {"index": 1, "before": (), "after": ("w", "s")}
+    assert Change(TRIP, after, after).divergence is None
+    assert Change(TRIP, before, None).divergence is None
+
+
+def test_split_and_join_even_when_the_new_vertex_is_absent_in_the_original(builds):
+    from overture_valhalla.compare import explain
+    from overture_valhalla.validation import result
+
+    mid = (10.0, 1.01)
+    split = [
+        *block(gone=True),
+        road("low", [A, mid], [("a", 0.0), ("m", 1.0)]),
+        road("high", [D, mid], [("d", 0.0), ("m", 1.0)]),
+    ]
+    old, new = builds(block(), split)
+    before = {"t": made(3)._replace(segments=("south", "west", "north"))}
+    after = {"t": made(3)._replace(segments=("south", "low", "high", "north"))}
+    (change,) = explain(old, new, [TRIP], before, after)
+    assert change.kind == WITHIN
+    assert change.matches == (("west", "high"), ("west", "low"))
+    assert not change.causes
+    assert result(change)["divergence"] == {
+        "index": 1,
+        "before": ("west",),
+        "after": ("low", "high"),
+    }
+    (reverse,) = explain(new, old, [TRIP], after, before)
+    assert reverse.matches == (("high", "west"), ("low", "west"))
+    assert not reverse.causes
+
+
+def test_partial_overlap_or_shared_endpoints_cannot_cover_a_lost_road(builds):
+    old, new = builds(
+        block(),
+        [
+            *block(gone=True),
+            road("short", [A, (10.0, 1.019)], [("a", 0.0), ("m", 1.0)]),
+        ],
+    )
+    assert not Build(new).matching_lines(Build(old), {"west"})
+
+
+def test_changed_rule_survives_a_rename_when_the_detour_avoids_it(builds):
+    from overture_valhalla.compare import explain
+
+    roads = block(access_restrictions=[deny(mode=["motor_vehicle"])])
+    roads[-1]["id"] = "renamed"
+    old, new = builds(block(), roads)
+    before = {"t": made(3)._replace(segments=("south", "west", "north"))}
+    after = {"t": made(5)._replace(segments=("south", "east", "north"))}
+    (change,) = explain(old, new, [TRIP], before, after)
+    assert change.matches == (("west", "renamed"),)
+    assert "auto access differs" in report("old", "new", {"city": [change]})
+    assert "segment ID absent" not in report("old", "new", {"city": [change]})
+
+
+def test_different_segment_lengths_do_not_establish_a_speed_change(builds):
+    from overture_valhalla.compare import explain
+
+    mid = (10.0, 1.01)
+    split = [
+        *block(gone=True),
+        road(
+            "low",
+            [A, mid],
+            [("a", 0.0), ("m", 1.0)],
+            speed_limits=[{"max_speed": {"value": 20, "unit": "km/h"}}],
+        ),
+        road("high", [mid, D], [("m", 0.0), ("d", 1.0)]),
+    ]
+    old, new = builds(split, block())
+    before = {"t": made(3)._replace(segments=("low", "high"))}
+    after = {"t": made(3)._replace(segments=("west",))}
+    (change,) = explain(old, new, [TRIP], before, after)
+    assert len(change.matches) == 2
+    assert not change.causes
+
+
+def test_one_way_change_on_an_equivalent_line(builds):
+    from overture_valhalla.compare import explain
+
+    roads = block(access_restrictions=[deny(heading="backward")])
+    roads[-1]["id"] = "one-way"
+    old, new = builds(block(), roads)
+    before = {"t": made(3)._replace(segments=("west",))}
+    after = {"t": made(3)._replace(segments=("one-way",))}
+    (change,) = explain(old, new, [TRIP], before, after)
+    assert "auto access differs" in str(change.causes)

@@ -25,6 +25,9 @@ uv run overture-valhalla compare build/closure-demo/before.toml build/closure-de
   examples/closure-trips.csv --trip walk --out build/walk
 ```
 
+The Markdown report for a single trip also shows requested and routed coordinates side by side,
+including the distance each endpoint moved.
+
 ## Supply your own trips
 
 Use UTF-8 CSV with these column names. Coordinates are longitude first in decimal degrees.
@@ -74,3 +77,23 @@ the routes and can suggest where to investigate. A trip that fails on both build
 Only selected trips count toward thresholds. An individual rerun can therefore trigger a review
 even when the full dataset passes. Both reports are written before a threshold failure.
 Treat reports as sensitive if the trip endpoints or source names are private.
+
+## Investigate a changed route
+
+Start at the first different segment shown for a slower trip in Markdown. In JSON,
+`divergence` removes the common start and end of the two segment sequences. Its `index`
+is zero-based, and `before` and `after` keep the remaining IDs in travel order, including
+repeat visits. An empty list on one side means the other route added a stretch there.
+If the sequences agree or a route is missing, `divergence` is null.
+
+A change in IDs alone does not establish a detour. When an ID is missing from the other build,
+`line_matches` lists pairs of IDs with shared geometry if the other roads together cover the
+whole missing line. This can reveal splits, joins and renames. Meeting at a corner is insufficient.
+Exact line coverage can miss a real match after a small coordinate edit. Coincident roads such
+as stacked decks can match even though vehicles cannot move between them.
+
+For changed IDs, the report compares rule summaries only on one-to-one matches with the same
+extent in both directions. Otherwise a change in average speed could simply reflect a longer
+segment. For retained IDs, summaries describe the entire segment on each build. Always check
+the relevant part of a road when its geometry changes. The [local explorer](explore.md) helps
+inspect the inputs. Crossing a review threshold is independent of finding a possible explanation.
