@@ -118,12 +118,11 @@ the real world we can't say: we have no travel times for them.
 ## Compared with OSM
 
 `checks/osm.py` makes the same trips here and on Valhalla's own build from OSM, and lists the ways
-only one of the two routes takes. Close agreement suggests the transform loses little. It does not say
-which data is better. [Gaps](gaps.md) has the results for five cities and Massachusetts, and what
-each difference comes from.
+only one of the two routes takes. [The results](gaps.md#how-we-measured) cover five cities
+and Massachusetts.
 
-Across Massachusetts, 386 of 400 trips took the same route in about the same time (within 10% or a
-minute, and half a km), with car and truck trips up to 200 km in a straight line. Of the 9 car and
+Across Massachusetts, 386 of 400 trips raised no flag in the [original time and distance
+comparison](what-works.md#comparing-trips). Car and truck trips reached 200 km in a straight line. Of the 9 car and
 truck trips that differ, 5 start or end on a track, which the two builds drive at different speeds
 (see [tracktype](gaps.md#19-how-rough-a-track-is)), one goes over roads edited in OSM since Overture's
 release, and 3 take another route of about the same time.
@@ -145,20 +144,44 @@ one-way street (Marshall Street) and a harbor ferry that does not take bikes.
 ## Release check
 
 `checks/release.py` makes 2,000 fixed trips on two releases: 400 each in Boston, London, Zurich, São
-Paulo and Nairobi, half by car and the rest by truck, bicycle and on foot. A trip is flagged if it
-takes at least 10% and a minute longer.
+Paulo and Nairobi, half by car and the rest by truck, bicycle and on foot.
+
+The release and OSM reports both show which trips each build could route. For trips that routed
+on both, the reports count changes in time, distance and shape independently. For example, a
+detour can count as both slower and longer.
+
+- **Within limits** means time and distance both stayed within their limits. Each limit is 10%
+  of the baseline value, with a minimum of one minute for time and half a kilometer for distance.
+  The earlier release or the OSM build is the baseline.
+- **Shape changed** means the exact sequence of coordinates returned by Valhalla changed. Even
+  two routes on the same road can differ in how many points describe a curve.
+- **Median time difference** uses absolute percentage changes for trips with a positive baseline time.
+
+The [monthly job](../.github/workflows/release-check.yml) asks for review if more than 2% of
+trips in a city for one mode become unreachable or more than 5% get slower beyond the time limit.
 
 **2026-11-18.0 compared with 2026-10-21.0:** no trip broke and 6 got slower, 5 of them in London. There,
 368 segments (20 km) went from 30 to 20 mph, including Kennington Lane and Walworth Road, which follows
-edits in OSM. The release is fine.
+edits in OSM. No review threshold was crossed.
 
 **Does it catch a bad release?** We took 1% of connector references in Boston and gave them an id no
 other segment has, so roads stop meeting there. Every column is still valid, so schema checks pass. Of
 400 trips, 2 broke and 62 got slower, and the report names the lost joins. A release compared with itself shows
 no change on all 400.
 
-Limits: trips have no time of day, so rules for certain times are ignored. The report lists changes along
-the old and new route, and not every one is a reason.
+These trips have no time of day, so timed rules are outside the check. Changes along the old and
+new routes give leads to investigate. For example, a segment ID can disappear when a road is split.
+
+### Trips with a known answer
+
+Run `uv run python checks/expected.py` to try the [individual cases](../checks/expected.toml).
+The check compares the route's shape and length with the requested stretch of road. A detour must
+reach the other end. Missing routes, missing segments and inconclusive geometry need review. Two
+nearby roads can fall within the same five-meter corridor, so the check alone cannot prove which
+road was used.
+
+An issue link gives context. Only the specific outcome recorded in `known_failure` is excused on
+the Overture build. The report also highlights cases that start passing again.
 
 ## Valhalla versions
 

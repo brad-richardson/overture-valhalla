@@ -1,6 +1,6 @@
-"""Make the same trips on two builds, and say which changed and which segments are behind it.
+"""Compare the same trips on two builds and find changes along the routes.
 
-The two builds can be two Overture releases, or your own data before and after an edit. Causes are
+The two builds can be two Overture releases, or your own data before and after an edit. Segment differences are
 read from the files `build` writes, so they are about what Valhalla was given, however the sources
 looked.
 """
@@ -16,6 +16,7 @@ from collections import defaultdict
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from itertools import groupby
 from pathlib import Path
 from statistics import median
 from typing import NamedTuple
@@ -31,9 +32,8 @@ BUILDER, STOCK = f"overture-valhalla-builder:{VERSION}", f"ghcr.io/valhalla/valh
 BIT = {"auto": CAR, "truck": TRUCK, "bus": BUS, "bicycle": BIKE, "pedestrian": FOOT}
 # A trip is flagged if it differs by more than both of these.
 SHARE, SECONDS, KM = 0.10, 60, 0.5
-BROKEN, SLOWER, FASTER, REPAIRED, REROUTED, SAME = (
-    "broken", "slower", "faster", "repaired", "rerouted", "same",
-)  # fmt: skip
+BROKEN, REPAIRED, NEITHER = "broken", "repaired", "neither"
+SLOWER, FASTER, DISTANCE, WITHIN = "slower", "faster", "distance", "within"
 
 
 class Trip(NamedTuple):
@@ -48,15 +48,20 @@ class Made(NamedTuple):
 
     seconds: float
     km: float
-    segments: tuple[str, ...]
+    segments: tuple[str, ...] | tuple[int, ...]  # segment IDs or OSM way IDs
+    shapes: tuple[str, ...]  # original encoded polylines, one per leg
 
 
 class Change(NamedTuple):
     trip: Trip
-    kind: str
     old: Made | None
     new: Made | None
-    causes: tuple[tuple[str, tuple[str, ...]], ...]  # segment id, what changed
+    causes: tuple[tuple[str, tuple[str, ...]], ...] = ()  # segment id, what changed
+
+    @property
+    def kind(self) -> str:
+        """Primary heading for the detailed report. Time takes priority over distance."""
+        return kind(self.old, self.new)
 
 
 def read_trips(path: Path) -> list[Trip]:
@@ -132,8 +137,8 @@ def _service(name: str, make: list[str]) -> Iterator[Call]:
             subprocess.run(["docker", *what], check=False, capture_output=True)
 
 
-def travel(call: Call, way_map: Path, trips: list[Trip]) -> dict[str, Made | None]:
-    """Make every trip. None where there is no way to get there."""
+def trace_trips(call: Call, trips: list[Trip]) -> dict[str, Made | None]:
+    """Route once per trip. Keep the original geometry separate from the traced way IDs."""
 
     def one(trip: Trip):
         body = {"locations": [{"lon": x, "lat": y} for x, y in (trip.start, trip.end)],
@@ -142,33 +147,45 @@ def travel(call: Call, way_map: Path, trips: list[Trip]) -> dict[str, Made | Non
             found = call("route", body)
         except NoRoute:
             return None
-        return found["trip"]["summary"], ways(call, found, trip.mode)
+        summary = found["trip"]["summary"]
+        shapes = tuple(leg["shape"] for leg in found["trip"]["legs"])
+        return Made(summary["time"], summary["length"], tuple(ways(call, found, trip.mode)), shapes)
 
     with ThreadPoolExecutor(cores()) as pool:
-        made = list(pool.map(one, trips))
-    wanted = sorted({w for m in made if m for w in m[1]})
-    segment_of = dict(
-        duckdb.connect().execute(
+        return dict(zip((t.id for t in trips), pool.map(one, trips)))
+
+
+def travel(call: Call, way_map: Path, trips: list[Trip]) -> dict[str, Made | None]:
+    """Look up all the trips in one pass over the way map."""
+    made = trace_trips(call, trips)
+    wanted = {w for m in made.values() if m for w in m.segments}
+    if not wanted:
+        return made
+    with duckdb.connect() as con:
+        segment_of = dict(con.execute(
             "SELECT way_id, segment_id FROM read_parquet(?) WHERE list_contains(?::BIGINT[], way_id)",
-            [str(way_map), wanted],
-        ).fetchall()
-    )  # fmt: skip
-    return {
-        t.id: m and Made(m[0]["time"], m[0]["length"], tuple(dict.fromkeys(segment_of[w] for w in m[1])))
-        for t, m in zip(trips, made)
-    }  # fmt: skip
+            [str(way_map), sorted(wanted)],
+        ).fetchall())  # fmt: skip
+    if unknown := wanted - segment_of.keys():
+        raise ValhallaError(f"{len(unknown)} way id(s) are not in {way_map}")
+    for key, m in made.items():
+        if m:
+            # Merge adjacent pieces only. A route can return to a segment later.
+            segments = tuple(s for s, _ in groupby(segment_of[w] for w in m.segments))
+            made[key] = m._replace(segments=segments)
+    return made
+
+
+def distance_changed(old: Made, new: Made) -> bool:
+    return abs(new.km - old.km) > max(KM, SHARE * old.km)
 
 
 def kind(old: Made | None, new: Made | None) -> str:
     if not old or not new:
-        return SAME if old == new else BROKEN if old else REPAIRED
-    for a, b, least, worse, better in (
-        (old.seconds, new.seconds, SECONDS, SLOWER, FASTER),
-        (old.km, new.km, KM, REROUTED, REROUTED),
-    ):
-        if abs(b - a) > max(least, SHARE * a):
-            return worse if b > a else better
-    return SAME
+        return NEITHER if old == new else BROKEN if old else REPAIRED
+    if abs(new.seconds - old.seconds) > max(SECONDS, SHARE * old.seconds):
+        return SLOWER if new.seconds > old.seconds else FASTER
+    return DISTANCE if distance_changed(old, new) else WITHIN
 
 
 class Segment(NamedTuple):
@@ -352,18 +369,18 @@ def _seriousness(old: Segment | None, new: Segment | None) -> float:
 
 
 def compare(old_dir: Path, new_dir: Path, trips: list[Trip]) -> list[Change]:
-    """Every trip, with the segments that explain the ones that changed."""
+    """Every trip, with possible explanations for changes in reachability, time or distance."""
     made = []
     for built in (old_dir, new_dir):
         with serve(built) as call:
             made.append(travel(call, built / "way_map.parquet", trips))
     old, new = made
-    kinds = {t.id: kind(old[t.id], new[t.id]) for t in trips}
+    changed_trips = [t for t in trips if kind(old[t.id], new[t.id]) not in (WITHIN, NEITHER)]
 
     causes: dict[str, list[tuple[str, tuple[str, ...]]]] = defaultdict(list)
     builds = Build(old_dir), Build(new_dir)
     for mode in sorted({t.mode for t in trips}):
-        changed = [t for t in trips if t.mode == mode and kinds[t.id] != SAME]
+        changed = [t for t in changed_trips if t.mode == mode]
         used = {s for t in changed for m in (old[t.id], new[t.id]) if m for s in m.segments}
         if not used:
             continue
@@ -376,34 +393,73 @@ def compare(old_dir: Path, new_dir: Path, trips: list[Trip]) -> list[Change]:
             if s in renamed:
                 continue
             if s in gone:
-                what[s] = (f"left out: {reasons[s]}" if s in reasons else "no longer in the data",)
+                what[s] = (
+                    f"left out: {reasons[s]}"
+                    if s in reasons
+                    else "segment ID absent from the new build",
+                )
             elif s in added:
-                what[s] = ("new in the data",)
+                what[s] = ("segment ID only in the new build",)
             elif words := differences(before[s], after[s], mode):
                 what[s] = tuple(words)
         for t in changed:
             a, b = (m.segments if m else () for m in (old[t.id], new[t.id]))
-            # Segments only one of the two routes uses come first: that is where they part.
-            apart = [s for s in (*a, *b) if (s in a) != (s in b)]
-            shared = [s for s in a if s in b]
-            known = [s for s in (*apart, *shared) if s in what]
-            known.sort(key=lambda s: -_seriousness(before.get(s), after.get(s)))
+            # Break ties in favor of segments used by only one route.
+            shared = set(a) & set(b)
+            known = [s for s in dict.fromkeys((*a, *b)) if s in what]
+            known.sort(key=lambda s: (-_seriousness(before.get(s), after.get(s)), s in shared))
             causes[t.id] = [(s, what[s]) for s in known]
-    return [Change(t, kinds[t.id], old[t.id], new[t.id], tuple(causes[t.id])) for t in trips]
+    return [Change(t, old[t.id], new[t.id], tuple(causes[t.id])) for t in trips]
 
 
 def summary(changes: list[Change]) -> list[dict]:
     rows = []
     for mode in sorted({c.trip.mode for c in changes}):
         mine = [c for c in changes if c.trip.mode == mode]
-        both = [(c.old.seconds, c.new.seconds) for c in mine if c.old and c.new]
+        both = [(c.old, c.new) for c in mine if c.old and c.new]
+        times = [abs(b.seconds / a.seconds - 1) for a, b in both if a.seconds > 0]
         rows.append({
-            "mode": mode, "trips": len(mine),
+            "mode": mode, "trips": len(mine), "both": len(both),
             **{k: sum(c.kind == k for c in mine)
-               for k in (BROKEN, REPAIRED, SLOWER, FASTER, REROUTED)},
-            "median_time_difference": median(abs(b / a - 1) for a, b in both) if both else 0.0,
+               for k in (BROKEN, REPAIRED, NEITHER, SLOWER, FASTER, WITHIN)},
+            DISTANCE: sum(distance_changed(a, b) for a, b in both),
+            "shape": sum(a.shapes != b.shapes for a, b in both),
+            "median_time_difference": median(times) if times else None,
         })  # fmt: skip
     return rows
+
+
+def comparison_table(results: dict[str, list[Change]]) -> list[str]:
+    """Use the same thresholds and denominators for release and OSM comparisons."""
+    keys = ("trips", "both", BROKEN, REPAIRED, NEITHER, WITHIN, SLOWER, FASTER, DISTANCE, "shape")
+    lines = [
+        (
+            "| Area | Mode | Trips | Both | Broken | Repaired | Neither | Within limits | "
+            "Slower | Faster | Distance changed | Shape changed | Median time difference |"
+        ),
+        "|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|",
+    ]
+    for city, changes in results.items():
+        for r in summary(changes):
+            counts = " | ".join(str(r[k]) for k in keys)
+            diff = r["median_time_difference"]
+            value = "—" if diff is None else f"{diff:.1%}"
+            lines.append(f"| {city} | {r['mode']} | {counts} | {value} |")
+    lines += [
+        "",
+        "Broken trips routed only on the baseline. Repaired trips routed only on the second build.",
+        (
+            f"For trips that routed on both, the time limit is the larger of {SHARE:.0%} "
+            f"of the baseline and {SECONDS} seconds. The distance limit is the larger of "
+            f"{SHARE:.0%} and {KM} km. A trip within both limits counts once under **Within limits**."
+        ),
+        "",
+        (
+            "Changes in time, distance and shape can overlap. Shape compares the returned "
+            "coordinates in order. Even a change in the spacing of points counts."
+        ),
+    ]
+    return lines
 
 
 def _link(trip: Trip) -> str:
@@ -423,21 +479,13 @@ def report(old: str, new: str, results: dict[str, list[Change]], most: int = 10)
         f"# Routing on Overture {new} compared with {old}",
         "",
         (
-            f"{len(every):,} trips were made on both. {sum(c.kind == BROKEN for c in every)} are no "
-            f"longer possible and {sum(c.kind == SLOWER for c in every)} take at least {SHARE:.0%} and "
-            f"{SECONDS} seconds longer."
+            f"Compared {len(every):,} trips against the {old} baseline. "
+            f"{sum(c.kind == BROKEN for c in every)} became unreachable and "
+            f"{sum(c.kind == SLOWER for c in every)} got slower beyond the time limit."
         ),
         "",
-        "| City | Mode | Trips | Broken | Repaired | Slower | Faster | Rerouted | Median time difference |",
-        "|---|---|--:|--:|--:|--:|--:|--:|--:|",
+        *comparison_table(results),
     ]
-    for city, changes in results.items():
-        for r in summary(changes):
-            counts = " | ".join(str(r[k]) for k in (BROKEN, REPAIRED, SLOWER, FASTER, REROUTED))
-            lines.append(
-                f"| {city} | {r['mode']} | {r['trips']} | {counts} "
-                f"| {r['median_time_difference']:.1%} |"
-            )
     # The same kind of change is often behind many trips.
     behind: dict[str, tuple[set[str], set[str]]] = defaultdict(lambda: (set(), set()))
     for c in flagged:

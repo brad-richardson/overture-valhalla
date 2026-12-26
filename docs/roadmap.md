@@ -1,46 +1,72 @@
 # Roadmap
 
-Where this is going, as of December 2026. The aim is that anyone with data in the Overture schema can
-route on an unmodified Valhalla, and that routing becomes a normal way to test that data.
+The aim is to make it easy to route on data in the Overture schema and to see how a change to
+that data affects a trip. We build tiles for unmodified Valhalla directly from the data, without
+an OSM conversion step.
 
-Two things stay fixed. The Overture schema is the interface, and there is no OSM PBF step.
+You can already [fetch a country and draw a route on a map](../README.md#try-it),
+[add your own roads or closures](input.md) and [compare two releases](findings.md#release-check).
+The [attribution guide](licenses.md) covers sharing routes and tiles.
 
-## Next
+Here's what we'd like to make easier next, in roughly the order we plan to work on it.
 
-1. **Report the access rule order to Overture.** The schema says how overlapping rules combine, but
-   releases write some of them in an order that gives another result, such as trucks allowed the wrong
-   way down one-way streets. [Findings](findings.md#overture-data) has what we saw.
+## Know what changed
 
-## Later
+If a trip takes longer, did it follow a different road? Did a speed limit change? Can we still
+make the trip at all?
 
-- **Join to an earlier source between its connectors.** `make_connectors` joins your roads to
-  Overture's only where Overture already has a connector. Adding one to the earlier segment would join
-  the rest.
-- **A demo map.** Click two points, see the route and the Overture segments behind it. `route --map` draws one route so far.
-- **Extension fields.** Let a column that is not in the schema yet, such as lanes or ferry travel time,
-  feed a Valhalla attribute. This depends on how Overture settles extensions
-  ([schema#655](https://github.com/OvertureMaps/schema/pull/655), a draft). A trial with it worked.
-- **Names in the local language.** Valhalla picks a name's language from the country's default
-  language, which Overture's divisions don't have yet, so translated names aren't used.
-- **Per-country access defaults,** such as bikes on trunk roads in some countries. Valhalla's OSM
-  build has a table of them. Here access comes only from the data.
-- **The whole world.** Germany and the lower 48 states build on one desktop. See [Scale](findings.md#scale).
-- **A wider release check:** more cities, and trips at set times to cover timed rules.
+The [comparison reports](findings.md#release-check) now separate reachability, travel time,
+distance and route shape. The [known-answer checks](findings.md#trips-with-a-known-answer)
+require a detour to reach its destination, and the [build summary](input.md) distinguishes
+overlay edits that changed the data from those that had no effect.
 
-## Longer term
+Next we'd like to make each result easy to verify.
 
-- **A documented input format in Valhalla.** We write its internal structs, so every release has to be
-  compiled against and tested. A versioned format at the `constructedges` stage would remove that, and
-  would help anyone with data that is not OSM.
-- **Original ids in Valhalla's routes,** without the second request we make now.
-- **Schema additions that routing needs:** lanes and turn lanes, roundabouts and tolls first. Bike lanes
-  and who a ferry carries matter too, but are a lower priority for now.
-  See [what is missing](coverage.md#used-by-valhalla-missing-from-overture).
-- **Routing checks before a release is published,** so that a broken join is found first by the people
-  who can fix it.
-- **Updates without a full rebuild.**
+- Record the inputs, settings and software versions for each build. Check that the tiles and
+  the file used to look up segment IDs belong to the same build.
+- Show which roads and rules changed where two routes diverge. Account for segments that
+  get split or joined between releases.
+- Make the [connector experiment](findings.md#release-check) easy to repeat. Compare a build
+  with itself, then deliberately disconnect a road and see which trips change.
 
-## Not planned
+## Try a change on the map
 
-- Writing OSM PBF or any other OSM format.
-- Changes to Valhalla that only this project would use.
+Turn the [street closure test](../tests/test_tiles.py#L113-L120) into a small, self-contained example.
+Close one street to motor vehicles. A driver should take a detour, a pedestrian should still use the street, and
+removing the closure should restore the original routes.
+
+- Package the example and a prebuilt tile writer so the first run takes fewer steps.
+- Extend the map from `route --map` to let you pick two points, switch travel modes and compare
+  the routes before and after an edit.
+- Select a road to see its original segment ID, the applicable rules and any defaults used in
+  the build. Make it easy to try the same steps on [another area](../README.md#another-area).
+
+## Check a dataset before publishing it
+
+The [monthly check](../checks/release.py) compares 2,000 fixed trips in five cities on two
+published Overture releases. We'd like the same check to work on a candidate release, a local
+extract or a network with your own changes.
+
+- Accept two build configurations and a set of trips. Let someone rerun a single trip by ID.
+- Save a short report for people and machine-readable results for automated checks. Include
+  the points requested and where the routes actually started and ended.
+- Add cases for turns, vehicle restrictions and trips at specific local times. Extend coverage
+  to more regions and publish instructions for contributing a case.
+
+## Run repeatable builds
+
+- Document how to prepare inputs for an offline build, set resource limits and estimate
+  [memory and disk space](large-areas.md).
+- Test a new build before switching to it and keep the previous one available for rollback.
+- Document how to test and support a new Valhalla version.
+
+## Longer-term work
+
+- Join a new road to an existing segment between its connectors while keeping bridges and
+  other grade-separated crossings apart.
+- Explore [extension fields](https://github.com/OvertureMaps/schema/pull/655) for additional
+  routing attributes, local-language names and country-specific access defaults.
+- Use the [measurements for Germany and the US](large-areas.md) to plan a worldwide build.
+  Explore updates that can reuse existing tiles.
+- Work with upstream projects on a documented, versioned input to Valhalla's `constructedges`
+  stage and on returning original segment IDs directly in routes.

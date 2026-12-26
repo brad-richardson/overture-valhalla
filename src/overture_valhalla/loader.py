@@ -369,24 +369,39 @@ def _load_overlay(con, rank: int, src: dict, base: Path) -> list[str]:
 
 
 def _overlay(con, sources: list[dict]) -> dict[str, int]:
-    """Change the columns that overlays have a value for. Returns counts for the summary."""
+    """Count changes in source order, then write all overlays in a single pass."""
     counts = {}
-    joins, newest = "", {c: [] for c in USED}
+    joins = ""
+    values = {}
     for i in _ranks(sources, "overlay"):
-        hits, ids = con.execute(
-            f"SELECT count(s.id), count(*) FROM src_{i} o LEFT JOIN segments s "
-            f"ON s.id = o.id AND s.rank < {i}"
-        ).fetchone()
-        counts[f"changed by {sources[i]['name']}"] = hits
-        counts[f"ids in {sources[i]['name']} without a segment"] = ids - hits
-        joins += f" LEFT JOIN src_{i} ON src_{i}.id = s.id AND s.rank < {i}"
+        name = sources[i]["name"]
+        different = []
         for column, *_ in con.execute(f"DESCRIBE src_{i}").fetchall():
-            newest[column].insert(0, f'src_{i}."{column}"')
-    replace = ", ".join(
-        f'coalesce({", ".join(found)}, s."{c}") AS "{c}"'
-        for c, found in newest.items()
-        if found and c != "id"
-    )
+            if column == "id":
+                continue
+            given = f'src_{i}."{column}"'
+            before = values.get(column, f's."{column}"')
+            values[column] = f"coalesce({given}, {before})"
+            # Clearing an absent list leaves it empty.
+            if columns()[column].endswith("[]"):
+                before = f"coalesce({before}, [])"
+            different.append(f"({given} IS NOT NULL AND {given} IS DISTINCT FROM {before})")
+
+        # segments already holds the last whole row for each id. Earlier overlays apply
+        # only if that row predates them. Join them here to compare against the current value.
+        total, found, matched, changed = con.execute(
+            f"""SELECT count(*), count(s.id), count(*) FILTER (s.rank < {i}),
+                       count(*) FILTER (s.rank < {i} AND ({" OR ".join(different)}))
+                FROM src_{i} LEFT JOIN segments s ON s.id = src_{i}.id{joins}"""
+        ).fetchone()
+        counts[f"matched by {name}"] = matched
+        counts[f"changed by {name}"] = changed
+        counts[f"unchanged by {name}"] = matched - changed
+        counts[f"ids in {name} without a segment"] = total - found
+        counts[f"ids in {name} with a later segment"] = found - matched
+        joins += f" LEFT JOIN src_{i} ON src_{i}.id = s.id AND s.rank < {i}"
+
+    replace = ", ".join(f'{value} AS "{c}"' for c, value in values.items())
     if replace:
         con.execute(
             f"CREATE TABLE changed AS SELECT s.* REPLACE ({replace}) FROM segments s{joins}"

@@ -10,11 +10,12 @@ from overture_valhalla import lookup
 from overture_valhalla.compare import (
     BROKEN,
     BUILDER,
+    DISTANCE,
     FASTER,
+    NEITHER,
     REPAIRED,
-    REROUTED,
-    SAME,
     SLOWER,
+    WITHIN,
     Build,
     Change,
     Made,
@@ -25,6 +26,8 @@ from overture_valhalla.compare import (
     kind,
     read_trips,
     report,
+    summary,
+    travel,
 )  # fmt: skip
 from overture_valhalla.loader import build
 
@@ -63,21 +66,21 @@ def builds(project, tmp_path):
 
 
 def made(minutes, km=5.0):
-    return Made(minutes * 60, km, ())
+    return Made(minutes * 60, km, (), ("abc",))
 
 
 @pytest.mark.parametrize(
     ("old", "new", "expected"),
     [
-        (made(20), made(20), SAME),
-        (made(20), made(21.5), SAME),  # under 10%
-        (made(2), made(2.9), SAME),  # under a minute
+        (made(20), made(20), WITHIN),
+        (made(20), made(21.5), WITHIN),  # under 10%
+        (made(2), made(2.9), WITHIN),  # under a minute
         (made(20), made(25), SLOWER),
         (made(25), made(20), FASTER),
-        (made(20), made(20, 7), REROUTED),
+        (made(20), made(20, 7), DISTANCE),
         (made(20), None, BROKEN),
         (None, made(20), REPAIRED),
-        (None, None, SAME),
+        (None, None, NEITHER),
     ],
 )
 def test_kinds_of_change(old, new, expected):
@@ -116,15 +119,13 @@ def test_a_road_with_a_new_id_on_the_same_line_is_not_a_cause(builds):
 
 
 def test_report_and_alarms():
-    cause = (("west", ("no longer in the data",)),)
-    changes = [
-        Change(TRIP._replace(id=f"t{i}"), SLOWER, made(20), made(30), cause) for i in range(2)
-    ]
-    changes.append(Change(TRIP._replace(id="gone"), BROKEN, made(9), None, ()))
-    changes += [Change(TRIP, SAME, made(20), made(20), ())] * 17
+    cause = (("west", ("segment ID absent from the new build",)),)
+    changes = [Change(TRIP._replace(id=f"t{i}"), made(20), made(30), cause) for i in range(2)]
+    changes.append(Change(TRIP._replace(id="gone"), made(9), None))
+    changes += [Change(TRIP, made(20), made(20))] * 17
     text = report("1", "2", {"here": changes})
-    assert "| here | auto | 20 | 1 | 0 | 2 | 0 | 0 | 0.0% |" in text
-    assert "| no longer in the data | 2 | 1 | `west` |" in text
+    assert "| here | auto | 20 | 19 | 1 | 0 | 0 | 17 | 2 | 0 | 0 | 0 | 0.0% |" in text
+    assert "| segment ID absent from the new build | 2 | 1 | `west` |" in text
     assert "9 min, 5.0 km to no route" in text
     assert alarms({"here": changes}) == [
         "here, auto: 1 of 20 trips broken", "here, auto: 2 of 20 trips slower"]  # fmt: skip
@@ -151,7 +152,7 @@ def test_trips_on_two_builds(builds, image):
     closed = {"access_restrictions": [deny(mode=["motor_vehicle"])]}
     old, new = builds(block(), block(**closed))
     drive, walk = compare(old, new, trips)
-    assert (drive.kind, walk.kind) == (SLOWER, SAME)
+    assert (drive.kind, walk.kind) == (SLOWER, WITHIN)
     assert drive.causes[0] == ("west", ("auto closed forward", "auto closed backward"))
     assert drive.old.segments == ("south", "west", "north")
 
@@ -159,7 +160,7 @@ def test_trips_on_two_builds(builds, image):
     old, new = builds(block(), island)
     drive, _ = compare(old, new, trips)
     assert (drive.kind, drive.new) == (BROKEN, None)
-    assert ("west", ("no longer in the data",)) in drive.causes
+    assert ("west", ("segment ID absent from the new build",)) in drive.causes
     assert [c.kind for c in compare(new, old, trips)] == [REPAIRED, REPAIRED]
 
 
@@ -194,3 +195,55 @@ def test_a_long_route_is_traced_in_pieces():
     route = {"trip": {"legs": [{"shape": _encode(line)}]}}
     assert lookup.ways(call, route) == [7, 1, 7, 2, 7, 3]
     assert asked == [90, 90, 66]
+
+
+def test_reachability_and_changes_are_counted_independently():
+    base = made(20, 10)
+    different = base._replace(shapes=("other",))
+    changes = [
+        Change(TRIP, base, different),  # only the returned shape changed
+        Change(TRIP, base, different._replace(seconds=1500, km=12)),
+        Change(TRIP, base, made(22, 11)),  # exactly 10% for both
+        Change(TRIP, made(2, 2), made(3, 2.5)),  # exactly 60 seconds and 500 m
+        Change(TRIP, base, None),
+        Change(TRIP, None, base),
+        Change(TRIP, None, None),
+    ]
+    (row,) = summary(changes)
+    assert row["both"] == 4
+    assert row[BROKEN] == row[REPAIRED] == row[NEITHER] == 1
+    assert row[WITHIN] == 3
+    assert row["shape"] == 2
+    assert row[SLOWER] == row[DISTANCE] == 1
+
+
+def test_no_route_on_either_side_has_no_time_or_shape_comparison():
+    neither = Change(TRIP, None, None)
+    (row,) = summary([neither])
+    assert row["median_time_difference"] is None
+    assert row[WITHIN] == row["shape"] == row["both"] == 0
+    assert row[NEITHER] == 1
+    assert alarms({"here": [neither]}) == []
+    assert "—" in report("old", "new", {"here": [neither]})
+    zero = Change(TRIP, made(0), made(1))
+    assert summary([zero])[0]["median_time_difference"] is None
+
+
+def test_comparison_keeps_the_route_shape_and_return_visits(tmp_path):
+    import duckdb
+
+    mapping = tmp_path / "map.parquet"
+    with duckdb.connect() as con:
+        con.execute(
+            """COPY (SELECT * FROM (VALUES (1, 'a'), (2, 'a'), (3, 'b')) AS t(way_id, segment_id))
+               TO ? (FORMAT parquet)""",
+            [str(mapping)],
+        )
+    shape = _encode([A, B, C, B, A])
+
+    def call(action, body):
+        if action == "route":
+            return {"trip": {"summary": {"time": 15, "length": 2}, "legs": [{"shape": shape}]}}
+        return {"edges": [{"way_id": i} for i in (1, 2, 3, 2, 1)]}
+
+    assert travel(call, mapping, [TRIP])[TRIP.id] == Made(15, 2, ("a", "b", "a"), (shape,))

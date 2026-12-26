@@ -7,21 +7,23 @@ For anyone deciding whether to use this. Unless it says otherwise, figures are f
 
 - **You get** a working, unmodified Valhalla on open Overture data, on your own data in the same schema, or both. It
   routes cars, trucks, buses, bikes and people on foot, and says which Overture segments a route uses.
-- **In the five cities we tried, about 19 of 20 car routes are the same** as on a Valhalla built from OpenStreetMap (OSM).
+- **In five cities, about 19 of 20 car trips raised no flag** in a comparison with Valhalla built
+  from OpenStreetMap (OSM). The table below explains what the check measured.
 - **On long trips the difference is larger.** The main reason is one Overture flag that marks open roads as
   under construction.
 - **Bikes do worst**, because Overture has no field for painted bike lanes and gives too little about surfaces.
 - It is a prototype. Someone has to run it, and nobody offers support.
 - **If you publish routes or tiles,** the data's license asks for a credit and more: [licenses](licenses.md).
 
-## How often the route is the same
+## Comparing trips
 
-We make the same random trips on Overture's data and on Valhalla's own build from OSM. A difference doesn't say
-which one is right. In these tables, "the same" means about the same time and length, not that every street was checked.
+We asked both builds for the same 400 trips in each area. The table counts trips that passed
+the original comparison. Travel time could differ by up to 10% or one minute, whichever was
+larger. Distance could differ by up to 10% or half a kilometer, whichever was larger.
+That comparison also counted trips with no route on either build. It did not test which streets
+the routes followed. [Current reports](findings.md#release-check) separate these measurements.
 
-**In one area,** 400 trips each. The same: time within 10% or a minute, and length within 10% or half a km.
-
-| Trips with the same route | Car, of 200 | Truck, of 60 | Walking, of 70 | Bike, of 70 | All |
+| Trips with no flag | Car, of 200 | Truck, of 60 | Walking, of 70 | Bike, of 70 | All |
 |---|---|---|---|---|---|
 | Massachusetts, up to 200 km | 194 | 57 | 68 | 67 | 97% |
 | São Paulo | 194 | 57 | 69 | 63 | 96% |

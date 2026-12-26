@@ -17,18 +17,15 @@ For a city, cut it from the extract of a larger area:
 Valhalla's own build needs whole boundaries for the country and state the city is in, which is
 what `--strategy smart` keeps. One run can cut several cities: see osmium's `--config`.
 
-Both builds use the same Valhalla settings, so differences come from the data. Routes are compared
-as OSM ways, since each Overture segment names the OSM way it came from. Ways edited in OSM between
+The report compares travel times, distances and route shapes. Where available, Overture source
+records link segments to OSM ways for investigation. Ways edited in OSM between
 the two snapshots are marked, as those differences are expected. The report goes to
 build/check/osm-{city}.md.
 """
 
 import argparse
-import os
 import subprocess
 import sys
-from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import duckdb
@@ -36,46 +33,34 @@ from release import WORK, built, image, regions
 
 from overture_valhalla.compare import (
     BROKEN,
+    DISTANCE,
     FASTER,
+    NEITHER,
     REPAIRED,
-    REROUTED,
-    SAME,
     SLOWER,
+    WITHIN,
     Build,
+    Change,
     Made,
-    Trip,
     _link,
     _made,
-    kind,
+    comparison_table,
     read_trips,
     serve,
     serve_osm,
+    trace_trips,
 )
-from overture_valhalla.lookup import Call, NoRoute, ways
 from overture_valhalla.releases import pick
 
 HERE = Path(__file__).parent
 OSM = HERE.parent / "build" / "osm"
-KINDS = [BROKEN, SLOWER, FASTER, REPAIRED, REROUTED, SAME]
-SAID = {BROKEN: "no route on Overture", REPAIRED: "no route on OSM",
-        SLOWER: "slower on Overture", FASTER: "faster on Overture"}  # fmt: skip
-
-
-def travel(call: Call, trips: list[Trip]) -> dict[str, tuple[float, float, list[int]] | None]:
-    """Seconds, km and the Valhalla way ids of each trip. None where there is no way there."""
-
-    def one(trip: Trip):
-        body = {"locations": [{"lon": x, "lat": y} for x, y in (trip.start, trip.end)],
-                "costing": trip.mode, "directions_type": "none"}  # fmt: skip
-        try:
-            found = call("route", body)
-        except NoRoute:
-            return None
-        summary = found["trip"]["summary"]
-        return summary["time"], summary["length"], ways(call, found, trip.mode)
-
-    with ThreadPoolExecutor(os.cpu_count()) as pool:
-        return dict(zip((t.id for t in trips), pool.map(one, trips)))
+HEADINGS = {
+    BROKEN: "No route on Overture",
+    SLOWER: "Slower on Overture",
+    FASTER: "Faster on Overture",
+    REPAIRED: "No route on OSM",
+    DISTANCE: "Distance changed within the time limit",
+}
 
 
 def overture_ways(folder: Path):
@@ -168,35 +153,31 @@ def main() -> int:
     folder = built(release, args.city)
     trips = read_trips(HERE / "trips" / f"{args.city}.csv")
     with serve(folder) as call:
-        ours = travel(call, trips)
+        ours = trace_trips(call, trips)
     with serve_osm(pbf) as call:
-        theirs = travel(call, trips)
+        theirs = trace_trips(call, trips)
 
     of, versions, names, made_from = overture_ways(folder)
     build = Build(folder)
 
-    def made(found, convert) -> Made | None:
-        if found is None:
-            return None
-        seconds, km, ids = found
-        return Made(seconds, km, tuple(dict.fromkeys(w for i in ids for w in convert(i))))
-
     results = []
     for trip in trips:
-        osm = made(theirs[trip.id], lambda w: [w])
-        ovt = made(ours[trip.id], lambda w: of.get(w, []))
-        results.append((trip, kind(osm, ovt), osm, ovt))
+        ovt = ours[trip.id]
+        if ovt:
+            ids = tuple(w for i in ovt.segments for w in of.get(i, []))
+            ovt = ovt._replace(segments=ids)
+        results.append(Change(trip, theirs[trip.id], ovt))
 
-    shown = [r for r in results if r[1] != SAME]
-    wanted = {w for _, _, a, b in shown for m in (a, b) if m for w in m.segments}
+    shown = [c for c in results if c.kind not in (WITHIN, NEITHER)]
+    wanted = {w for c in shown for m in (c.old, c.new) if m for w in m.segments}
     current = osm_versions(pbf, wanted)
 
     # Why Overture's route left out a way OSM's took: what our build gave its segments, per mode.
     why: dict[tuple[str, int], str] = {}
     newest = max(versions)
-    for mode in {t.mode for t, _, _, _ in shown}:
-        left = {w for t, _, osm, ovt in shown if t.mode == mode and osm
-                for w in set(osm.segments) - set(ovt.segments if ovt else ())}  # fmt: skip
+    for mode in {c.trip.mode for c in shown}:
+        left = {w for c in shown if c.trip.mode == mode and c.old
+                for w in set(c.old.segments) - set(c.new.segments if c.new else ())}  # fmt: skip
         given = build.segments({i for w in left for i in made_from.get(w, [])}, mode)
         tags = osm_tags(pbf, left)
         for way in left:
@@ -219,7 +200,7 @@ def main() -> int:
         if not a:
             return ""
         rest = set(b.segments) if b else set()
-        only = [w for w in a.segments if w not in rest]
+        only = [w for w in dict.fromkeys(a.segments) if w not in rest]
         only.sort(key=lambda w: (mode, w) not in why)  # those with a reason first
         out = []
         for way in only[:8]:
@@ -230,20 +211,24 @@ def main() -> int:
                        + (f" ({', '.join(notes)})" if notes else ""))  # fmt: skip
         return ", ".join(out) + (f" and {len(only) - 8} more" if len(only) > 8 else "")
 
-    count = Counter((t.mode, k) for t, k, _, _ in results)
-    modes = sorted({t.mode for t in trips})
-    lines = [f"# Overture {release} against OSM, {args.city}", "",
-             f"{len(trips)} trips. Times compare Overture's route to the route on OSM.", "",
-             "| Mode | " + " | ".join(KINDS) + " |", "|---|" + "---|" * len(KINDS)]  # fmt: skip
-    for mode in modes:
-        lines.append(f"| {mode} | " + " | ".join(str(count[mode, k]) for k in KINDS) + " |")
-    for k in KINDS[:-1]:
-        group = sorted((r for r in results if r[1] == k),
-                       key=lambda r: -abs((r[3].seconds if r[3] else 0) - (r[2].seconds if r[2] else 0)))  # fmt: skip
+    lines = [
+        f"# Overture {release} against OSM, {args.city}",
+        "",
+        "The baseline is Valhalla built from OSM. The second build uses Overture.",
+        "",
+        *comparison_table({args.city: results}),
+        "",
+        "Each trip is listed under at most one heading below. Time takes priority over distance.",
+    ]
+    for k, heading in HEADINGS.items():
+        group = sorted(
+            (c for c in shown if c.kind == k),
+            key=lambda c: -abs((c.new.seconds if c.new else 0) - (c.old.seconds if c.old else 0)),
+        )
         if not group:
             continue
-        lines += ["", f"## {k.capitalize()}: {SAID.get(k, k)} ({len(group)})", ""]
-        for trip, _, osm, ovt in group[: args.most]:
+        lines += ["", f"## {heading} ({len(group)})", ""]
+        for trip, osm, ovt, _ in group[: args.most]:
             lines.append(
                 f"- **{trip.id}** ({_link(trip)}): OSM {_made(osm)}, Overture {_made(ovt)}"
             )
@@ -253,9 +238,9 @@ def main() -> int:
                 lines.append(f"  - only on Overture's route: {only}")
     text = "\n".join(lines) + "\n"
     (WORK / f"osm-{args.city}.md").write_text(text)
-    for trip, _, osm, ovt in (r for r in results if r[0].id in args.trip):
+    for trip, osm, ovt, _ in (c for c in results if c.trip.id in args.trip):
         sides = [("OSM", osm, ovt), ("Overture", ovt, osm)]
-        only = [(side, w) for side, a, b in sides if a for w in a.segments
+        only = [(side, w) for side, a, b in sides if a for w in dict.fromkeys(a.segments)
                 if w not in (set(b.segments) if b else set())]  # fmt: skip
         tags = osm_tags(pbf, {w for _, w in only})
         rows = [f"{side}\t{w}\t{names.get(w, '')}\t{tags.get(w, '(not in the OSM file)')}"

@@ -96,12 +96,51 @@ def test_overlay_changes_only_what_it_has(project):
     assert (summary["changed by fixes"], summary["ids in fixes without a segment"]) == (2, 1)
 
 
+def test_overlay_counts_real_changes_once_per_id(project):
+    cfg, out = project(
+        base=[road(i, LINE, ENDS, names={"primary": "Old"}) for i in "abcd"],
+        fixes=[
+            {"id": "a", "names": None, "access_restrictions": None},
+            {"id": "b", "names": {"primary": "Old"}, "access_restrictions": None},
+            {"id": "c", "names": None, "access_restrictions": []},
+            {"id": "d", "names": {"primary": "New"}, "access_restrictions": DENIED},
+        ],
+    )
+    summary = build(cfg, out)
+    assert summary["matched by fixes"] == 4
+    assert summary["changed by fixes"] == 1
+    assert summary["unchanged by fixes"] == 3
+    assert summary["ids in fixes without a segment"] == 0
+
+
+def test_overlay_counts_include_previous_edits(project):
+    cfg, out = project(
+        base=[road(i, LINE, ENDS, access_restrictions=DENIED) for i in "ab"],
+        clear=[{"id": i, "access_restrictions": []} for i in "ab"],
+        repeat=[{"id": "a", "access_restrictions": []}],
+        restore=[{"id": "b", "access_restrictions": DENIED}],
+    )
+    summary = build(cfg, out)
+    assert summary["changed by clear"] == 2
+    assert summary["unchanged by repeat"] == 1
+    assert summary["changed by restore"] == 1
+    a, b = ways(out)
+    assert modes(a)[1] & rules.CAR
+    assert not modes(b)[1] & rules.CAR
+
+
 def test_sources_apply_in_order(project):
     first, second = ({"id": "a", "names": {"primary": n}} for n in ("First", "Second"))
     old = road("a", LINE, ENDS, names={"primary": "Old"})
     assert ways(result(project, old, x=[first], y=[second]))[0]["name"] == "Second"
     # A whole segment replaces everything before it, overlays included.
-    assert ways(result(project, old, x=[first], y=[old]))[0]["name"] == "Old"
+    cfg, out = project(mine=[old], x=[first], y=[old], z=[{"id": "a", "names": {"primary": "Old"}}])
+    summary = build(cfg, out)
+    assert ways(out)[0]["name"] == "Old"
+    assert summary["matched by x"] == summary["changed by x"] == 0
+    assert summary["ids in x without a segment"] == 0
+    assert summary["ids in x with a later segment"] == 1
+    assert summary["unchanged by z"] == 1
 
 
 @pytest.mark.parametrize(

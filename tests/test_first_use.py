@@ -68,3 +68,16 @@ def test_the_license_file_names_only_the_sources_that_were_used(admin, zones):
     assert "has its own license" in text
     assert ("geoBoundaries" in text and "CC BY 4.0" in text) == bool(admin)
     assert ("timezone-boundary-builder" in text) == bool(zones)
+
+
+@pytest.mark.parametrize("contents", [None, "driving_side = "])
+def test_missing_or_invalid_config_names_the_file(monkeypatch, tmp_path, capsys, contents):
+    path = tmp_path / "roads.toml"
+    if contents is not None:
+        path.write_text(contents)
+    monkeypatch.setattr("sys.argv", ["overture-valhalla", "build", str(path)])
+    assert cli.main() == 1
+    captured = capsys.readouterr()
+    assert not captured.out
+    assert str(path) in captured.err and captured.err.startswith("error: ")
+    assert "Traceback" not in captured.err

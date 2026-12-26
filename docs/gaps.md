@@ -41,8 +41,8 @@ effect on routes isn't measured**, because that needs both builds of the area.
 
 `checks/expected.toml` has a known-answer trip for several gaps.
 
-Trips that took the same route on both, with each build's countries and driving side from its own
-boundaries (Overture's divisions, and OSM's):
+Trips with no flag in the [original time and distance comparison](what-works.md#comparing-trips).
+Each build used its own boundaries for countries and driving side.
 
 | | Car | Truck | Walking | Bike | All |
 |---|---|---|---|---|---|
