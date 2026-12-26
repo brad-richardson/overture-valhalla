@@ -4,8 +4,10 @@ The aim is to make it easy to route on data in the Overture schema and to see ho
 that data affects a trip. We build tiles for unmodified Valhalla directly from the data, without
 an OSM conversion step.
 
-You can already [make a first route and draw it on a map](../README.md#try-it),
+You can already [fetch a country and draw a route on a map](../README.md#try-it),
 [add your own roads or closures](input.md) and [compare two releases](findings.md#release-check).
+The [attribution guide](licenses.md) covers sharing routes and tiles.
+
 Here's what we'd like to make easier next, in roughly the order we plan to work on it.
 
 ## Know what changed
@@ -13,22 +15,24 @@ Here's what we'd like to make easier next, in roughly the order we plan to work 
 If a trip takes longer, did it follow a different road? Did a speed limit change? Can we still
 make the trip at all?
 
-- Report reachability, travel time, distance and route shape separately. Show which roads and
-  rules changed along either route so a reader can investigate.
-- Strengthen [trips with a known answer](../checks/expected.toml). For example, a test that a
-  tall truck goes around a low bridge should show that it reached the other side.
-- Keep a record of the inputs, settings and software versions for each build. Check that the
-  tiles and the file used to look up segment IDs belong to the same build.
-- Show which edits in an overlay changed the data, which had no effect and which IDs didn't match.
+The [comparison reports](findings.md#release-check) now separate reachability, travel time,
+distance and route shape. The [known-answer checks](findings.md#trips-with-a-known-answer)
+require a detour to reach its destination, and the [build summary](input.md) distinguishes
+overlay edits that changed the data from those that had no effect.
 
-A useful check on the checks is to compare a build with itself, then deliberately disconnect a
-road and see which trips change. We'd like to make that [experiment](findings.md#release-check)
-easy to repeat.
+Next we'd like to make each result easy to verify.
+
+- Record the inputs, settings and software versions for each build. Check that the tiles and
+  the file used to look up segment IDs belong to the same build.
+- Show which roads and rules changed where two routes diverge. Account for segments that
+  get split or joined between releases.
+- Make the [connector experiment](findings.md#release-check) easy to repeat. Compare a build
+  with itself, then deliberately disconnect a road and see which trips change.
 
 ## Try a change on the map
 
-Start with a small, self-contained [example](../tests/test_tiles.py) of a street that closes to
-motor vehicles. A driver should take a detour, a pedestrian should still use the street, and
+Turn the [street closure test](../tests/test_tiles.py#L113-L120) into a small, self-contained example.
+Close one street to motor vehicles. A driver should take a detour, a pedestrian should still use the street, and
 removing the closure should restore the original routes.
 
 - Package the example and a prebuilt tile writer so the first run takes fewer steps.
@@ -62,7 +66,7 @@ extract or a network with your own changes.
   other grade-separated crossings apart.
 - Explore [extension fields](https://github.com/OvertureMaps/schema/pull/655) for additional
   routing attributes, local-language names and country-specific access defaults.
-- Build on the [Germany and US builds](findings.md#scale) to investigate worldwide coverage
-  and updates without a full rebuild.
+- Use the [measurements for Germany and the US](large-areas.md) to plan a worldwide build.
+  Explore updates that can reuse existing tiles.
 - Work with upstream projects on a documented, versioned input to Valhalla's `constructedges`
   stage and on returning original segment IDs directly in routes.
