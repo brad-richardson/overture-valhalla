@@ -29,7 +29,9 @@ from .lookup import Call, NoRoute, ValhallaError, http, map_id, ways
 from .rules import BIKE, BUS, CAR, FOOT, TRUCK
 
 VERSION = os.environ.get("VALHALLA_VERSION", "3.9.3")
-BUILDER, STOCK = f"overture-valhalla-builder:{VERSION}", f"ghcr.io/valhalla/valhalla:{VERSION}"
+PREBUILT = os.environ.get("OV_BUILDER_IMAGE")
+BUILDER = PREBUILT or f"overture-valhalla-builder:{VERSION}"
+STOCK = f"ghcr.io/valhalla/valhalla:{VERSION}"
 BIT = {"auto": CAR, "truck": TRUCK, "bus": BUS, "bicycle": BIKE, "pedestrian": FOOT}
 # A trip is flagged if it differs by more than both of these.
 SHARE, SECONDS, KM = 0.10, 60, 0.5
@@ -122,7 +124,15 @@ def _docker(*args: str | Path) -> str:
 
 
 def build_image() -> str:
-    """Build the tile writer from this checkout, as docker compose up does."""
+    """Use an explicitly selected local image, or build the writer from this checkout."""
+    if PREBUILT:
+        label = '{{ index .Config.Labels "io.overture-valhalla.valhalla-version" }}'
+        version = _docker("image", "inspect", "--format", label, BUILDER)
+        if version != VERSION:
+            raise ValhallaError(
+                f"{BUILDER} needs a tile writer for Valhalla {VERSION}, got {version!r}"
+            )
+        return BUILDER
     context = Path(__file__).resolve().parents[2] / "docker"
     if not (context / "Dockerfile").exists():
         raise ValhallaError("Run this command from a source checkout with uv run.")

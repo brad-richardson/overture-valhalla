@@ -24,6 +24,8 @@ the details, and [schema coverage](docs/coverage.md) lists every field.
 
 You need git, Docker with Compose, and [uv](https://docs.astral.sh/uv/) (it brings its own Python).
 We test on x86. Valhalla also publishes ARM images, which we haven't tried.
+For Linux x86-64, see [how to use a prebuilt tile writer](docs/runbook.md#choose-a-tile-writer)
+to skip local compilation when an image is available.
 
 ```bash
 git clone https://github.com/brad-richardson/overture-valhalla.git
@@ -181,6 +183,7 @@ Anything left out is counted in the build output and listed by id in `build/skip
 ## More
 
 - [Input](docs/input.md): the config, your own data, and all settings
+- [Repeatable builds](docs/runbook.md) covers offline inputs, resource limits, testing a candidate and rollback.
 - [Large areas](docs/large-areas.md): time, memory and disk
 - [Findings](docs/findings.md): what we learned about the data and Valhalla
 - [Gaps](docs/gaps.md): what Overture data can't tell a router, and what this build does about each
