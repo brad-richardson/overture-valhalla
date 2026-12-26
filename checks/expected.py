@@ -19,9 +19,10 @@ from typing import NamedTuple
 import duckdb
 from release import WORK, built
 
-from overture_valhalla.compare import build_image, serve, serve_osm, valid_depart
+from overture_valhalla.compare import valid_depart
 from overture_valhalla.lookup import Call, NoRoute, _decode
 from overture_valhalla.releases import pick
+from overture_valhalla.runtime import build_image, serve, serve_osm
 
 HERE = Path(__file__).parent
 OSM = HERE.parent / "build" / "osm"

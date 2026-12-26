@@ -9,7 +9,6 @@ from conftest import deny, road
 from overture_valhalla import lookup
 from overture_valhalla.compare import (
     BROKEN,
-    BUILDER,
     DISTANCE,
     FASTER,
     NEITHER,
@@ -26,11 +25,11 @@ from overture_valhalla.compare import (
     kind,
     read_trips,
     report,
-    serve,
     summary,
     travel,
-)  # fmt: skip
+)
 from overture_valhalla.loader import build
+from overture_valhalla.runtime import BUILDER, serve
 
 CHECKS = Path(__file__).parent.parent / "checks"
 # A block about 1.1 km wide and 2.2 km high. West is the short way from near A to near D.

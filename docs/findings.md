@@ -208,7 +208,7 @@ the Overture build. The report also highlights cases that start passing again.
 
 We compile against each release's own headers, so changes in the layout of its structs take care of
 themselves. Behavior does not: 3.8.3 compiles with a two-line change, but then ignores timed closures
-and loses timed speed limits. A version counts as supported once `tests/test_tiles.py` passes on it.
+and loses timed speed limits. See the [compatibility checks](runbook.md#valhalla-compatibility) for each supported release.
 
 ## Scale
 
