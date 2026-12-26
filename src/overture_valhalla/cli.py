@@ -1,6 +1,7 @@
 import argparse
 import json
 import sys
+import tomllib
 from pathlib import Path
 
 from .loader import SchemaError, build
@@ -60,13 +61,16 @@ def main() -> int:
     args = parser.parse_args()
     try:
         return _build(args) if args.cmd == "build" else _route(args, parser)
-    except (SchemaError, ValhallaError) as exc:
+    except (OSError, SchemaError, ValhallaError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
 
 def _build(args) -> int:
-    result = build(args.config, args.out)
+    try:
+        result = build(args.config, args.out)
+    except tomllib.TOMLDecodeError as exc:
+        raise SchemaError(f"{args.config}: {exc}") from exc
     print("segments used")
     for source, n in result.pop("rows"):
         print(f"  {source:<50}{n:>12,}")
