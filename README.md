@@ -84,8 +84,11 @@ For a country as large as Germany, see [large areas](docs/large-areas.md) first.
 
 ## How it compares with Valhalla on OSM
 
-We made the same 400 random trips in each area on both builds. "Same" means the time is within 10% or a minute, and the
-length within 10% or half a kilometer. It doesn't mean that the route is right, or that every street was checked.
+We compared 400 trips per area. The table counts trips where the earlier check flagged no difference.
+It allowed the larger of 10% or one minute for travel time and the larger of 10% or half a kilometer
+for distance. It also counted trips that neither build could route. Different streets can give similar
+times and distances. [Current reports](docs/findings.md#release-check) show reachability and route
+shape separately.
 
 | | Car, of 200 | Truck, of 60 | Walking, of 70 | Bike, of 70 | All |
 |---|---|---|---|---|---|
@@ -98,7 +101,7 @@ length within 10% or half a kilometer. It doesn't mean that the route is right, 
 | Luxembourg | 173 | 49 | 68 | 57 | 87% |
 
 Long trips differ more. By a stricter count, 204 of 720 trips across the lower 48 states differ by over 5% in time or
-length. For 707 of the 720, the time is within 10%. [More on both](docs/what-works.md#how-often-the-route-is-the-same).
+length. For 707 of the 720, the time is within 10%. [More on both](docs/what-works.md#comparing-trips).
 
 ### Compare with OSM
 
