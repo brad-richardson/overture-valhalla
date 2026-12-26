@@ -14,7 +14,9 @@ def digest(path: Path) -> str:
         return hashlib.file_digest(source, "sha256").hexdigest()
 
 
-def write(out: Path, build_id: int, config: Path, sources: list[dict], options: Options):
+def write(
+    out: Path, build_id: int, config: Path, sources: list[dict], options: Options, coverage: dict
+):
     inputs = []
     for source in sources:
         item = {"name": source["name"], "type": source.get("type", "segment")}
@@ -40,6 +42,7 @@ def write(out: Path, build_id: int, config: Path, sources: list[dict], options: 
         "config_sha256": digest(config),
         "options": options._asdict(),
         "sources": inputs,
+        "coverage": coverage,
         "files": {p.name: digest(p) for p in outputs},
     }
     temp = out / "manifest.json.tmp"
