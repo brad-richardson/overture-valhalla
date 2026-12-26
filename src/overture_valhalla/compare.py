@@ -106,15 +106,8 @@ def read_trips(path: Path) -> list[Trip]:
                     raise SchemaError(f"{where}: invalid {end} longitude or latitude") from None
                 coords.append((x, y))
             depart = row.get("depart", "").strip()
-            if depart:
-                try:
-                    if (
-                        datetime.fromisoformat(depart).isoformat(timespec="minutes") != depart
-                        or len(depart) != 16
-                    ):
-                        raise ValueError
-                except ValueError:
-                    raise SchemaError(f"{where}: depart needs local YYYY-MM-DDTHH:MM") from None
+            if depart and not valid_depart(depart):
+                raise SchemaError(f"{where}: depart needs local YYYY-MM-DDTHH:MM")
             trips[key] = Trip(key, mode, *coords, depart)
     if not trips:
         raise SchemaError(f"{path}: no trips")
