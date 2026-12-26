@@ -33,11 +33,10 @@ Next we'd like to make each result easy to verify.
 
 ## Try a change on the map
 
-Turn the [street closure test](../tests/test_tiles.py#L113-L120) into a small, self-contained example.
-Close one street to motor vehicles. A driver should take a detour, a pedestrian should still use the street, and
-removing the closure should restore the original routes.
+The [street closure demo](closure-demo.md) now shows four routes on one block. A driver takes a
+detour while a pedestrian still uses the street. Select the street to inspect the rule that changed.
 
-- Package the example and a prebuilt tile writer so the first run takes fewer steps.
+- Publish a prebuilt tile writer to shorten the first run.
 - Extend the map from `route --map` to let you pick two points, switch travel modes and compare
   the routes before and after an edit.
 - Select a road to see its original segment ID, the applicable rules and any defaults used in

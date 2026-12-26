@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>A street closure · Overture Valhalla</title>
+<style>
+* { box-sizing:border-box }
+body { margin:0; color:#152e38; background:#f7f8f6; font:16px/1.5 system-ui,sans-serif }
+main { max-width:1060px; padding:32px 24px; margin:auto }
+header, nav, .stats, .controls, footer { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap }
+header, footer { color:#476068; font-size:13px }
+header strong { color:#116357; font-size:14px }
+h1 { font-size:clamp(26px,4vw,40px); line-height:1.2; letter-spacing:-.035em; margin:24px 0 6px }
+p { margin:0 }
+.controls { margin:24px 0 16px }
+nav { gap:4px; padding:4px; border-radius:12px; background:#e7ecea }
+button { border:none; font:inherit; font-size:14px; font-weight:600; cursor:pointer; color:inherit; background:none; padding:9px 18px; border-radius:8px }
+button:hover { background:#d6e3df }
+button[aria-pressed=true] { color:white; background:#153f42 }
+button:focus-visible, summary:focus-visible { outline:3px solid #0d79ed; outline-offset:2px }
+#delta { font-weight:600; color:#185b52 }
+.maps { display:grid; grid-template-columns:1fr 1fr; gap:18px }
+article, aside { min-width:0; border:1px solid #d4dedb; background:white; border-radius:15px; overflow:hidden }
+article { --route:#235bcc }
+article:last-child { --route:#007865 }
+.stats { padding:16px 19px }
+h2 { font-size:17px; margin:0 }
+.stats strong { font-size:15px; font-variant-numeric:tabular-nums; color:var(--route) }
+svg { display:block; background:#e9eee9; width:100% }
+svg text { font:600 15px system-ui; fill:#35555d; pointer-events:none }
+svg .marker { fill:white; font-size:14px }
+svg .road { cursor:pointer; stroke:transparent; stroke-width:24; fill:none }
+svg .road:hover { stroke:#12443e22 }
+.sequence { font:14px ui-monospace,monospace; padding:15px 19px; color:var(--route) }
+aside { padding:16px 20px; margin-top:18px }
+aside .controls { margin:0 0 10px }
+aside button { padding:6px 12px }
+aside p, summary { font-size:14px }
+summary { cursor:pointer; color:#126158; margin-top:12px; font-weight:600 }
+pre { white-space:pre-wrap; overflow-wrap:anywhere; background:#f1f5f4; margin:10px 0 0; padding:14px; border-radius:8px; font-size:13px }
+footer { margin-top:18px }
+@media(max-width:740px) {
+  main { padding:18px 14px }
+  .maps { grid-template-columns:1fr; gap:12px }
+  aside { padding:14px }
+  nav button { padding:7px 10px }
+  .stats, .sequence { padding:12px 14px }
+  .controls { margin:16px 0 12px }
+}
+</style>
+<main>
+  <header><strong>overture-valhalla</strong><span id="version"></span></header>
+  <h1>One street closes to motor vehicles</h1>
+  <p>Travel from A to B around the same block. Only the access rule on the west side changes.</p>
+  <div class="controls">
+    <nav aria-label="Travel mode">
+      <button data-mode="auto" aria-pressed="true">Driving</button>
+      <button data-mode="pedestrian" aria-pressed="false">Walking</button>
+    </nav>
+    <p id="delta" aria-live="polite"></p>
+  </div>
+  <div class="maps">
+    <article id="before">
+      <div class="stats"><h2>Before</h2><strong></strong></div>
+      <svg viewBox="0 0 460 322" role="img"></svg>
+      <p class="sequence"></p>
+    </article>
+    <article id="after">
+      <div class="stats"><h2>After</h2><strong></strong></div>
+      <svg viewBox="0 0 460 322" role="img"></svg>
+      <p class="sequence"></p>
+    </article>
+  </div>
+  <aside>
+    <div class="controls">
+      <h2>Inspect a segment</h2>
+      <nav aria-label="Segment ID">
+        <button data-side="west">West</button><button data-side="north">North</button>
+        <button data-side="east">East</button><button data-side="south">South</button>
+      </nav>
+    </div>
+    <p id="detail" aria-live="polite"></p>
+    <details><summary>Overlay row from closure.parquet</summary><pre></pre></details>
+  </aside>
+  <footer><span>Synthetic example · Four residential roads</span><span>Saved routes from before.toml and after.toml</span></footer>
+</main>
+<noscript>Enable JavaScript to compare the four saved routes.</noscript>
+<script>
+const data = __TRIPS__;
+const roads = data.roads.features;
+const $ = selector => document.querySelector(selector);
+let mode = "auto", side = data.overlay.id;
+$("#version").textContent = "Valhalla " + data.version + "  /  Closure demo";
+$("pre").textContent = JSON.stringify(data.overlay, null, 2);
+
+// A local view of the square test block. The center and surrounding blocks are decorative.
+const points = roads.flatMap(road => road.geometry.coordinates);
+const left = Math.min(...points.map(p => p[0])), topLat = Math.max(...points.map(p => p[1]));
+const scale = 218 / (Math.max(...points.map(p => p[0])) - left);
+const xy = ([x,y]) => [121 + (x-left)*scale, 52 + (topLat-y)*scale];
+const line = coords => coords.map(p => xy(p).join(",")).join(" ");
+function marker(point, label) {
+  return '<g transform="translate('+xy(point)+')"><circle r="14" fill="#19323a" stroke="white" stroke-width="3"/>'+
+    '<text class="marker" y="5" text-anchor="middle">'+label+'</text></g>';
+}
+function draw(stage) {
+  const panel = $("#"+stage), svg = panel.querySelector("svg");
+  const trip = data.routes[stage][mode];
+  const changed = stage === "after";
+  panel.querySelector("strong").textContent = trip.km.toFixed(2)+" km  ·  "+(trip.seconds/60).toFixed(1)+" min";
+  panel.querySelector(".sequence").textContent = trip.segments.join(" → ");
+  svg.setAttribute("aria-label", stage+" route from A to B via "+trip.segments.join(", "));
+  svg.innerHTML = `
+    <defs><pattern id="blocks-${stage}" width="74" height="54" patternUnits="userSpaceOnUse">
+      <rect x="4" y="4" width="30" height="41" rx="3" fill="#dbe3df"/>
+      <rect x="39" y="4" width="27" height="23" rx="3" fill="#dbe3df"/>
+    </pattern></defs>
+    <rect width="460" height="322" fill="url(#blocks-${stage})"/>
+    <rect x="93" y="24" width="274" height="274" rx="26" fill="#e9eee9"/>
+    <rect x="137" y="68" width="186" height="186" rx="9" fill="#d4e6d1"/>
+    <path d="M137 208 Q210 201 236 159 T323 100 M192 68 Q190 114 236 159 T279 254"
+      stroke="#f2f5e9" stroke-width="6" fill="none"/>
+    <g fill="#b7d6b6">${[[170,118],[185,130],[288,210],[282,194],[268,205],[180,229],[296,149]].map(
+      ([x,y])=>`<circle cx="${x}" cy="${y}" r="9"/>`).join("")}</g>
+    <rect x="121" y="52" width="218" height="218" stroke="white" stroke-width="19" fill="none" stroke-linejoin="round"/>
+    <g text-anchor="middle" stroke="#e9eee9" stroke-width="5" paint-order="stroke">
+      <text x="230" y="29">North</text><text x="230" y="303">South</text>
+      <text x="76" y="165">West</text><text x="381" y="165">East</text>
+    </g>`;
+  for (const road of roads) {
+    const path = line(road.geometry.coordinates);
+    if (road.properties.id === side)
+      svg.innerHTML += `<polyline points="${path}" fill="none" stroke="#19323a" stroke-opacity=".16" stroke-width="23" stroke-linecap="round"/>`;
+    if (changed && road.properties.id === data.overlay.id)
+      svg.innerHTML += `<polyline points="${path}" fill="none" stroke="#cb512a" stroke-width="15" stroke-dasharray="5 5"/>`;
+  }
+  svg.innerHTML += `<polyline points="${line(trip.line)}" fill="none" stroke="var(--route)" stroke-width="7" stroke-linejoin="round" stroke-linecap="round"/>`
+    + marker(data.start,"A") + marker(data.end,"B");
+  if (changed) svg.innerHTML += `<g transform="translate(151 153)"><rect width="117" height="39" rx="6" fill="#fff4e9"/>
+    <text x="58" y="16" text-anchor="middle" style="fill:#923c20;font-size:12px">Motor vehicles</text>
+    <text x="58" y="30" text-anchor="middle" style="fill:#923c20;font-size:12px">prohibited</text></g>`;
+  for (const road of roads) {
+    const hit = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
+    hit.setAttribute("class","road");
+    hit.setAttribute("points",line(road.geometry.coordinates));
+    hit.onclick = () => { side = road.properties.id; update(); };
+    svg.append(hit);
+  }
+}
+function update() {
+  document.querySelectorAll("[data-mode]").forEach(b => b.setAttribute("aria-pressed", b.dataset.mode === mode));
+  document.querySelectorAll("[data-side]").forEach(b => b.setAttribute("aria-pressed", b.dataset.side === side));
+  const before = data.routes.before[mode], after = data.routes.after[mode];
+  const delta = after.km - before.km;
+  $("#delta").textContent = delta === 0 ? "Same distance after the closure" :
+    (delta > 0 ? "+" : "") + delta.toFixed(2)+" km  ·  "+((after.seconds-before.seconds)/60).toFixed(1)+" extra min";
+  const road = roads.find(r => r.properties.id === side);
+  const usage = trip => trip.segments.includes(side) ? "used" : "skipped";
+  $("#detail").textContent = side+" · "+road.properties.class+" · "+usage(before)+" before, "+usage(after)+" after. "+
+    (side === data.overlay.id ? "The overlay denies motor vehicles. Walking is still allowed." : "The overlay leaves this segment unchanged.");
+  draw("before"); draw("after");
+}
+document.querySelectorAll("[data-mode]").forEach(b => b.onclick = () => { mode = b.dataset.mode; update(); });
+document.querySelectorAll("[data-side]").forEach(b => b.onclick = () => { side = b.dataset.side; update(); });
+update();
+</script>
+</html>

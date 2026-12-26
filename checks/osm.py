@@ -29,7 +29,7 @@ import sys
 from pathlib import Path
 
 import duckdb
-from release import WORK, built, image, regions
+from release import WORK, built, regions
 
 from overture_valhalla.compare import (
     BROKEN,
@@ -44,6 +44,7 @@ from overture_valhalla.compare import (
     Made,
     _link,
     _made,
+    build_image,
     comparison_table,
     read_trips,
     serve,
@@ -148,7 +149,7 @@ def main() -> int:
     if not pbf.exists():
         raise SystemExit(f"no {pbf}: see the top of {__file__}")
     release = args.release or pick()
-    image()
+    build_image()
 
     folder = built(release, args.city)
     trips = read_trips(HERE / "trips" / f"{args.city}.csv")

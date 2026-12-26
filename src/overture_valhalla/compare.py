@@ -80,6 +80,15 @@ def _docker(*args: str | Path) -> str:
     return done.stdout.strip()
 
 
+def build_image() -> str:
+    """Build the tile writer from this checkout, as docker compose up does."""
+    context = Path(__file__).resolve().parents[2] / "docker"
+    if not (context / "Dockerfile").exists():
+        raise ValhallaError("Run this command from a source checkout with uv run.")
+    _docker("build", "-q", "-t", BUILDER, "--build-arg", f"VALHALLA_VERSION={VERSION}", context)
+    return BUILDER
+
+
 @contextmanager
 def serve(built: Path) -> Iterator[Call]:
     """Make tiles from the files `build` wrote, and run Valhalla on them until done."""

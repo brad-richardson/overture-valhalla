@@ -15,7 +15,7 @@ def expected(monkeypatch, tmp_path):
     import expected
 
     monkeypatch.setattr(expected, "WORK", tmp_path)
-    monkeypatch.setattr(expected, "image", lambda: None)
+    monkeypatch.setattr(expected, "build_image", lambda: None)
     monkeypatch.setattr(expected, "built", lambda *args: tmp_path / "out")
     monkeypatch.setattr("sys.argv", ["expected.py", "example"])
     # The middle half runs from (0, 0) to (0.001, 0), about 111 m.

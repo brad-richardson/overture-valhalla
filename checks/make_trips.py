@@ -14,9 +14,9 @@ import sys
 from pathlib import Path
 
 import duckdb
-from release import HERE, built, image, regions
+from release import HERE, built, regions
 
-from overture_valhalla.compare import BIT, Trip, serve, travel
+from overture_valhalla.compare import BIT, Trip, build_image, serve, travel
 
 # mode: trips per city, shortest and longest straight line in km. regions.toml can say otherwise.
 WANTED = {
@@ -61,7 +61,7 @@ def candidates(out: Path, mode: str, country: str | None) -> list[tuple[float, f
 
 
 def main(release: str, cities: list[str]) -> None:
-    image()
+    build_image()
     for city in cities or regions():
         wanted = {m: tuple(v) for m, v in regions()[city].get("trips", WANTED).items()}
         out = built(release, city)

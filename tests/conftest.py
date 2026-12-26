@@ -1,6 +1,4 @@
 import csv
-import subprocess
-from pathlib import Path
 
 import duckdb
 import pytest
@@ -32,14 +30,9 @@ def point(kind, at, **tags):
 @pytest.fixture(scope="session")
 def image():
     """The tile builder, for the Valhalla version in VALHALLA_VERSION."""
-    from overture_valhalla.compare import BUILDER, VERSION
+    from overture_valhalla.compare import build_image
 
-    subprocess.run(
-        ["docker", "build", "-q", "-t", BUILDER, "--build-arg", f"VALHALLA_VERSION={VERSION}",
-         Path(__file__).parent.parent / "docker"],
-        check=True,
-    )  # fmt: skip
-    return BUILDER
+    return build_image()
 
 
 @pytest.fixture
