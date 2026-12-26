@@ -60,6 +60,27 @@ class Change(NamedTuple):
     new: Made | None
     causes: tuple[tuple[str, tuple[str, ...]], ...] = ()  # segment id, what changed
 
+    matches: tuple[tuple[str, str], ...] = ()  # old and new IDs with overlapping lines
+
+    @property
+    def divergence(self):
+        """Strip a common prefix and suffix. Keep repeated visits within the changed portion."""
+        if not self.old or not self.new:
+            return None
+        a, b = self.old.segments, self.new.segments
+        if a == b:
+            return None
+        left = right = 0
+        while left < min(len(a), len(b)) and a[left] == b[left]:
+            left += 1
+        while left + right < min(len(a), len(b)) and a[-right - 1] == b[-right - 1]:
+            right += 1
+        return {
+            "index": left,
+            "before": a[left : len(a) - right],
+            "after": b[left : len(b) - right],
+        }
+
     @property
     def kind(self) -> str:
         """Primary heading for the detailed report. Time takes priority over distance."""
@@ -268,8 +289,8 @@ TABLES = {
     "ways": ("way_id", "modes_forward", "modes_backward"),
     "waynodes": ("shape_index", "node_id", "lon", "lat"),
     "points": ("node_id", "access"),
-    "access": ("way_id", "type", "value", "modes"),
-    "restrictions": ("from_way", "via_node", "vias", "to_way"),
+    "access": ("way_id", "type", "value", "modes", "direction", "during", "except_destination"),
+    "restrictions": ("from_way", "via_node", "vias", "to_way", "modes"),
 }
 
 
@@ -310,17 +331,18 @@ class Build:
         bit = BIT.get(mode, CAR)
         self.con.execute(
             "CREATE OR REPLACE TEMP TABLE mine AS SELECT * FROM way_map "
-            "WHERE list_contains(?::VARCHAR[], segment_id)",
+            "WHERE segment_id IN (SELECT unnest(?::VARCHAR[]))",
             [sorted(ids)],
         )
         rows = self.con.execute(
             f"""WITH
                 limits AS (
-                  SELECT segment_id, list(DISTINCT type || ':' || value ORDER BY type || ':' || value) l
+                  SELECT segment_id, list_sort(list(DISTINCT
+                    concat_ws(':',type,value,direction,except_destination,during))) l
                   FROM access JOIN mine USING (way_id) WHERE modes::INT & {bit} > 0 GROUP BY 1),
                 turns AS (
                   SELECT segment_id, count(DISTINCT (via_node, vias, to_way)) t
-                  FROM restrictions r JOIN mine m ON m.way_id = r.from_way GROUP BY 1),
+                  FROM restrictions r JOIN mine m ON m.way_id = r.from_way WHERE modes::INT & {bit} > 0 GROUP BY 1),
                 stops AS (
                   SELECT segment_id, count(DISTINCT node_id) FILTER (access::INT & {bit} = 0) b,
                          count(DISTINCT node_id) FILTER (access::INT & {bit} > 0) c
@@ -334,7 +356,7 @@ class Build:
                 SELECT segment_id,
                        sum(part * (modes_forward::INT & {bit} > 0)::INT) / sum(part),
                        sum(part * (modes_backward::INT & {bit} > 0)::INT) / sum(part),
-                       sum(part * destination::INT) / sum(part),
+                       sum(part * {"destination_truck" if mode == "truck" else "destination"}::INT) / sum(part),
                        sum(part * speed::DOUBLE) / sum(part),
                        arg_max(road_class::INT, part), arg_max("use"::INT, part),
                        any_value(l), any_value(b), any_value(c), any_value(t),
@@ -355,7 +377,7 @@ class Build:
             self.con.execute(
                 f"""SELECT segment_id, string_agg(DISTINCT reason, '; ')
                     FROM read_parquet({_quote(self.built / "skipped.parquet")})
-                    WHERE list_contains(?::VARCHAR[], segment_id)
+                    WHERE segment_id IN (SELECT unnest(?::VARCHAR[]))
                     AND segment_id NOT IN (SELECT segment_id FROM way_map) GROUP BY 1""",
                 [sorted(ids)],
             ).fetchall()
@@ -365,25 +387,36 @@ class Build:
         """The straight pieces segments are made of, whichever way they are drawn."""
         return self.con.execute(
             "SELECT DISTINCT segment_id, least(here, before), greatest(here, before) FROM nodes "
-            "WHERE before IS NOT NULL AND list_contains(?::VARCHAR[], segment_id)",
+            "WHERE before IS NOT NULL AND segment_id IN (SELECT unnest(?::VARCHAR[]))",
             [sorted(ids)],
         ).fetchall()
 
-    def on_same_line(self, other: Build, ids: set[str]) -> set[str]:
-        """Segments of `other` whose line is still here, under another id."""
-        # Not just the points: a removed straight road has two, and its neighbours still have them.
-        pieces = other.pieces(ids)
-        self.con.execute("CREATE OR REPLACE TEMP TABLE line (id VARCHAR, a VARCHAR, b VARCHAR)")
-        if pieces:
-            self.con.executemany("INSERT INTO line VALUES (?, ?, ?)", pieces)
-        return {
-            r[0]
-            for r in self.con.execute(
-                """SELECT id FROM line GROUP BY id HAVING count(*) FILTER (
-                     (a, b) IN (SELECT (least(here, before), greatest(here, before)) FROM nodes)
-                   ) >= 0.9 * count(*)"""
-            ).fetchall()
-        }
+    def matching_lines(self, other: Build, ids: set[str]) -> dict[str, tuple[str, ...]]:
+        """Find IDs here covering each full line in other, even if the vertices changed."""
+        if not ids or not (pieces := other.pieces(ids)):
+            return {}
+        self.con.execute("LOAD spatial")
+        # Intersecting at a corner does not count. Require positive shared length and
+        # full coverage of the original. Never infer connectivity or direction from this.
+        rows = self.con.execute(
+            """
+            WITH wanted AS (
+              SELECT id, ST_Collect(list(ST_GeomFromText('LINESTRING(' || a || ',' || b || ')'))) AS line
+              FROM (SELECT unnest(?) id, unnest(?) a, unnest(?) b)
+              WHERE a <> b GROUP BY id),
+            candidates AS (
+              SELECT segment_id, ST_GeomFromText('LINESTRING(' || here || ',' || before || ')') AS piece
+              FROM nodes WHERE before IS NOT NULL AND before <> here),
+            shared_pieces AS (
+              SELECT id, segment_id, line, piece
+              FROM candidates JOIN wanted ON ST_Intersects(piece, line)
+              WHERE ST_Length(ST_Intersection(piece,line)) > 0)
+            SELECT id, list(DISTINCT segment_id ORDER BY segment_id)
+            FROM shared_pieces GROUP BY id HAVING ST_CoveredBy(any_value(line), ST_Union_Agg(piece))
+        """,
+            [list(col) for col in zip(*pieces)],
+        ).fetchall()
+        return {key: tuple(values) for key, values in rows}
 
 
 def differences(old: Segment, new: Segment, mode: str) -> list[str]:
@@ -433,12 +466,17 @@ def compare(old_dir: Path, new_dir: Path, trips: list[Trip]) -> list[Change]:
     for built in (old_dir, new_dir):
         with serve(built, timezones=any(t.depart for t in trips)) as call:
             made.append(travel(call, built / "way_map.parquet", trips))
-    old, new = made
-    changed_trips = [t for t in trips if kind(old[t.id], new[t.id]) not in (WITHIN, NEITHER)]
+    return explain(old_dir, new_dir, trips, *made)
+
+
+def explain(old_dir: Path, new_dir: Path, trips: list[Trip], old: dict, new: dict) -> list[Change]:
+    """Investigate changes even when a different path takes the same time."""
+    changed_trips = [t for t in trips if old[t.id] != new[t.id]]
 
     if not changed_trips:
         return [Change(t, old[t.id], new[t.id]) for t in trips]
     causes: dict[str, list[tuple[str, tuple[str, ...]]]] = defaultdict(list)
+    matches = {}
     builds = Build(old_dir), Build(new_dir)
     for mode in sorted({t.mode for t in trips}):
         changed = [t for t in changed_trips if t.mode == mode]
@@ -447,11 +485,22 @@ def compare(old_dir: Path, new_dir: Path, trips: list[Trip]) -> list[Change]:
             continue
         before, after = (b.segments(used, mode) for b in builds)
         gone, added = used - after.keys(), used - before.keys()
-        renamed = builds[1].on_same_line(builds[0], gone) | builds[0].on_same_line(builds[1], added)
+        covered = builds[1].matching_lines(builds[0], gone)
+        reverse = builds[0].matching_lines(builds[1], added)
+        # The detour may avoid the replacement entirely. Check the reverse direction
+        # for those IDs too. Only compare rules on lines with the same full extent.
+        old_extra = {v[0] for v in reverse.values() if len(v) == 1} - used
+        new_extra = {v[0] for v in covered.values() if len(v) == 1} - used
+        if old_extra:
+            covered.update(builds[1].matching_lines(builds[0], old_extra))
+            before.update(builds[0].segments(old_extra, mode))
+        if new_extra:
+            reverse.update(builds[0].matching_lines(builds[1], new_extra))
+            after.update(builds[1].segments(new_extra, mode))
         reasons = builds[1].left_out(gone)
         what: dict[str, tuple[str, ...]] = {}
         for s in used:
-            if s in renamed:
+            if (s in gone and s in covered) or (s in added and s in reverse):
                 continue
             if s in gone:
                 what[s] = (
@@ -465,12 +514,35 @@ def compare(old_dir: Path, new_dir: Path, trips: list[Trip]) -> list[Change]:
                 what[s] = tuple(words)
         for t in changed:
             a, b = (m.segments if m else () for m in (old[t.id], new[t.id]))
+            relevant = {(s, u) for s in a for u in covered.get(s, ())}
+            relevant.update((s, u) for u in b for s in reverse.get(u, ()))
+            matches[t.id] = tuple(sorted(relevant))
             # Break ties in favor of segments used by only one route.
             shared = set(a) & set(b)
             known = [s for s in dict.fromkeys((*a, *b)) if s in what]
             known.sort(key=lambda s: (-_seriousness(before.get(s), after.get(s)), s in shared))
             causes[t.id] = [(s, what[s]) for s in known]
-    return [Change(t, old[t.id], new[t.id], tuple(causes[t.id])) for t in trips]
+            for s, u in matches[t.id]:
+                if covered.get(s) != (u,) or reverse.get(u) != (s,):
+                    continue
+                left, right = before[s], after[u]
+                notes = []
+                # Segment direction can flip when IDs change.
+                if sorted(left[:2]) != sorted(right[:2]):
+                    notes.append(f"{mode} access differs")
+                if left.destination != right.destination:
+                    notes.append("destination access differs")
+                if left.limits != right.limits:
+                    notes.append("size, weight or time limits differ")
+                if abs(left.kmh - right.kmh) >= 1:
+                    notes.append(f"average speed {left.kmh:g} to {right.kmh:g} km/h")
+                if notes:
+                    causes[t.id].append((s, (f"overlap with {u} · " + ", ".join(notes),)))
+    for network in builds:
+        network.con.close()
+    return [
+        Change(t, old[t.id], new[t.id], tuple(causes[t.id]), matches.get(t.id, ())) for t in trips
+    ]
 
 
 def summary(changes: list[Change]) -> list[dict]:
@@ -577,9 +649,18 @@ def report(
         lines += ["", f"## {heading}{shown}", ""]
         for c in mine[:most]:
             lines.append(f"- **{c.trip.id}** ({_link(c.trip)}): {_made(c.old)} to {_made(c.new)}")
+            if section := c.divergence:
+                left = section["before"]
+                right = section["after"]
+                lines.append(
+                    f"  - First different segment at position {section['index'] + 1} · "
+                    f"{f'`{left[0]}`' if left else 'no extra segment'} → "
+                    f"{f'`{right[0]}`' if right else 'no extra segment'}"
+                )
+            lines += [f"  - Shared geometry · `{s}` → `{u}`" for s, u in c.matches[:3]]
             lines += [f"  - `{s}` {', '.join(what)}" for s, what in c.causes[:3]]
             if not c.causes:
-                lines.append("  - No change found on the segments either route uses.")
+                lines.append("  - No further rule or network change identified on these routes.")
     return "\n".join(lines) + "\n"
 
 

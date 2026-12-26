@@ -25,7 +25,7 @@ from .compare import (
     summary,
 )
 from .loader import SchemaError, build
-from .lookup import _decode
+from .lookup import ValhallaError, _decode
 
 
 def metadata(folder: Path) -> dict:
@@ -45,6 +45,8 @@ def _route(made: Made | None, trip):
     if not made:
         return None
     line = [p for shape in made.shapes for p in _decode(shape)]
+    if not line:
+        raise ValhallaError(f"{trip.id}: invalid route geometry")
     return {
         "seconds": made.seconds,
         "km": made.km,
@@ -65,6 +67,8 @@ def result(c: Change) -> dict:
         "shape_changed": c.old.shapes != c.new.shapes if both else None,
         "before": _route(c.old, c.trip),
         "after": _route(c.new, c.trip),
+        "divergence": c.divergence,
+        "line_matches": [{"before": s, "after": u} for s, u in c.matches],
         "observations": [{"segment": key, "changes": words} for key, words in c.causes],
     }
 
