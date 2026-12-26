@@ -175,6 +175,8 @@ new routes give leads to investigate. For example, a segment ID can disappear wh
 ### Trips with a known answer
 
 Run `uv run python checks/expected.py` to try the [individual cases](../checks/expected.toml).
+See [how to add a case](cases.md) for directed turns in Nairobi, truck weights in London
+and a tunnel closure tested before and during its local time window.
 The check compares the route's shape and length with the requested stretch of road. A detour must
 reach the other end. Missing routes, missing segments and inconclusive geometry need review. Two
 nearby roads can fall within the same five-meter corridor, so the check alone cannot prove which

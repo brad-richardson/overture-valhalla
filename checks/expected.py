@@ -19,7 +19,7 @@ from typing import NamedTuple
 import duckdb
 from release import WORK, built
 
-from overture_valhalla.compare import build_image, serve, serve_osm
+from overture_valhalla.compare import build_image, serve, serve_osm, valid_depart
 from overture_valhalla.lookup import Call, NoRoute, _decode
 from overture_valhalla.releases import pick
 
@@ -27,6 +27,11 @@ HERE = Path(__file__).parent
 OSM = HERE.parent / "build" / "osm"
 SNAP_M = 5  # how near the trip must start and end to the points asked for
 SLACK = 1.1, 20  # how much longer than the way along the segment a trip may be, and still use it
+
+
+class Section(NamedTuple):
+    segment: str
+    along: tuple[float, float]
 
 
 class Case(NamedTuple):
@@ -39,6 +44,8 @@ class Case(NamedTuple):
     options: tuple[tuple[str, float], ...]
     issue: str
     known_failure: str = ""
+    turn: Section | None = None
+    depart: str = ""
 
 
 class Point(NamedTuple):
@@ -48,9 +55,26 @@ class Point(NamedTuple):
     interval: bytes
 
 
+def section(name: str, data: dict) -> Section:
+    along = data.get("along")
+    if (
+        not isinstance(along, list)
+        or len(along) != 2
+        or along[0] == along[1]
+        or not all(type(x) in (int, float) and 0 <= x <= 1 for x in along)
+    ):
+        raise SystemExit(f"{name}: along needs two distinct fractions between 0 and 1")
+    return Section(data["segment"], tuple(along))
+
+
 def cases() -> list[Case]:
     found = tomllib.loads((HERE / "expected.toml").read_text())["case"]
+    result = []
+    names = set()
     for c in found:
+        if not c["name"].strip() or c["name"] in names:
+            raise SystemExit(f"missing or duplicate case name {c['name']!r}")
+        names.add(c["name"])
         if c["expect"] not in ("use", "avoid"):
             raise SystemExit(f"{c['name']}: expect must be use or avoid")
         failure = c.get("known_failure")
@@ -60,29 +84,51 @@ def cases() -> list[Case]:
             or failure not in ("use", "avoid", "off_target")
         ):
             raise SystemExit(f"{c['name']}: check known_failure and its issue")
-    return [Case(c["name"], c["city"], c["mode"], c["segment"], tuple(c["along"]), c["expect"],
-                 tuple(c.get("options", {}).items()), c.get("issue", ""), c.get("known_failure", ""))
-            for c in found]  # fmt: skip
+        depart = c.get("depart", "")
+        if "depart" in c and not valid_depart(depart):
+            raise SystemExit(f"{c['name']}: quote depart as YYYY-MM-DDTHH:MM local time")
+        turn = section(c["name"], c["turn"]) if "turn" in c else None
+        result.append(Case(c["name"], c["city"], c["mode"], *section(c["name"], c), c["expect"],
+                           tuple(c.get("options", {}).items()), c.get("issue", ""), failure or "",
+                           turn, depart))  # fmt: skip
+    return result
 
 
 def places(segments: Path, chosen: list[Case]) -> dict[Case, Point]:
-    """Where each case starts and ends, and how far that is along its segment."""
-    con = duckdb.connect()
-    con.execute("LOAD spatial; SET geometry_always_xy = true")
+    """Clip the road or pair of roads in travel order. A turn needs a shared connector."""
     found = {}
-    for case in chosen:
-        a, b = case.along
-        row = con.execute(
-            """WITH section AS (
-                   SELECT ST_LineSubstring(geometry, ?, ?) part FROM read_parquet(?) WHERE id = ?)
-               SELECT ST_X(ST_StartPoint(line)), ST_Y(ST_StartPoint(line)),
-                      ST_X(ST_EndPoint(line)), ST_Y(ST_EndPoint(line)),
-                      ST_Length_Spheroid(line), ST_AsWKB(line)
-               FROM (SELECT IF(?, ST_Reverse(part), part) line FROM section)""",
-            [min(a, b), max(a, b), str(segments), case.segment, a > b],
-        ).fetchone()
-        if row is not None:
-            found[case] = Point((row[0], row[1]), (row[2], row[3]), row[4], row[5])
+    with duckdb.connect() as con:
+        con.execute("LOAD spatial; SET geometry_always_xy = true")
+        for case in chosen:
+            sections = [Section(case.segment, case.along)]
+            if case.turn:
+                sections.append(case.turn)
+            row = con.execute(
+                """WITH wanted AS (
+                       SELECT leg.segment AS id, leg.along[1] AS a, leg.along[2] AS b, i
+                       FROM unnest(?) WITH ORDINALITY AS t(leg, i)),
+                   clipped AS (
+                       SELECT i, ST_LineSubstring(geometry, least(a, b), greatest(a, b)) AS part,
+                              a > b AS reverse_it,
+                              [c.connector_id FOR c IN connectors
+                               IF c."at" = IF(i = 1, b, a)] AS junction
+                       FROM wanted JOIN read_parquet(?) USING (id)),
+                   parts AS (
+                       SELECT list(IF(reverse_it, ST_Reverse(part), part) ORDER BY i) AS p,
+                              list(junction ORDER BY i) AS j
+                       FROM clipped HAVING count(*) = ? AND count(DISTINCT i) = count(*)),
+                   path AS (
+                       SELECT IF(len(p) = 1, p[1], ST_LineMerge(ST_Collect(p), true)) AS line
+                       FROM parts WHERE len(p) = 1 OR (list_has_any(j[1], j[2])
+                           AND ST_Equals(ST_EndPoint(p[1]), ST_StartPoint(p[2]))))
+                   SELECT ST_X(ST_StartPoint(line)), ST_Y(ST_StartPoint(line)),
+                          ST_X(ST_EndPoint(line)), ST_Y(ST_EndPoint(line)),
+                          ST_Length_Spheroid(line), ST_AsWKB(line)
+                   FROM path WHERE ST_GeometryType(line) = 'LINESTRING'""",
+                [[s._asdict() for s in sections], str(segments), len(sections)],
+            ).fetchone()
+            if row is not None:
+                found[case] = Point((row[0], row[1]), (row[2], row[3]), row[4], row[5])
     return found
 
 
@@ -90,6 +136,8 @@ def run(call: Call, case: Case, point: Point) -> tuple[str, str]:
     """Check the route geometry against the requested interval, including partial segments."""
     body = {"locations": [{"lon": x, "lat": y} for x, y in (point.start, point.end)],
             "costing": case.mode, "directions_type": "none"}  # fmt: skip
+    if case.depart:
+        body["date_time"] = {"type": 1, "value": case.depart}
     if case.options:
         body["costing_options"] = {case.mode: dict(case.options)}
     try:
@@ -132,11 +180,16 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("release", nargs="?", help="an Overture release, such as 2026-12-16.0")
     parser.add_argument("--osm", action="store_true", help="also run on tiles built from OSM")
+    parser.add_argument("--city", help="only check this city")
+    parser.add_argument("--case", help="only check this case by its exact name")
     args = parser.parse_args()
+    every = [c for c in cases() if (args.city is None or c.city == args.city)
+             and (args.case is None or c.name == args.case)]  # fmt: skip
+    if not every:
+        parser.error("no matching cases")
     release = args.release or pick()
     build_image()
 
-    every = cases()
     results: dict[tuple[str, Case], tuple[str, str]] = {}
     for city in sorted({c.city for c in every}):
         chosen = [c for c in every if c.city == city]
@@ -149,19 +202,22 @@ def main() -> int:
         elif args.osm:
             print(f"{city}: no {pbf}, so no OSM comparison", file=sys.stderr)
         for label, start, what in builds:
-            with start(what) as call:
+            with start(what, timezones=any(c.depart for c in chosen)) as call:
                 for case in chosen:
                     if case in where:
                         results[label, case] = run(call, case, where[case])
                     else:
-                        results[label, case] = ("stale", f"segment `{case.segment}` missing")
+                        detail = f"segment `{case.segment}` missing"
+                        if case.turn:
+                            detail = f"check turn from `{case.segment}` to `{case.turn.segment}`"
+                        results[label, case] = ("stale", detail)
 
     labels = sorted({label for label, _ in results}, reverse=True)
     lines = [f"# Known-answer trips on {release}", "",
              (f"Use and avoidance are inferred from shape and length with a {SNAP_M} m tolerance. "
               "Nearby roads can share the same geometry."), "",
-             "| Case | Mode | Expect | " + " | ".join(labels) + " |",
-             "|---|---|---|" + "---|" * len(labels)]  # fmt: skip
+             "| Case | City | Mode | Local departure | Expect | " + " | ".join(labels) + " |",
+             "|---|---|---|---|---|" + "---|" * len(labels)]  # fmt: skip
     failed = []
     for case in every:
         cells = []
@@ -183,7 +239,8 @@ def main() -> int:
             cells.append(f"{status} ({outcome}): {said}")
         known = f"[known issue]({case.issue})" if case.issue.startswith("http") else case.issue
         name = case.name + (f" ({known})" if known else "")
-        lines.append(f"| {name} | {case.mode} | {case.expect} | " + " | ".join(cells) + " |")
+        lines.append(f"| {name} | {case.city} | {case.mode} | {case.depart or '—'} | "
+                     f"{case.expect} | " + " | ".join(cells) + " |")  # fmt: skip
     text = "\n".join(lines) + "\n"
     (WORK / "expected.md").write_text(text)
     print(text)

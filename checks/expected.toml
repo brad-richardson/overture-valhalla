@@ -1,7 +1,7 @@
-# Trips with a known right answer. Each one travels along part of a single segment, from one
-# fraction of its length to another; going from a higher fraction to a lower one is against the
-# segment's direction. `expect` says whether the trip should stay on the segment ("use") or must
-# find another way ("avoid").
+# Trips with a known answer. Travel from one fraction of a segment to another. A higher
+# starting fraction means travel against the segment's direction. For a turn, continue
+# onto a second segment. Expect either the direct route ("use") or a detour ("avoid").
+# See docs/cases.md for how to contribute a case.
 #
 # `options` go to Valhalla as costing options for the mode, for example a truck's height in meters.
 # The check compares route shape and length against the requested part of the segment.
@@ -108,3 +108,60 @@ along = [0.15, 0.85]
 expect = "use"
 issue = "The schema has no way to say bicycle=dismount"
 known_failure = "off_target"
+
+# Scrubs Lane has an 18 tonne limit between fractions 0.213 and 0.320.
+[[case]]
+name = "A 12 tonne truck can use Scrubs Lane"
+city = "london"
+mode = "truck"
+segment = "3bffd7f7-b0b6-4f3d-9b12-3f369d052770"
+along = [0.12, 0.52]
+options = { weight = 12.0 }
+expect = "use"
+
+[[case]]
+name = "A 20 tonne truck goes around the weight limit on Scrubs Lane"
+city = "london"
+mode = "truck"
+segment = "3bffd7f7-b0b6-4f3d-9b12-3f369d052770"
+along = [0.12, 0.52]
+options = { weight = 20.0 }
+expect = "avoid"
+
+# The Rotherhithe Tunnel restriction reads Mo22:00-05:00. Both departures are on Monday.
+[[case]]
+name = "Cars use Rotherhithe Tunnel before the closure"
+city = "london"
+mode = "auto"
+segment = "81073b03-5278-49d2-bc67-30fdbae75392"
+along = [0.07, 0.93]
+depart = "2026-12-14T21:00"
+expect = "use"
+
+[[case]]
+name = "Cars detour during the Rotherhithe Tunnel closure"
+city = "london"
+mode = "auto"
+segment = "81073b03-5278-49d2-bc67-30fdbae75392"
+along = [0.07, 0.93]
+depart = "2026-12-14T23:00"
+expect = "avoid"
+
+# The turn from Ralph Bunche Road into Valley Road is prohibited in this direction.
+[[case]]
+name = "Cars avoid the prohibited turn from Ralph Bunche Road into Valley Road"
+city = "nairobi"
+mode = "auto"
+segment = "aba398f0-a6da-4b0e-ba74-4ecc3b531c93"
+along = [0.55, 0.0]
+turn = { segment = "454cd3af-7cb7-46bf-9e9a-09f5270aa415", along = [1.0, 0.87] }
+expect = "avoid"
+
+[[case]]
+name = "Cars can turn from Valley Road into Ralph Bunche Road"
+city = "nairobi"
+mode = "auto"
+segment = "454cd3af-7cb7-46bf-9e9a-09f5270aa415"
+along = [0.87, 1.0]
+turn = { segment = "aba398f0-a6da-4b0e-ba74-4ecc3b531c93", along = [0.0, 0.55] }
+expect = "use"

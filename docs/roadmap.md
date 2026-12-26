@@ -48,8 +48,8 @@ published Overture releases. The [comparison command](compare.md) runs the same 
 local configurations and a trip CSV. It can rerun a single trip by ID. The Markdown summary and
 JSON report let you check where each trip actually started and ended.
 
-- Add cases for turns, vehicle restrictions and trips at specific local times. Extend coverage
-  to more regions and publish instructions for contributing a case.
+The [known-answer cases](cases.md) cover turns, vehicle restrictions and trips at specific
+local times in Boston, London and Nairobi. We welcome cases from other places.
 
 ## Run repeatable builds
 
