@@ -18,12 +18,14 @@ make the trip at all?
 The [comparison reports](findings.md#release-check) now separate reachability, travel time,
 distance and route shape. The [known-answer checks](findings.md#trips-with-a-known-answer)
 require a detour to reach its destination, and the [build summary](input.md) distinguishes
-overlay edits that changed the data from those that had no effect.
+overlay edits that changed the data from those that had no effect. A
+[build ID](input.md#keeping-tiles-and-segment-ids-together) ties the tiles to the file used
+to look up segment IDs.
 
 Next we'd like to make each result easy to verify.
 
-- Record the inputs, settings and software versions for each build. Check that the tiles and
-  the file used to look up segment IDs belong to the same build.
+- Include build IDs in comparison reports and make it easy to spot changes in input coverage,
+  settings and software versions.
 - Show which roads and rules changed where two routes diverge. Account for segments that
   get split or joined between releases.
 - Make the [connector experiment](findings.md#release-check) easy to repeat. Compare a build

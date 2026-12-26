@@ -1,0 +1,127 @@
+"""A numeric way ID is meaningful only in the build that assigned it."""
+
+import hashlib
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import duckdb
+import pytest
+from conftest import road
+
+from overture_valhalla import cli, lookup
+from overture_valhalla.loader import build
+
+LINE = [(0, 0), (0.001, 0)]
+ENDS = [("a", 0.0), ("b", 1.0)]
+TRIP = {"trip": {"legs": [{"shape": "???o}@"}]}}
+
+
+def test_manifest_matches_inputs_and_keeps_sql_private(project, tmp_path):
+    config, out = project(
+        roads=[road("west", LINE, ENDS)], edits=[{"id": "west", "class": "track"}]
+    )
+    config.write_text('setup = ["SELECT 1 AS private_sql"]\n' + config.read_text())
+    build(config, out)
+    text = (out / "manifest.json").read_text()
+    data = json.loads(text)
+    assert "private_sql" not in text and str(tmp_path) not in text
+    assert data["config_sha256"] == hashlib.sha256(config.read_bytes()).hexdigest()
+    assert data["options"]["drive_on_right"]
+    assert data["versions"]["duckdb"]
+    assert data["sources"][1]["type"] == "overlay"
+    assert (
+        data["sources"][1]["sha256"]
+        == hashlib.sha256((tmp_path / "edits.parquet").read_bytes()).hexdigest()
+    )
+    assert data["build_id"] == lookup.map_id(out / "way_map.parquet")
+    assert 0 < data["build_id"] < 2**53
+
+    script = Path(__file__).parents[1] / "docker/build_manifest.py"
+    settings = tmp_path / "valhalla.json"
+    settings.write_text('{"mjolnir":{"timezone":"","concurrency":4}}')
+    target = tmp_path / "tiles.json"
+
+    def verify():
+        return subprocess.run(
+            [sys.executable, script, out, settings, target],
+            check=False,
+            env={**os.environ, "VALHALLA_VERSION": "3.9.3", "SIGNS": "1"},
+            capture_output=True,
+            text=True,
+        )
+
+    verify().check_returncode()
+    assert json.loads(settings.read_text())["mjolnir"]["dataset_id"] == data["build_id"]
+    assert json.loads(target.read_text())["tiles"] == {
+        "timezones": False,
+        "threads": 4,
+        "signs": True,
+    }
+    extra = out / "ways.9999.tsv"
+    extra.touch()
+    assert verify().returncode != 0
+    extra.unlink()
+    (out / "way_map.parquet").write_bytes(b"swapped")
+    failed = verify()
+    assert failed.returncode and "way_map.parquet" in failed.stderr
+
+
+def test_same_way_id_from_another_build_is_refused(project, tmp_path):
+    maps = []
+    for name in ("east", "west"):
+        config, _ = project(roads=[road(name, LINE, ENDS)])
+        build(config, tmp_path / name)
+        maps.append(tmp_path / name / "way_map.parquet")
+
+    def call(action, body):
+        assert action == "trace_attributes"
+        assert "osm_changeset" in body["filters"]["attributes"]
+        return {"osm_changeset": lookup.map_id(maps[0]), "edges": [{"way_id": 1}]}
+
+    assert lookup.segments(call, maps[0], TRIP)[0]["id"] == "east"
+    with pytest.raises(lookup.ValhallaError, match="does not match"):
+        lookup.segments(call, maps[1], TRIP)
+
+
+@pytest.mark.parametrize("other", [None, 124])
+def test_every_leg_must_match_the_map(other):
+    ids = iter([123, other])
+
+    def call(action, body):
+        value = next(ids)
+        return {"edges": [{"way_id": 1}], **({"osm_changeset": value} if value else {})}
+
+    with pytest.raises(lookup.ValhallaError, match="does not match"):
+        lookup.ways(call, {"trip": {"legs": TRIP["trip"]["legs"] * 2}}, build_id=123)
+
+
+def test_an_old_map_needs_a_rebuild(tmp_path):
+    old = tmp_path / "old.parquet"
+    with duckdb.connect() as con:
+        con.execute("COPY (SELECT 1 AS way_id) TO ? (FORMAT parquet)", [str(old)])
+    with pytest.raises(lookup.ValhallaError, match="--no-segments"):
+        lookup.map_id(old)
+
+
+def test_route_without_lookup_makes_only_one_request(monkeypatch, capsys):
+    def call(action, body):
+        assert action == "route"
+        return TRIP
+
+    monkeypatch.setattr(cli, "http", lambda url: call)
+    monkeypatch.setattr("sys.argv", ["x", "route", "0", "0", "1", "1", "--json", "--no-segments"])
+    assert cli.main() == 0
+    assert json.loads(capsys.readouterr().out) == TRIP
+
+
+def test_route_defaults_to_the_local_map(monkeypatch, capsys):
+    def check_map(call, path, points, mode):
+        assert path == Path("build/way_map.parquet")
+        return TRIP
+
+    monkeypatch.setattr(cli, "route", check_map)
+    monkeypatch.setattr("sys.argv", ["x", "route", "0", "0", "1", "1", "--json"])
+    assert cli.main() == 0

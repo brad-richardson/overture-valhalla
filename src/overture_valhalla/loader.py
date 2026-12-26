@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import secrets
 import tempfile
 import time
 import tomllib
@@ -14,7 +15,7 @@ from pathlib import Path
 
 import duckdb
 
-from . import admins, points, roundabouts
+from . import admins, manifest, points, roundabouts
 from .graph import CLASSES, WGS84_A, WGS84_E2, Batch, Options, connect, flatten
 from .schema import REQUIRED, USED, columns, problem
 
@@ -540,10 +541,11 @@ def build(config_path: Path, out: Path) -> dict:
 
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".overture-", dir=out.parent) as tmp:
-        return _build(config, sources, config_path.parent, options, Path(tmp), out)
+        return _build(config, sources, config_path, options, Path(tmp), out)
 
 
-def _build(config, sources, base: Path, options: Options, work: Path, out: Path) -> dict:
+def _build(config, sources, config_path: Path, options: Options, work: Path, out: Path) -> dict:
+    base = config_path.parent
     lap = Laps()
     con = duckdb.connect(work / "work.duckdb")  # on disk, so it may be larger than memory
     con.execute("INSTALL spatial; LOAD spatial; INSTALL httpfs; LOAD httpfs;")
@@ -594,6 +596,9 @@ def _build(config, sources, base: Path, options: Options, work: Path, out: Path)
     changed = _overlay(con, sources)
     lap("combine the sources")
     out.mkdir(parents=True, exist_ok=True)
+    (out / "manifest.json").unlink(missing_ok=True)
+    # The tile header is uint64. Keep the ID exactly representable in JSON clients.
+    build_id = (1 << 52) | secrets.randbits(52)
     for old in out.glob("*.tsv"):
         old.unlink()
     areas = admins.export(con, out, _ranks(sources, "division_area"), _ranks(sources, "division"),
@@ -629,7 +634,8 @@ def _build(config, sources, base: Path, options: Options, work: Path, out: Path)
             f"""COPY (SELECT * FROM read_csv({_quote(out / f"{name}.*.tsv")}, delim='\t',
                       header=true, quote='', escape='',
                       types={{'segment_id': 'VARCHAR', 'source': 'VARCHAR'}}) {extra})
-                TO {_quote(out / f"{name}.parquet")}"""
+                TO {_quote(out / f"{name}.parquet")}
+                (FORMAT parquet, KV_METADATA {{ov_build_id: '{build_id}'}})"""
         )
         for tsv in out.glob(f"{name}.*.tsv"):
             tsv.unlink()
@@ -643,6 +649,8 @@ def _build(config, sources, base: Path, options: Options, work: Path, out: Path)
     ).fetchall()
     con.close()
     lap("way map and report")
+    manifest.write(out, build_id, config_path, sources, options)
+    lap("build manifest")
     made = {k: v for s in sources for k, v in s.get("made", {}).items()}
     return {"rows": rows, "skipped": skipped, "replaced": total - kept, **made, **changed, **counts,
             "segments found to be roundabouts": len(found), "countries and states": areas,

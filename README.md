@@ -52,7 +52,13 @@ Points are longitude first, then latitude. The last part of the output is the Ov
 uses. `--map` also draws the route: open `route.html` in a browser. Add `--mode bicycle`, `pedestrian` or `truck`
 for other routes. Any Valhalla client works on `http://127.0.0.1:8190`.
 
-That took us under a minute, plus what the first `up` does once: it compiles our tile writer (1 to 2 minutes) and
+Each build has its own numeric way IDs. `route` checks that the tiles and `way_map.parquet`
+belong together before showing segment IDs. **Upgrading an existing build?** Rerun `build`, then
+run `docker compose down` and `docker compose up -d --build` once to update the tile builder.
+Use `route --no-segments` for directions or a map without segment lookup.
+[How to check a build](docs/input.md#keeping-tiles-and-segment-ids-together)
+
+The Luxembourg example took us under a minute, plus what the first `up` does once: it compiles our tile writer (1 to 2 minutes) and
 downloads Valhalla's image and time zone boundaries (120 MB on disk). Rules for certain times of day need those. Use
 `TIMEZONES=0 docker compose up -d` to do without. If `up` fails, `docker compose logs tiles` says why.
 

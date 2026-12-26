@@ -69,3 +69,27 @@ The other lost turn restrictions that named Overture's connector ids.
 | `cars_on_ferries` | Default `false`, because Overture does not say which ferries take cars. |
 | `alternate_names` | Default `false`, as in Valhalla. |
 | `infer_roundabouts` | Default `true`. The schema has no way to mark a roundabout, so the build finds them from the shape of the roads. See [gaps](gaps.md#inferred-roundabouts). |
+
+## Keeping tiles and segment IDs together
+
+Each `build` assigns a fresh ID, even if the inputs are unchanged. Keep the output folder
+together until the tiles are built. To serve the tiles on another machine, you can keep just
+`way_map.parquet` on the machine where you run `route`.
+
+- `build/manifest.json` records the build ID, software versions, settings and source order.
+  It includes SHA-256 hashes of the config, Python source, individual local input files and
+  generated files. The manifest includes source names. Paths, queries and setup SQL stay
+  in the config. For URLs, globs and queries, save a snapshot separately if you need to
+  reproduce the inputs. Keep inputs and outputs unchanged while building.
+- The tile builder checks the generated files against the manifest before replacing the graph.
+  It copies the manifest to `/tiles/graph/manifest.json` with the Valhalla version, thread
+  count and settings for time zones and signs. Hashing adds a sequential read of the files.
+- The ID lives in the Parquet metadata and Valhalla's `dataset_id` tile header. Valhalla returns
+  that header as `osm_changeset` in `trace_attributes`. On these tiles the value identifies
+  the transform. It has no connection to an OpenStreetMap edit. Two tile builds from the
+  same transform can use different tile settings and still share the same lookup file.
+
+If the ID is missing or differs, check `--url` and `--way-map`. For older builds, rerun the
+transform and rebuild the Docker image and tiles as described in the [quickstart](../README.md#try-it).
+For directions alone, add `--no-segments` or pass `None` as the Python `route` function's
+`way_map`. This skips tracing and omits the `segments` field from JSON.

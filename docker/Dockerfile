@@ -20,9 +20,11 @@ RUN for tool in writer edges signs; do \
       -lpthread || exit 1; \
     done
 
-# The stock image plus three programs and three scripts.
+# The stock image plus three programs and four scripts.
 FROM valhalla-${VALHALLA_VERSION}
 COPY --from=compile /usr/local/bin/overture-valhalla-writer /usr/local/bin/overture-valhalla-edges \
     /usr/local/bin/overture-valhalla-signs /usr/local/bin/
-COPY build_tiles.sh build_admins.py write_license.sh /usr/local/bin/
+ARG VALHALLA_VERSION
+ENV VALHALLA_VERSION=${VALHALLA_VERSION}
+COPY build_manifest.py build_tiles.sh build_admins.py write_license.sh /usr/local/bin/
 ENTRYPOINT ["build_tiles.sh"]

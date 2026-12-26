@@ -55,7 +55,16 @@ def main() -> int:
     r.add_argument("coords", type=float, nargs="+", metavar="LON LAT")
     r.add_argument("--mode", default="auto", help="auto, bicycle, pedestrian, truck, bus...")
     r.add_argument("--url", default="http://127.0.0.1:8190")
-    r.add_argument("--way-map", type=Path, default=Path("build/way_map.parquet"))
+    attribution = r.add_mutually_exclusive_group()
+    attribution.add_argument(
+        "--no-segments",
+        dest="way_map",
+        action="store_const",
+        const=None,
+        help="route without looking up segment IDs",
+    )
+    attribution.add_argument("--way-map", type=Path)
+    r.set_defaults(way_map=Path("build/way_map.parquet"))
     r.add_argument("--json", action="store_true", help="print the full response")
     r.add_argument("--map", type=Path, metavar="FILE.html", help="also draw the route on a map")
     args = parser.parse_args()
@@ -71,6 +80,7 @@ def _build(args) -> int:
         result = build(args.config, args.out)
     except tomllib.TOMLDecodeError as exc:
         raise SchemaError(f"{args.config}: {exc}") from exc
+    print(f"manifest: {args.out / 'manifest.json'}")
     print("segments used")
     for source, n in result.pop("rows"):
         print(f"  {source:<50}{n:>12,}")
@@ -106,6 +116,8 @@ def _route(args, parser) -> int:
     for leg in result["trip"]["legs"]:
         for m in leg["maneuvers"]:
             print(f"  {m['length']:>6.2f} km  {m['instruction']}")
+    if args.way_map is None:
+        return 0
     print("segments")
     for s in result["segments"]:
         print(f"  {s['source']:<12}{s['id']}")

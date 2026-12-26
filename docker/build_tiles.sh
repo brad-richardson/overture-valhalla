@@ -1,8 +1,8 @@
 #!/bin/bash
 # /load (from `overture-valhalla build`) -> /tiles, using Valhalla's own later build stages.
 set -euo pipefail
-rm -rf /tiles/graph
-mkdir -p /tiles/graph
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
 
 # Rules that depend on the time of day need time zones, which Overture does not have. Valhalla's
 # script downloads them once. Set TIMEZONES=0 to do without: time rules are then ignored.
@@ -19,14 +19,20 @@ fi
 admin= use_admin=False
 if [ -s /load/admins.tsv ]; then
   admin=/tiles/admin.sqlite use_admin=True
-  rm -f "$admin"
-  build_admins.py /load/admins.tsv "$admin"
 fi
 
 valhalla_build_config --mjolnir-tile-dir /tiles/graph --mjolnir-tile-extract '' \
   --mjolnir-traffic-extract '' --mjolnir-admin "$admin" --mjolnir-timezone "$zones" \
   --mjolnir-data-processing-use-admin-db "$use_admin" \
-  --mjolnir-concurrency "${THREADS:-$(nproc)}" > /tiles/valhalla.json
+  --mjolnir-concurrency "${THREADS:-$(nproc)}" > "$work/valhalla.json"
+python3 /usr/local/bin/build_manifest.py /load "$work/valhalla.json" "$work/manifest.json"
+if [ -n "$admin" ]; then
+  rm -f "$admin"
+  build_admins.py /load/admins.tsv "$admin"
+fi
+rm -rf /tiles/graph
+mkdir -p /tiles/graph
+mv "$work/valhalla.json" /tiles/valhalla.json
 overture-valhalla-writer /load /tiles/graph
 valhalla_build_tiles -c /tiles/valhalla.json -s constructedges -e cleanup
 
@@ -37,3 +43,4 @@ fi
 
 # In the tile folder itself, so that it goes along when someone copies the tiles.
 write_license.sh "$admin" "$zones" > /tiles/graph/LICENSE.txt
+mv "$work/manifest.json" /tiles/graph/manifest.json
