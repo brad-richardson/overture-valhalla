@@ -307,3 +307,14 @@ def test_one_way_roads_are_followed_the_way_they_run(load, tmp_path):
     broken = [back[0], {**back[1], "node0": 7}]
     parts, why, _ = cut_off(load, tmp_path, [there, *back], [there, *broken])
     assert (parts, why) == ({BY_ROAD: 2}, {"the same": 2})
+
+
+def test_mismatched_tiles_leave_both_dumps_alone(tmp_path, monkeypatch, capsys):
+    graph = tmp_path / "graph"
+    graph.mkdir()
+    (graph / "manifest.json").write_text('{"versions":{"valhalla":"mismatch"}}')
+    monkeypatch.setattr("sys.argv", ["edges.py", "osm", str(tmp_path)])
+    monkeypatch.setattr(edges, "build_image", lambda: pytest.fail("unexpected Docker call"))
+    with pytest.raises(SystemExit):
+        edges.main()
+    assert "matching VALHALLA_VERSION" in capsys.readouterr().err

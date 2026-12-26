@@ -44,14 +44,12 @@ from overture_valhalla.compare import (
     Made,
     _link,
     _made,
-    build_image,
     comparison_table,
     read_trips,
-    serve,
-    serve_osm,
     trace_trips,
 )
 from overture_valhalla.releases import pick
+from overture_valhalla.runtime import build_image, serve, serve_osm
 
 HERE = Path(__file__).parent
 OSM = HERE.parent / "build" / "osm"

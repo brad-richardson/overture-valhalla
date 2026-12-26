@@ -7,8 +7,9 @@ from pathlib import Path
 import duckdb
 from release import HERE, WORK, build_extract, fetch, regions
 
-from overture_valhalla.compare import alarms, build_image, compare, read_trips
+from overture_valhalla.compare import alarms, compare, read_trips
 from overture_valhalla.releases import pick
+from overture_valhalla.runtime import build_image
 from overture_valhalla.validation import metadata, save
 
 

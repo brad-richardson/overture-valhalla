@@ -3,14 +3,15 @@
 import json
 import shutil
 import subprocess
+from functools import partial
 
 import duckdb
 import pytest
 from conftest import deny, point, road, when
 
-from overture_valhalla.compare import BUILDER, STOCK
 from overture_valhalla.loader import SchemaError, build
 from overture_valhalla.lookup import ValhallaError, route
+from overture_valhalla.runtime import BUILDER, DEFAULT, STOCK, VERSION
 
 pytestmark = [
     pytest.mark.docker,
@@ -48,11 +49,11 @@ def tiles(project, image, zones, tmp_path):
             check=True, capture_output=True,
         )  # fmt: skip
 
-        def call(action, body):
+        def call(action, body, *, service=STOCK):
             done = subprocess.run(
                 ["docker", "run", "--rm", "-v", f"{volume}:/tiles:ro",
                  "-v", f"{zones}:/tiles/timezones.sqlite:ro", "--entrypoint",
-                 "valhalla_service", STOCK, "/tiles/valhalla.json", action, json.dumps(body)],
+                 "valhalla_service", service, "/tiles/valhalla.json", action, json.dumps(body)],
                 check=False, capture_output=True, text=True,
             )  # fmt: skip
             replies = [x for x in done.stdout.splitlines() if x.startswith(("{", "["))]
@@ -63,8 +64,14 @@ def tiles(project, image, zones, tmp_path):
                 raise ValhallaError(reply["error"])
             return reply
 
-        def travel(*points, mode="auto", full=False, **request):
-            result = route(call, out / "way_map.parquet", list(points), mode, **request)
+        def travel(*points, mode="auto", full=False, service=STOCK, **request):
+            result = route(
+                partial(call, service=service),
+                out / "way_map.parquet",
+                list(points),
+                mode,
+                **request,
+            )
             return result if full else [s["id"] for s in result["segments"]]
 
         travel.call = call
@@ -117,6 +124,13 @@ def test_an_overlay_can_close_a_road(tiles):
     travel = tiles(mine=roads, closures=closed)
     assert travel(NEAR_A, NEAR_D) == LONG
     assert travel(NEAR_A, NEAR_D, mode="pedestrian") == SHORT
+
+    # Reuse the exact same tiles, config and way map after upgrading only the service.
+    if VERSION != DEFAULT and VERSION.rsplit(".", 1)[0] == DEFAULT.rsplit(".", 1)[0]:
+        newer = f"ghcr.io/valhalla/valhalla:{DEFAULT}"
+        assert travel.call("status", {}, service=newer)["version"] == DEFAULT
+        assert travel(NEAR_A, NEAR_D, service=newer) == LONG
+        assert travel(NEAR_A, NEAR_D, mode="pedestrian", service=newer) == SHORT
 
 
 def test_each_mode_uses_its_own_network(tiles):

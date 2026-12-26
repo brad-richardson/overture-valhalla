@@ -87,6 +87,6 @@ Most of these are missing or wrong in the data, so any router that reads Overtur
 - **Machine:** a small country runs on a laptop. For Germany plan on 4 cores, 18 GB of memory and an hour, and for the lower
   48 states on three hours and 100 GB of disk. [What it took](large-areas.md).
 - **New data:** each new release means a new build. There are no updates in between, and no live traffic.
-- **Valhalla's version matters.** Releases 3.9.0 to 3.9.3 work. Others are refused, because we write files whose
-  layout can change with each release.
+- **Valhalla's version matters.** We [test releases 3.9.0 through 3.9.3](runbook.md#valhalla-compatibility).
+  Keep the writer and service on the same release. The layout of intermediate files can change.
 - **No whole-world build** has been tried.

@@ -1,4 +1,4 @@
-# The Valhalla releases we support, pinned by digest. To add one, add it here and in writer.cc, then
+# The Valhalla releases we support, pinned by digest. When adding one, see docs/runbook.md and
 # run the tests with VALHALLA_VERSION set to it. Only the chosen one is downloaded.
 ARG VALHALLA_VERSION=3.9.3
 FROM ghcr.io/valhalla/valhalla:3.9.0@sha256:511c095b8caf393dccceb8b519ec96b6f85a0166b2288ba014a8a748acc5a63c AS valhalla-3.9.0
@@ -13,8 +13,9 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
     liblz4-dev libprotobuf-dev libspatialite-dev libsqlite3-dev libzmq3-dev zlib1g-dev libssl-dev \
     libtiff-dev libexpat1-dev libbz2-dev
 COPY writer.cc edges.cc signs.cc /src/
+ARG VALHALLA_VERSION
 RUN for tool in writer edges signs; do \
-      g++ -std=c++20 -O2 -o /usr/local/bin/overture-valhalla-$tool /src/$tool.cc \
+      g++ -std=c++20 -O2 -DOV_EXPECTED_VERSION=\"$VALHALLA_VERSION\" -o /usr/local/bin/overture-valhalla-$tool /src/$tool.cc \
       $(pkg-config --cflags libvalhalla) -L/usr/local/lib -lvalhalla -lprotobuf-lite -lz -llz4 \
       -lcurl -lcrypto -lssl -lexpat -lbz2 -lspatialite -lsqlite3 -lgeos_c -lluajit-5.1 -ltiff \
       -lpthread || exit 1; \

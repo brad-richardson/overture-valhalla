@@ -51,6 +51,7 @@ jobs:
         with:
           python-version: "3.14"
       - run: uv sync --locked
+      - run: docker version
       - run: uv run pytest -q -m docker
 
   publish:
@@ -72,7 +73,7 @@ jobs:
       - run: uv sync --locked
       - name: Test the image that will be pushed
         run: |
-          version=$(uv run python -c 'from overture_valhalla.compare import VERSION; print(VERSION)')
+          version=$(uv run python -c 'from overture_valhalla.runtime import DEFAULT; print(DEFAULT)')
           image="ghcr.io/$GITHUB_REPOSITORY-builder:$version-$GITHUB_SHA"
           docker build -t "$image" --build-arg "VALHALLA_VERSION=$version" \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \

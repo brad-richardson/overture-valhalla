@@ -14,9 +14,10 @@ from pathlib import Path
 
 import duckdb
 
-from overture_valhalla.compare import Change, alarms, build_image, compare, read_trips
+from overture_valhalla.compare import Change, alarms, compare, read_trips
 from overture_valhalla.loader import build
 from overture_valhalla.releases import BUCKET, NotOnline, online, pick
+from overture_valhalla.runtime import build_image
 from overture_valhalla.validation import metadata, save
 
 HERE = Path(__file__).parent

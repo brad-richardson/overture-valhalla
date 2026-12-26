@@ -8,14 +8,8 @@ looked.
 from __future__ import annotations
 
 import csv
-import os
-import subprocess
-import time
-import uuid
 from collections import defaultdict
-from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
 from datetime import datetime
 from itertools import groupby
 from pathlib import Path
@@ -25,13 +19,10 @@ from typing import NamedTuple
 import duckdb
 
 from .loader import SchemaError, _quote, cores
-from .lookup import Call, NoRoute, ValhallaError, http, map_id, ways
+from .lookup import Call, NoRoute, ValhallaError, map_id, ways
 from .rules import BIKE, BUS, CAR, FOOT, TRUCK
+from .runtime import serve
 
-VERSION = os.environ.get("VALHALLA_VERSION", "3.9.3")
-PREBUILT = os.environ.get("OV_BUILDER_IMAGE")
-BUILDER = PREBUILT or f"overture-valhalla-builder:{VERSION}"
-STOCK = f"ghcr.io/valhalla/valhalla:{VERSION}"
 BIT = {"auto": CAR, "truck": TRUCK, "bus": BUS, "bicycle": BIKE, "pedestrian": FOOT}
 # A trip is flagged if it differs by more than both of these.
 SHARE, SECONDS, KM = 0.10, 60, 0.5
@@ -134,95 +125,6 @@ def read_trips(path: Path) -> list[Trip]:
     if not trips:
         raise SchemaError(f"{path}: no trips")
     return list(trips.values())
-
-
-def _docker(*args: str | Path) -> str:
-    done = subprocess.run(["docker", *map(str, args)], check=False, capture_output=True, text=True)
-    if done.returncode:
-        raise ValhallaError(f"docker {args[0]} failed:\n{(done.stdout + done.stderr)[-2000:]}")
-    return done.stdout.strip()
-
-
-def build_image() -> str:
-    """Use an explicitly selected local image, or build the writer from this checkout."""
-    if PREBUILT:
-        label = '{{ index .Config.Labels "io.overture-valhalla.valhalla-version" }}'
-        version = _docker("image", "inspect", "--format", label, BUILDER)
-        if version != VERSION:
-            raise ValhallaError(
-                f"{BUILDER} needs a tile writer for Valhalla {VERSION}, got {version!r}"
-            )
-        return BUILDER
-    context = Path(__file__).resolve().parents[2] / "docker"
-    if not (context / "Dockerfile").exists():
-        raise ValhallaError("Run this command from a source checkout with uv run.")
-    _docker("build", "-q", "-t", BUILDER, "--build-arg", f"VALHALLA_VERSION={VERSION}", context)
-    return BUILDER
-
-
-@contextmanager
-def serve(built: Path, *, timezones: bool = False) -> Iterator[Call]:
-    """Make tiles from the files `build` wrote, and run Valhalla on them until done."""
-    name = f"overture-valhalla-compare-{uuid.uuid4().hex[:8]}"
-    make = ["-e", f"TIMEZONES={int(timezones)}", "-v", f"{built.resolve()}:/load:ro", BUILDER]
-    with _service(name, make) as call:
-        yield call
-
-
-# The same settings as docker/build_tiles.sh, so the two builds differ only in their data. The
-# admin database, for countries, states and the side traffic keeps to, comes from the boundaries in
-# the OSM file. Valhalla's country rules for who may use what are left off, as here.
-_OSM = """set -e
-mkdir -p /tiles/graph
-zones=
-if [ "$TIMEZONES" = 1 ]; then
-  zones=/tiles/timezones.sqlite
-  (cd /tmp && valhalla_build_timezones > "$zones")
-fi
-valhalla_build_config --mjolnir-tile-dir /tiles/graph --mjolnir-tile-extract '' \\
-  --mjolnir-traffic-extract '' --mjolnir-admin /tiles/admin.sqlite --mjolnir-timezone "$zones" \\
-  --mjolnir-data-processing-apply-country-overrides False \\
-  --mjolnir-concurrency "$(nproc)" > /tiles/valhalla.json
-valhalla_build_admins -c /tiles/valhalla.json /osm.pbf
-valhalla_build_tiles -c /tiles/valhalla.json /osm.pbf"""
-
-
-@contextmanager
-def serve_osm(pbf: Path, *, timezones: bool = False) -> Iterator[Call]:
-    """Make tiles with Valhalla's own build from an OSM file, and run Valhalla on them until done.
-
-    For comparison only: this is how Valhalla is usually built, which Overture data should match.
-    The file needs whole boundaries for the countries and states it is in.
-    """
-    name = f"overture-valhalla-compare-{uuid.uuid4().hex[:8]}"
-    make = [
-        "-e", f"TIMEZONES={int(timezones)}", "-v", f"{pbf.resolve()}:/osm.pbf:ro",
-        "--entrypoint", "bash", STOCK, "-c", _OSM,
-    ]  # fmt: skip
-    with _service(name, make) as call:
-        yield call
-
-
-@contextmanager
-def _service(name: str, make: list[str]) -> Iterator[Call]:
-    try:
-        _docker("run", "--rm", "--name", name, "-v", f"{name}:/tiles", *make)
-        _docker("run", "-d", "--name", name, "-p", "127.0.0.1::8002", "-v", f"{name}:/tiles:ro",
-                "--entrypoint", "valhalla_service", STOCK, "/tiles/valhalla.json",
-                str(cores()))  # fmt: skip
-        call = http(f"http://{_docker('port', name, '8002').splitlines()[0]}")
-        for _ in range(60):
-            try:
-                call("status", {})
-                break
-            except (ValhallaError, OSError):
-                time.sleep(0.5)
-        else:
-            raise ValhallaError(f"Valhalla did not start:\n{_docker('logs', name)[-2000:]}")
-        yield call
-    finally:
-        for what in (["rm", "-f", name], ["volume", "rm", "-f", name]):
-            subprocess.run(["docker", *what], check=False, capture_output=True)
 
 
 def trace_trips(

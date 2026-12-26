@@ -16,7 +16,8 @@ from pathlib import Path
 import duckdb
 from release import HERE, built, regions
 
-from overture_valhalla.compare import BIT, Trip, build_image, serve, travel
+from overture_valhalla.compare import BIT, Trip, travel
+from overture_valhalla.runtime import build_image, serve
 
 # mode: trips per city, shortest and longest straight line in km. regions.toml can say otherwise.
 WANTED = {

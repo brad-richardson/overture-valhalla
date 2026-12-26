@@ -8,8 +8,8 @@ import subprocess
 import pytest
 from conftest import deny, point, road
 
-from overture_valhalla.compare import BUILDER, STOCK
 from overture_valhalla.loader import build
+from overture_valhalla.runtime import BUILDER, STOCK
 
 pytestmark = [
     pytest.mark.docker,

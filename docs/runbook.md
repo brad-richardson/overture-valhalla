@@ -136,18 +136,60 @@ Keep both services until you are happy with the switch. Use `docker compose -p o
 to retire green after this rehearsal. Adding `-v` deletes its tile volume. Keep the old inputs
 and build record as long as you might need to reproduce them.
 
+## Valhalla compatibility
+
+Use a numbered release and keep the writer and service on the same version. The default is
+3.9.3. To select another tested release, set `VALHALLA_VERSION` in the shell before running
+the CLI and Compose. For example, to use 3.9.2 from source, run
+
+```bash
+unset OV_BUILDER_IMAGE
+export VALHALLA_VERSION=3.9.2
+uv run overture-valhalla demo --out build/demo-392
+```
+
+Valhalla's [release policy](https://valhalla.github.io/valhalla/contributing/releasing/)
+describes compatibility for the HTTP API, C++ library and datasets, with release branches
+for each major and minor version. Backports are discretionary. The policy gives no fixed
+long-term support window. The [writer](../docker/writer.cc) also depends on the intermediate
+files between Valhalla's build stages. These use internal structs. Compile against the exact
+release and recheck routing behavior on every upgrade.
+
+[CI](../.github/workflows/tests.yml) runs the Docker suite separately for each supported
+release. It builds real tiles, runs the matching stock service and checks routes, segment IDs
+and rules. For older patches in the default release series, the closure test also reuses the
+tiles, config and ID map with the default service and checks driving and walking. This checks
+one upgrade path. Rebuild and run your own trips before switching a deployment.
+
+### Can a newer service reuse my tiles?
+
+Valhalla describes patch datasets as compatible and minor datasets as forward-compatible.
+A major change carries no compatibility guarantee. The [3.9.3 graph reader](https://github.com/valhalla/valhalla/blob/3.9.3/src/baldr/graphtile.cc#L333-L336)
+checks the major number and logs a warning on mismatch. The absence of a warning says little
+about whether a particular route will behave the same way.
+
+For a small check, we used stock 3.8.3 and 3.9.3 to build the same
+[Liechtenstein extract](https://github.com/valhalla/valhalla/blob/3.9.3/test/data/liechtenstein-latest.osm.pbf).
+Each service used its own config and read both sets of finished tiles. Driving and walking from
+`9.5214, 47.1393` to `9.5098, 47.1665` returned identical geometry, distance and time per mode
+in all four pairings. This example does not exercise timed restrictions or establish support
+for using 3.8.3 to build tiles from Overture.
+
 ## Test a new Valhalla release
 
 1. Choose a numbered upstream release. Check the published digest with
    `docker buildx imagetools inspect ghcr.io/valhalla/valhalla:VERSION`. Add the pinned
-   `FROM` stage in [Dockerfile](../docker/Dockerfile) and the version to `kSupported` in
-   [writer.cc](../docker/writer.cc). Review changes to the internal structs and build
-   stages, sign handling, service configuration and `trace_attributes` response.
-2. Unset `OV_BUILDER_IMAGE`. Set `export VALHALLA_VERSION=VERSION` to the release number and
-   run `uv run --locked pytest -q`. Include the Docker tests and verify both licenses remain
-   in the image. Test a fresh project alongside the previous release with known trips. Check
-   the [current findings](findings.md) and investigate any changed expectations.
-3. Add the version to the [CI matrix](../.github/workflows/tests.yml) and update the supported
-   versions in the README and [coverage notes](what-works.md). When changing the default,
-   update Compose, the Dockerfile, `compare.VERSION` and examples together. The published
-   writer follows the default. Rebuild the tiles with the selected version.
+   stage in [Dockerfile](../docker/Dockerfile), the release to `SUPPORTED` in
+   [runtime.py](../src/overture_valhalla/runtime.py) and the same entry in the CI matrix.
+   The last entry is the Python default. Keep the Dockerfile and Compose defaults in sync.
+2. Unset `OV_BUILDER_IMAGE`, set `export VALHALLA_VERSION=VERSION` and run
+   `uv run --locked pytest -q` with Docker running. Check the headers, build stages,
+   service configuration, signs, trace responses and bundled licenses. Review the
+   [current findings](findings.md) and investigate changed expectations. A successful
+   compile alone missed [timed rule changes in 3.8.3](findings.md#valhalla-versions).
+3. Test a fresh project alongside the previous version with known trips. Update the
+   supported releases in the README and [coverage notes](what-works.md), plus examples
+   for the default. The published writer follows the default release.
+
+Dependabot groups monthly updates for Python dependencies and GitHub Actions. Each pinned
+Valhalla stage is a separate supported release, so we review engine changes manually.

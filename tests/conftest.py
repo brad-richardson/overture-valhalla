@@ -30,7 +30,7 @@ def point(kind, at, **tags):
 @pytest.fixture(scope="session")
 def image():
     """The tile builder, for the Valhalla version in VALHALLA_VERSION."""
-    from overture_valhalla.compare import build_image
+    from overture_valhalla.runtime import build_image
 
     return build_image()
 

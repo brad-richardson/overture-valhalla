@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from overture_valhalla import compare
+from overture_valhalla import runtime
 from overture_valhalla.lookup import ValhallaError
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,23 +27,23 @@ def test_writer_notice_matches_project_license():
     assert (ROOT / "docker/LICENSE").read_bytes() == (ROOT / "LICENSE").read_bytes()
 
 
-@pytest.mark.parametrize("version", [compare.VERSION, "", "wrong"])
+@pytest.mark.parametrize("version", [runtime.VERSION, "", "wrong"])
 def test_prebuilt_skips_compilation_and_checks_version(monkeypatch, version):
     selected = "registry.example/builder@sha256:" + "a" * 64
-    monkeypatch.setattr(compare, "BUILDER", selected)
-    monkeypatch.setattr(compare, "PREBUILT", selected)
+    monkeypatch.setattr(runtime, "BUILDER", selected)
+    monkeypatch.setattr(runtime, "PREBUILT", selected)
 
     def docker(*args):
         assert args[:2] == ("image", "inspect")
         assert args[-1] == selected
         return version
 
-    monkeypatch.setattr(compare, "_docker", docker)
-    if version == compare.VERSION:
-        assert compare.build_image() == selected
+    monkeypatch.setattr(runtime, "_docker", docker)
+    if version == runtime.VERSION:
+        assert runtime.build_image() == selected
     else:
         with pytest.raises(ValhallaError, match="Valhalla"):
-            compare.build_image()
+            runtime.build_image()
 
 
 @pytest.mark.docker
@@ -54,7 +54,7 @@ def test_prebuilt_compose_and_image(image):
     config = subprocess.check_output(
         ["docker", "compose", "config", "--images"], cwd=ROOT, env=env, text=True
     )
-    assert set(config.splitlines()) == {image, compare.STOCK}
+    assert set(config.splitlines()) == {image, runtime.STOCK}
     run = ["docker", "run", "--rm", "--network=none"]
     notices = subprocess.check_output(
         [*run, "--entrypoint", "cat", image, "/usr/local/share/doc/valhalla/COPYING",
@@ -67,7 +67,7 @@ def test_prebuilt_compose_and_image(image):
         capture_output=True,
         text=True,
     )
-    assert result.returncode and f"writer is for Valhalla {compare.VERSION}" in result.stderr
+    assert result.returncode and f"writer is for Valhalla {runtime.VERSION}" in result.stderr
 
 
 @pytest.mark.parametrize(

@@ -13,11 +13,9 @@ from .compare import (
     KM,
     SECONDS,
     SHARE,
-    VERSION,
     Change,
     Made,
     alarms,
-    build_image,
     compare,
     distance_changed,
     read_trips,
@@ -26,6 +24,7 @@ from .compare import (
 )
 from .loader import SchemaError, build
 from .lookup import ValhallaError, _decode
+from .runtime import VERSION, build_image
 
 
 def metadata(folder: Path) -> dict:

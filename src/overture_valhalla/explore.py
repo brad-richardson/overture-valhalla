@@ -9,7 +9,7 @@ from threading import Lock
 
 import duckdb
 
-from .compare import BIT, build_image, serve
+from .compare import BIT
 from .lookup import Call, NoRoute, ValhallaError, _decode, map_id, route, segments
 from .rules import (
     MAX_AXLES,
@@ -20,6 +20,7 @@ from .rules import (
     TIMED_DENIED,
     TIMED_DESTINATION,
 )
+from .runtime import build_image, serve
 
 # At low zoom show major roads first and tell the reader to zoom in for the rest.
 LIMIT = 2500

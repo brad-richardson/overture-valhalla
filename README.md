@@ -15,7 +15,7 @@ This is a prototype that you run yourself. It comes without support or any promi
   limits, and closures at certain times.
 - **Points from the data:** traffic signals, stop signs, gates and exit numbers.
 - **Your own roads or changes**, such as a closure, on top of Overture's. [How](docs/input.md)
-- **Valhalla 3.9.0 to 3.9.3.** Other versions are refused.
+- **[Valhalla 3.9.0 to 3.9.3](docs/runbook.md#valhalla-compatibility).** The default is 3.9.3.
 
 The largest area we built is the lower 48 US states. [What works and what doesn't yet](docs/what-works.md) has
 the details, and [schema coverage](docs/coverage.md) lists every field.

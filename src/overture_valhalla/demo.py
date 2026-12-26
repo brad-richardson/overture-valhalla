@@ -6,9 +6,9 @@ from pathlib import Path
 
 import duckdb
 
-from .compare import VERSION, build_image, serve
 from .loader import build
 from .lookup import _decode, route
+from .runtime import VERSION, build_image, serve
 
 # Start and finish on the south and north roads, closer to the west end of each.
 START, END = (10.002, 1.0), (10.002, 1.01)

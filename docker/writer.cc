@@ -34,10 +34,8 @@ using namespace valhalla::baldr;
 using namespace valhalla::mjolnir;
 using valhalla::midgard::sequence;
 
-constexpr std::string_view kSupported[] = {"3.9.0", "3.9.1", "3.9.2", "3.9.3"};
-static_assert(std::ranges::find(kSupported, std::string_view(VALHALLA_VERSION)) !=
-                  std::end(kSupported),
-              "Not tested with this Valhalla: check its intermediate structs, then add it");
+static_assert(std::string_view(VALHALLA_VERSION) == OV_EXPECTED_VERSION,
+              "Valhalla headers do not match the selected release");
 
 namespace {
 

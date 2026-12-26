@@ -36,8 +36,9 @@ from pathlib import Path
 import duckdb
 import numpy as np
 
-from overture_valhalla.compare import BUILDER
 from overture_valhalla.loader import cores
+from overture_valhalla.lookup import ValhallaError
+from overture_valhalla.runtime import VERSION, build_image
 
 HERE = Path(__file__).parent
 ROAD_CLASS = ["motorway", "trunk", "primary", "secondary", "tertiary", "unclassified",
@@ -103,14 +104,14 @@ TYPES = {
 SIMPLE = 1 | 4 | 8 | 64 | 1024  # the modes a simple restriction applies to: all vehicles
 
 
-def dump(tiles: Path, out: Path) -> None:
+def dump(tiles: Path, out: Path, image: str) -> None:
     """Write out/edges.*.tsv from a tile set, with the builder image's edge dumper."""
     out.mkdir(parents=True, exist_ok=True)
     for old in out.glob("*.tsv"):
         old.unlink()
     subprocess.run(
         ["docker", "run", "--rm", "-v", f"{tiles.resolve()}:/tiles:ro", "-v", f"{out.resolve()}:/out",
-         "--entrypoint", "overture-valhalla-edges", BUILDER, "/tiles/valhalla.json", "/out",
+         "--entrypoint", "overture-valhalla-edges", image, "/tiles/valhalla.json", "/out",
          str(cores())],
         check=True, capture_output=True,
     )  # fmt: skip
@@ -789,9 +790,22 @@ def main() -> int:
     parser.add_argument("--dumped", action="store_true", help="reuse the edge dumps in --out")
     args = parser.parse_args()
     start = time.monotonic()
-    for name, tiles in (("osm", args.osm), ("ours", args.overture)):
-        if not args.dumped:
-            dump(tiles, args.out / name)
+    if not args.dumped:
+        # Check the release before replacing either dump. Older graphs have no manifest.
+        manifest = args.overture / "graph" / "manifest.json"
+        if manifest.is_file():
+            version = json.loads(manifest.read_text()).get("versions", {}).get("valhalla")
+            if version != VERSION:
+                parser.error(
+                    f"{manifest} reports Valhalla {version!r}, expected {VERSION}. "
+                    "Select a matching VALHALLA_VERSION and writer."
+                )
+        try:
+            image = build_image()
+        except ValhallaError as exc:
+            parser.error(str(exc))
+        dump(args.osm, args.out / "osm", image)
+        dump(args.overture, args.out / "ours", image)
     db = args.out / "edges.duckdb"
     db.unlink(missing_ok=True)
     con = duckdb.connect(db)
