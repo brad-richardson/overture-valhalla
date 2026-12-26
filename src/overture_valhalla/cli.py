@@ -48,6 +48,8 @@ map.on("load", () => {
 def main() -> int:
     parser = argparse.ArgumentParser(prog="overture-valhalla")
     sub = parser.add_subparsers(dest="cmd", required=True)
+    d = sub.add_parser("demo", help="compare driving and walking around a street closure")
+    d.add_argument("--out", type=Path, default=Path("build/closure-demo"), help="new output folder")
     b = sub.add_parser("build", help="validate sources and write tile builder input")
     b.add_argument("config", type=Path)
     b.add_argument("--out", type=Path, default=Path("build"))
@@ -69,6 +71,11 @@ def main() -> int:
     r.add_argument("--map", type=Path, metavar="FILE.html", help="also draw the route on a map")
     args = parser.parse_args()
     try:
+        if args.cmd == "demo":
+            from .demo import run
+
+            run(args.out)
+            return 0
         return _build(args) if args.cmd == "build" else _route(args, parser)
     except (OSError, SchemaError, ValhallaError) as exc:
         print(f"error: {exc}", file=sys.stderr)

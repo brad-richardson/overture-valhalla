@@ -8,27 +8,18 @@ Fails if more than 2% of a city's trips by one mode broke, or more than 5% got s
 """
 
 import argparse
-import subprocess
 import sys
 import tomllib
 from pathlib import Path
 
 import duckdb
 
-from overture_valhalla.compare import BUILDER, VERSION, Change, alarms, compare, read_trips, report
+from overture_valhalla.compare import Change, alarms, build_image, compare, read_trips, report
 from overture_valhalla.loader import build
 from overture_valhalla.releases import BUCKET, NotOnline, online, pick
 
 HERE = Path(__file__).parent
 WORK = HERE.parent / "build" / "check"
-
-
-def image() -> None:
-    """Build the tile builder, as `docker compose up` does."""
-    subprocess.run(
-        ["docker", "build", "-q", "-t", BUILDER, "--build-arg", f"VALHALLA_VERSION={VERSION}",
-         HERE.parent / "docker"], check=True, stdout=subprocess.DEVNULL,
-    )  # fmt: skip
 
 
 def regions() -> dict[str, dict]:
@@ -115,7 +106,7 @@ def main() -> int:
     if len(releases) < 2:
         parser.error(f"only {releases} is online")
     old, new = releases
-    image()
+    build_image()
     results: dict[str, list[Change]] = {}
     checked = [c for c, r in regions().items() if r.get("release_check", True)]
     for city in args.city or checked:

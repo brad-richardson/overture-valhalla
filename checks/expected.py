@@ -17,9 +17,9 @@ from pathlib import Path
 from typing import NamedTuple
 
 import duckdb
-from release import WORK, built, image
+from release import WORK, built
 
-from overture_valhalla.compare import serve, serve_osm
+from overture_valhalla.compare import build_image, serve, serve_osm
 from overture_valhalla.lookup import Call, NoRoute, _decode
 from overture_valhalla.releases import pick
 
@@ -134,7 +134,7 @@ def main() -> int:
     parser.add_argument("--osm", action="store_true", help="also run on tiles built from OSM")
     args = parser.parse_args()
     release = args.release or pick()
-    image()
+    build_image()
 
     every = cases()
     results: dict[tuple[str, Case], tuple[str, str]] = {}

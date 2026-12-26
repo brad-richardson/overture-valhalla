@@ -22,13 +22,31 @@ the details, and [schema coverage](docs/coverage.md) lists every field.
 
 ## Try it
 
-Luxembourg, from nothing to a first route. You need git, Docker with Compose, and
-[uv](https://docs.astral.sh/uv/) (it brings its own Python). Allow 4 GB of memory and 4 GB of disk. Everything
-runs on x86, and Valhalla's images also come for ARM, where we haven't tried it.
+You need git, Docker with Compose, and [uv](https://docs.astral.sh/uv/) (it brings its own Python).
+We test on x86. Valhalla also publishes ARM images, which we haven't tried.
 
 ```bash
 git clone https://github.com/brad-richardson/overture-valhalla.git
 cd overture-valhalla
+```
+
+### See what a street closure changes
+
+```bash
+uv run overture-valhalla demo
+```
+
+Open `build/closure-demo/index.html` to compare driving and walking around a four-road block.
+Select a road to see how the closure affected each trip. The [demo](docs/closure-demo.md) uses
+synthetic roads and stock Valhalla. The first run downloads dependencies and builds the tile writer.
+The finished page works offline.
+
+### Route on Overture data
+
+For a first route in Luxembourg, allow 4 GB of memory and 4 GB of disk. You can skip the demo
+and run these commands directly from the checkout.
+
+```bash
 uv run python examples/fetch.py LU                       # the newest Overture release, about 110 MB
 uv run overture-valhalla build data/lu.toml
 docker compose up -d                                     # builds tiles, starts stock Valhalla 3.9.3
