@@ -59,7 +59,6 @@ class Change(NamedTuple):
     old: Made | None
     new: Made | None
     causes: tuple[tuple[str, tuple[str, ...]], ...] = ()  # segment id, what changed
-
     matches: tuple[tuple[str, str], ...] = ()  # old and new IDs with overlapping lines
 
     @property
@@ -662,12 +661,13 @@ def report(
         for c in mine[:most]:
             lines.append(f"- **{c.trip.id}** ({_link(c.trip)}): {_made(c.old)} to {_made(c.new)}")
             if section := c.divergence:
-                left = section["before"]
-                right = section["after"]
+                left, right = (
+                    f"`{ids[0]}`" if ids else "no extra segment"
+                    for ids in (section["before"], section["after"])
+                )
                 lines.append(
                     f"  - First different segment at position {section['index'] + 1} · "
-                    f"{f'`{left[0]}`' if left else 'no extra segment'} → "
-                    f"{f'`{right[0]}`' if right else 'no extra segment'}"
+                    f"{left} → {right}"
                 )
             lines += [f"  - Shared geometry · `{s}` → `{u}`" for s, u in c.matches[:3]]
             lines += [f"  - `{s}` {', '.join(what)}" for s, what in c.causes[:3]]

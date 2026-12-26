@@ -8,7 +8,7 @@ You can already [fetch a country and draw a route on a map](../README.md#try-it)
 [add your own roads or closures](input.md) and [compare two releases](findings.md#release-check).
 The [attribution guide](licenses.md) covers sharing routes and tiles.
 
-Here's what we'd like to make easier next, in roughly the order we plan to work on it.
+The first four milestones now have working examples. Longer-term directions follow below.
 
 ## Know what changed
 
@@ -23,10 +23,9 @@ overlay edits that changed the data from those that had no effect. A
 to look up segment IDs. [Reports](compare.md) include both build IDs and highlight differences
 in input coverage, settings and software versions.
 
-Next we'd like to make each result easy to verify.
-
-- Show which roads and rules changed where two routes diverge. Account for segments that
-  get split or joined between releases.
+[Investigate a changed route](compare.md#investigate-a-changed-route) shows how to find the first
+different segment and check which rules changed. Shared geometry can help identify a split or
+join when segment IDs change. Matching roads after a geometry edit remains an open question.
 
 The [connector experiment](findings.md#test-the-check-with-disconnected-roads) compares a build
 with itself, then disconnects roads to check that the report detects the change.
@@ -35,8 +34,6 @@ with itself, then disconnects roads to check that the report detects the change.
 
 The [street closure demo](closure-demo.md) now shows four routes on one block. A driver takes a
 detour while a pedestrian still uses the street. Select the street to inspect the rule that changed.
-
-- Publish a prebuilt tile writer to shorten the first run.
 
 The [local route explorer](explore.md) lets you pick two points, switch modes and compare routes
 on your own builds. Select a road to inspect its source, segment ID, speed and access rules.
@@ -53,10 +50,10 @@ local times in Boston, London and Nairobi. We welcome cases from other places.
 
 ## Run repeatable builds
 
-- Document how to prepare inputs for an offline build, set resource limits and estimate
-  [memory and disk space](large-areas.md).
-- Test a new build before switching to it and keep the previous one available for rollback.
-- Document how to test and support a new Valhalla version.
+The [runbook](runbook.md) covers choosing a prebuilt tile writer, preparing offline inputs,
+setting resource limits and testing a new Valhalla release. Use the [measurements by area](large-areas.md)
+to estimate memory and disk space. The [deployment example](runbook.md#test-a-candidate-and-roll-back)
+checks a candidate on a second port and keeps the previous build available for rollback.
 
 ## Longer-term work
 
