@@ -1,0 +1,339 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Explore routes · overture-valhalla</title>
+<link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}
+:root{--blue:#255acc;--teal:#007365;--ink:#163039;--line:#d0deda;--paper:#f7f9f7}
+body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.48 system-ui,sans-serif}
+main{max-width:1500px;margin:auto;padding:24px 4vw}
+header,nav,.row,.tools,footer{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+header,footer,.row{justify-content:space-between}
+b,a{color:#0a645c}h1,h2,p{margin:0}h1{font-size:clamp(26px,4vw,36px);letter-spacing:-.04em}
+h2{font-size:16px}button,select,input{background:white;color:var(--ink);font:inherit;border:1px solid #b9ccc8;border-radius:8px;padding:8px 12px;max-width:100%}
+button,select{font-weight:650;cursor:pointer}button:hover,button[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:white}
+#message{margin:10px 0 16px;min-height:23px}#message.error{color:#a8371b}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(310px,30%);gap:16px}
+section,article{background:white;border:1px solid var(--line);border-radius:15px;overflow:hidden}
+.tools,article{padding:14px}
+.tools{border-bottom:1px solid var(--line)}
+#area{position:relative;background:#e4ede7;isolation:isolate}
+svg{display:block;width:100%;height:clamp(380px,58vh,720px);cursor:crosshair;touch-action:none}
+svg text{text-anchor:middle;fill:var(--ink);font-weight:650;pointer-events:none;paint-order:stroke;stroke:#ffffffef;stroke-width:4;stroke-linejoin:round}
+polyline{stroke-linecap:round;stroke-linejoin:round;fill:none}
+#zoom{position:absolute;right:12px;top:12px;display:grid;gap:5px}
+#zoom button{padding:7px 10px;font-size:17px;box-shadow:0 2px 4px #1233}
+#limited{position:absolute;left:10px;bottom:10px;padding:6px 10px;border-radius:7px;background:#fffc}
+form{display:flex;gap:10px;padding:14px;align-items:flex-end;flex-wrap:wrap}
+form label{flex:1 1 130px;font-size:13px;font-weight:bold}
+input{width:100%;margin-top:4px;font-size:15px;font-weight:400}
+aside{display:grid;gap:12px;align-content:start;min-width:0}
+article{overflow-wrap:anywhere}article h2,article strong{color:var(--color)}
+article select{margin-top:10px;width:100%;font-size:14px}
+article strong{display:block;font-size:21px;letter-spacing:-.03em}
+article p,#delta{margin-top:6px}
+.sub,small,footer{font-size:13px;color:#496269}
+#inspect h2{margin-bottom:6px}
+.part{margin:10px 0;padding:0 0 0 12px;border-left:4px solid var(--color)}
+.part div:first-child{font-weight:700;color:var(--color)}
+#delta:empty{display:none}#delta{font-weight:650;padding:0 6px}
+footer{margin-top:16px}
+[hidden]{display:none}
+@media(max-width:820px){.layout{grid-template-columns:minmax(0,1fr)}main{padding:15px}svg{height:44vh;min-height:290px}header{gap:12px}}
+@media(max-width:480px){form label{flex-basis:100%}button,select{font-size:14px;padding:7px 9px}}
+</style>
+<main>
+  <header>
+    <div><b>overture-valhalla</b><h1>Explore routes</h1></div>
+    <nav aria-label="Trip">
+      <select id="mode" aria-label="Travel mode">
+        <option value="auto">Driving</option><option value="pedestrian">Walking</option>
+        <option value="bicycle">Cycling</option><option value="truck">Truck</option><option value="bus">Bus</option>
+      </select>
+      <button id="reverse">Swap A &amp; B</button><button id="reset">New trip</button>
+    </nav>
+  </header>
+  <p id="message" role="status"></p>
+  <div class="layout">
+    <section>
+      <div class="tools">
+        <label id="layerChoice">Roads
+          <select id="layer"><option value="0">Before</option><option value="1">After</option></select>
+        </label>
+        <button id="pick" aria-pressed="true">Pick points</button>
+        <button id="look" aria-pressed="false">Inspect roads</button>
+      </div>
+      <div id="area">
+        <svg role="img" aria-label="Local roads and routes"></svg>
+        <nav id="zoom" aria-label="Map">
+          <button id="closer" aria-label="Zoom in">+</button><button id="farther" aria-label="Zoom out">−</button>
+          <button id="fit">Fit</button>
+        </nav>
+        <small id="limited" hidden>Zoom in to show more roads</small>
+      </div>
+      <form>
+        <label>A · Longitude, latitude<input id="start" placeholder="Pick a start" required></label>
+        <label>B · Longitude, latitude<input id="end" placeholder="Pick an end" required></label>
+        <button>Route</button>
+      </form>
+    </section>
+    <aside>
+      <div id="delta" aria-live="polite"></div>
+      <article id="inspect">
+        <h2>Inspect a segment</h2>
+        <p class="sub">Select Inspect roads and click a road, or choose a segment from a route.</p>
+      </article>
+    </aside>
+  </div>
+  <footer>
+    <span>Drag to pan · Scroll to zoom · Local road data</span>
+    <span>© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>, <a href="https://overturemaps.org">Overture Maps Foundation</a></span>
+  </footer>
+</main>
+<script>
+const builds = __BUILDS__;
+const $ = s => document.querySelector(s);
+const colors = ["#255acc","#007365"], labels = builds.length === 2 ? ["Before","After"] : ["Route"];
+const map = $("svg"), mode = $("#mode"), cards = [], fields = [$("#start"),$("#end")];
+let roads = [], points = [], routes = [], selected = null, parts = [], picking = true;
+// Drop stale replies if a trip or view changes while a request is in flight.
+const pending = {};
+function message(text, error=false) {
+  $("#message").textContent = text;
+  $("#message").classList.toggle("error",error);
+}
+async function request(path, body, render) {
+  const ticket = pending[path] = {};
+  try {
+    const response = await fetch(path, {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+    const data = await response.json();
+    if (pending[path] !== ticket) return;
+    if (!response.ok) throw new Error(data.error);
+    render(data);
+  } catch (e) {
+    if (pending[path] === ticket) {
+      if (path === "/route") totals(true);
+      message(e.message,true);
+    }
+  }
+}
+function add(parent, tag, text, cls="") {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  node.className = cls;
+  parent.append(node);
+  return node;
+}
+function totals(error=false) {
+  for (const [i,card] of cards.entries()) {
+    card.replaceChildren();
+    const row = add(card,"div","","row");
+    add(row,"h2",labels[i]);
+    add(row,"small","Build "+builds[i].id);
+    const r = routes[i];
+    if (!r) {add(card,"p",error ? "Route lookup failed" : points.length < 2 ? "Waiting for A and B" : "Looking up route…","sub");continue;}
+    if (r.unreachable) {add(card,"p",r.unreachable);continue;}
+    add(card,"strong",r.km.toFixed(2)+" km · "+(r.seconds/60).toFixed(1)+" min");
+    const pick = add(card,"select","");
+    pick.setAttribute("aria-label",labels[i]+" segment");
+    pick.add(new Option("Inspect "+r.segments.length+" segments…",""));
+    r.segments.forEach((s,j)=>pick.add(new Option((j+1)+" · "+s,s)));
+    pick.onchange = () => {if (pick.selectedIndex) inspect(pick.value);pick.selectedIndex=0;};
+  }
+  const diff = (metric, scale, digits) => {
+    const d = (routes[1][metric]-routes[0][metric])/scale;
+    return (d>0?"+":"")+d.toFixed(digits);
+  };
+  $("#delta").textContent = routes.length===2 && routes.every(r=>r.line) ?
+    "Change · "+diff("km",1,2)+" km · "+diff("seconds",60,1)+" min" : "";
+}
+function inspect(id) {
+  selected = id;
+  parts = [];
+  const card = $("#inspect");
+  card.replaceChildren();
+  add(card,"h2",id === null ? "Inspect a segment" : id);
+  pending["/inspect"] = null;
+  draw();
+  if (id === null) {
+    add(card,"p","Select Inspect roads and click a road, or choose a segment from a route.","sub");
+    return;
+  }
+  request("/inspect",{segment:id,mode:mode.value},data=>{
+    parts = data;
+    data.forEach((group,i)=>{
+      const box = add(card,"div","","part");
+      box.style.setProperty("--color",colors[i]);
+      add(box,"div",labels[i]+(routes[i]?.line ? (routes[i].segments.includes(id)?" · Used":" · Skipped") : ""));
+      if (!group.length) add(box,"p","No way with this segment ID");
+      for (const part of group) {
+        const span = part.between.map(v=>+(100*v).toFixed(2)+"%").join(" – ");
+        add(box,"p",[part.name,part.source,span].filter(Boolean).join(" · "),"sub");
+        for (const note of part.notes) add(box,"div",note);
+      }
+    });
+    add(card,"p","Tile inputs for "+mode.selectedOptions[0].text.toLowerCase()+". Forward follows segment geometry. Time rules are listed only.","sub");
+    draw();
+  });
+}
+function setPicking(value) {
+  picking = value;
+  $("#pick").setAttribute("aria-pressed",value);
+  $("#look").setAttribute("aria-pressed",!value);
+  message(value ? (points.length===1 ? "Click the map to set B." : "Click the map to set A, then B. Or enter coordinates below.") :
+    "Click a road to inspect its rules. Choose Pick points to start another trip.");
+}
+function trip(next, keepSelection=false) {
+  points = next;
+  fields.forEach((f,i)=>f.value=points[i]?.join(", ")||"");
+  pending["/route"] = null;
+  routes = [];
+  totals();
+  setPicking(points.length<2);
+  inspect(keepSelection ? selected : null);
+  if (points.length===2) {
+    message("Routing…");
+    request("/route",{points,mode:mode.value},data=>{
+      routes = data;
+      totals();
+      setPicking(false);
+      inspect(selected);
+    });
+  }
+}
+// Local equirectangular projection. All layers use the same scale and center.
+let center, scale, aspect, fitted;
+const xy = ([x,y]) => [(x-center[0])*scale*aspect+map.clientWidth/2,(center[1]-y)*scale+map.clientHeight/2];
+const lonlat = ([x,y]) => [(x-map.clientWidth/2)/(scale*aspect)+center[0],center[1]-(y-map.clientHeight/2)/scale];
+function fit() {
+  fitted = true;
+  const boxes = builds.map(b=>b.bounds);
+  const bound = (i,op)=>op(...boxes.map(b=>b[i]));
+  const w=bound(0,Math.min),s=bound(1,Math.min),e=bound(2,Math.max),n=bound(3,Math.max);
+  center=[(w+e)/2,(s+n)/2];
+  aspect=Math.max(.01,Math.cos(center[1]*Math.PI/180));
+  scale=.72*Math.min(map.clientWidth/Math.max(.00001,(e-w)*aspect),map.clientHeight/Math.max(.00001,n-s));
+  draw();
+  refresh();
+}
+let refreshTimer;
+function refresh() {
+  pending["/roads"] = null;
+  clearTimeout(refreshTimer);
+  refreshTimer = setTimeout(loadRoads, 85);
+}
+function loadRoads() {
+  const bounds = [...lonlat([0,map.clientHeight]),...lonlat([map.clientWidth,0])];
+  request("/roads",{bounds,layer:+$("#layer").value},data=>{
+    roads = data.roads;
+    $("#limited").hidden = !data.limited;
+    draw();
+  });
+}
+function zoom(factor,anchor=[map.clientWidth/2,map.clientHeight/2]) {
+  fitted = false;
+  const at = lonlat(anchor);
+  scale = Math.max(1, Math.min(1e8,scale*factor));
+  const now = lonlat(anchor);
+  center = center.map((v,i)=>v+at[i]-now[i]);
+  draw();
+  refresh();
+}
+function draw() {
+  const content = document.createElementNS(map.namespaceURI,"g");
+  function svg(tag, attrs) {
+    const element = document.createElementNS(map.namespaceURI,tag);
+    for (const [key,value] of Object.entries(attrs)) element.setAttribute(key,value);
+    content.append(element);
+    return element;
+  }
+  function line(coords,stroke,width,attrs={}) {
+    return svg("polyline",{points:coords.map(xy).join(" "),stroke,"stroke-width":width,...attrs});
+  }
+  for (const [id,name,rank,coords] of roads) {
+    line(coords,"#b0c4bd",rank<=3?7:5);
+    line(coords,"#fff",rank<=3?5:3);
+  }
+  for (const group of parts) for (const part of group) line(part.line,"#f0ac3e",16);
+  routes.forEach((r,i)=>{if (r.line) line(r.line,colors[i],i?5:8,i?{"stroke-dasharray":"12 6"}:{});});
+  for (const [id,name,rank,coords] of roads) {
+    if (roads.length<=32) {
+      const [a,b]=[xy(coords[0]),xy(coords.at(-1))];
+      const label=name||id;
+      if (Math.hypot(a[0]-b[0],a[1]-b[1])>label.length*9+30)
+        svg("text",{x:(a[0]+b[0])/2,y:(a[1]+b[1])/2-13}).textContent=label;
+    }
+    const hit = line(coords,"transparent",18);
+    hit.dataset.id = id;
+    if (!picking) hit.style.cursor="pointer";
+  }
+  points.forEach((point,i)=>{
+    const [x,y]=xy(point);
+    svg("circle",{cx:x,cy:y,r:15,fill:"#163039",stroke:"#fff","stroke-width":3,"pointer-events":"none"});
+    const t=svg("text",{x,y:y+5});
+    t.style="fill:white;stroke:none";
+    t.textContent=i?"B":"A";
+  });
+  map.replaceChildren(content);
+}
+function cursor(event) {
+  const rect = map.getBoundingClientRect();
+  return [event.clientX-rect.left,event.clientY-rect.top];
+}
+let drag;
+map.onpointerdown = e=>{
+  if (!e.isPrimary || e.button!==0) return;
+  drag={from:cursor(e),center,id:e.target.dataset.id,moved:false};
+  map.setPointerCapture(e.pointerId);
+};
+map.onpointermove = e=>{
+  if (!drag || !e.isPrimary) return;
+  const [dx,dy] = cursor(e).map((v,i)=>v-drag.from[i]);
+  if (!drag.moved && Math.hypot(dx,dy)<5) return;
+  drag.moved=true;
+  fitted = false;
+  center=[drag.center[0]-dx/(scale*aspect),drag.center[1]+dy/scale];
+  map.firstChild.setAttribute("transform","translate("+dx+" "+dy+")");
+};
+map.onpointerup = e=>{
+  if (!drag || !e.isPrimary) return;
+  const {moved,id}=drag;
+  drag=null;
+  if (moved) return refresh();
+  if (picking) {
+    const p = lonlat(cursor(e)).map(v=>+v.toFixed(7));
+    trip(points.length===1?[points[0],p]:[p]);
+  } else if (id!==undefined) inspect(id);
+};
+map.onpointercancel = ()=>{drag=null;refresh();};
+map.addEventListener("wheel",e=>{e.preventDefault();zoom(e.deltaY<0?1.4:1/1.4,cursor(e));},{passive:false});
+$("#closer").onclick=()=>zoom(2);
+$("#farther").onclick=()=>zoom(.5);
+$("#fit").onclick=fit;
+$("#pick").onclick=()=>setPicking(true);
+$("#look").onclick=()=>setPicking(false);
+$("#layerChoice").hidden=builds.length===1;
+$("#layer").onchange=refresh;
+$("#reset").onclick=()=>trip([]);
+$("#reverse").onclick=()=>{if(points.length===2)trip([...points].reverse());};
+mode.onchange=()=>{if(points.length===2)trip(points,true);else inspect(selected);};
+$("form").onsubmit=e=>{
+  e.preventDefault();
+  const next=fields.map(f=>f.value.trim().split(/\s*,\s*|\s+/).map(v=>v?Number(v):NaN));
+  if(next.some(p=>p.length!==2||p.some(v=>!Number.isFinite(v))||Math.abs(p[0])>180||Math.abs(p[1])>90))
+    return message("Enter longitude, latitude for A and B.",true);
+  trip(next);
+};
+builds.forEach((b,i)=>{
+  const card=document.createElement("article");
+  card.style.setProperty("--color",colors[i]);
+  $("aside").insertBefore(card,$("#delta"));
+  cards.push(card);
+});
+fit();
+trip([]);
+new ResizeObserver(()=>{if(fitted) fit();else {draw();refresh();}}).observe(map);
+</script>
+</html>
