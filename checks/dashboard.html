@@ -45,6 +45,8 @@ footer{padding-bottom:30px;display:flex;justify-content:space-between;flex-wrap:
  main,header>div,footer{padding-left:14px;padding-right:14px}
  section,details{padding:15px}
  #metrics{grid-template-columns:repeat(2,1fr);row-gap:14px}
+ #areas :is(td,th):first-child{position:sticky;left:0;background:white;box-shadow:1px 0 var(--line)}
+ #areas th:first-child{background:#f3f7f7}
  #metrics div{padding:0 14px}#metrics div:nth-child(3){border:none}
  strong{font-size:25px}label{font-size:14px}td,th{padding:9px}
 }
@@ -62,7 +64,7 @@ footer{padding-bottom:30px;display:flex;justify-content:space-between;flex-wrap:
 <div id="alerts"></div>
 <section>
 <div class="flex"><h2>Trips by area</h2><label>Travel mode <select id="mode"><option value="">All modes</option></select></label></div>
-<div class="scroll"><table>
+<div class="scroll"><table id="areas">
 <thead><tr><th>Area</th><th>Trips</th><th>On both</th><th>Lost</th><th>Gained</th><th>Neither</th><th>Slower</th><th>Faster</th><th>Distance Δ</th><th>Shape Δ</th></tr></thead>
 <tbody id="regions"></tbody></table></div>
 <p class="note" id="limits"></p>
@@ -73,7 +75,7 @@ footer{padding-bottom:30px;display:flex;justify-content:space-between;flex-wrap:
 <div class="scroll"><table><thead><tr><th>Case</th><th>Area</th><th>Expected</th><th>Observed</th><th>Result</th></tr></thead><tbody id="cases"></tbody></table></div>
 </details>
 <section><h2>Release history</h2>
-<div class="scroll"><table><thead><tr><th>Release</th><th>Compared with</th><th>Valhalla</th><th>Trips</th><th>Lost</th><th>Slower</th><th>Failed cases</th></tr></thead><tbody id="past"></tbody></table></div>
+<div class="scroll"><table><thead><tr><th>Release</th><th>Compared with</th><th>Valhalla</th><th>Trips</th><th>Lost</th><th>Slower</th><th>Unexpected failures</th></tr></thead><tbody id="past"></tbody></table></div>
 <p class="note">History includes all modes. The sample can change over time. These trips describe selected areas and cannot estimate worldwide routing quality.</p>
 </section></main>
 <footer><span>© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>, <a href="https://overturemaps.org">Overture Maps Foundation</a></span><a href="https://docs.overturemaps.org/attribution/">Data sources ↗</a></footer>
@@ -118,12 +120,16 @@ function draw() {
     const group = rows.filter(r=>r.area===area);
     const keys = ['trips','both','broken','repaired','neither','slower','faster','distance','shape'];
     const cells = addRow('regions',[areaName(area), ...keys.map(k=>sum(group,k))]);
-    for (const i of [3,7]) if (cells[i].textContent!=='0') cells[i].className='flag';
+    keys.forEach((key,i) => {
+      if (cells[i+1].textContent==='0') return;
+      if (key==='broken' || key==='slower') cells[i+1].className='flag';
+      if (key==='repaired' || key==='faster') cells[i+1].className='good';
+    });
   }
   const t = d.thresholds;
   el('limits').textContent = 'Time and distance changes must exceed '+Math.round(t.share*100)+'% and the corresponding minimum of '+t.seconds+' seconds or '+t.km+' km.';
   const known = d.cases.filter(c=>c.status==='known failure').length;
-  el('results').textContent = 'Known-answer checks · '+d.cases.length+' cases, '+failed(d)+' failed, '+known+' known failures';
+  el('results').textContent = 'Known-answer checks · '+d.cases.length+' cases, '+failed(d)+' unexpected failures, '+known+' known failures';
   el('known').open = failed(d)>0;
   el('cases').replaceChildren();
   for (const c of d.cases) {
