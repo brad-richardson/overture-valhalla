@@ -1,16 +1,29 @@
 name: Release check
 
-# Overture releases come out around the third week of the month. A failed run means that many trips
-# broke or got slower. The report is on the run's page either way.
 on:
   schedule:
-    - cron: "0 6 25 * *"
+    - cron: "23 6 27 * *"
+  pull_request:
+    paths:
+      - .github/workflows/release-check.yml
+      - checks/dashboard.*
+      - checks/regions.toml
+      - checks/release.py
+      - checks/expected.*
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/release-check.yml
+      - checks/dashboard.*
+      - checks/regions.toml
+      - checks/release.py
+      - checks/expected.*
   workflow_dispatch:
     inputs:
       old:
-        description: Old release, such as 2026-11-18.0. Leave both empty for the two newest.
+        description: Old release, such as 2026-11-18.0. Leave both empty to update the dashboard.
       new:
-        description: New release
+        description: New release. Custom comparisons only produce a preview.
 
 permissions:
   contents: read
@@ -19,7 +32,11 @@ jobs:
   check:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
+    outputs:
+      ready: ${{ steps.dashboard.outputs.ready }}
     steps:
+      - name: Check initial disk space
+        run: df -h .
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -32,9 +49,24 @@ jobs:
           OLD: ${{ inputs.old }}
           NEW: ${{ inputs.new }}
         run: uv run python checks/release.py ${OLD:+"$OLD"} ${NEW:+"$NEW"}
-      - name: Show the report
+      - name: Check known answers on the candidate
+        if: ${{ !cancelled() && hashFiles('build/check/report.json') != '' }}
+        run: |
+          candidate=$(jq -er .candidate build/check/report.json)
+          uv run python checks/expected.py "$candidate"
+      - name: Render the dashboard even when a completed check found regressions
+        id: dashboard
+        if: ${{ !cancelled() && hashFiles('build/check/expected.json') != '' }}
+        run: |
+          python3 checks/dashboard.py
+          echo 'ready=true' >> "$GITHUB_OUTPUT"
+      - name: Show reports and disk usage
         if: always()
-        run: if [ -f build/check/report.md ]; then cat build/check/report.md >> "$GITHUB_STEP_SUMMARY"; fi
+        run: |
+          df -h .
+          for file in build/check/{report,expected}.md; do
+            if [ -f "$file" ]; then cat "$file" >> "$GITHUB_STEP_SUMMARY"; fi
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -42,4 +74,72 @@ jobs:
           path: |
             build/check/report.md
             build/check/report.json
+            build/check/expected.md
+            build/check/expected.json
+            build/check/dashboard/index.html
           if-no-files-found: ignore
+
+  publish:
+    needs: check
+    if: >-
+      ${{ !cancelled() && needs.check.outputs.ready == 'true' &&
+          github.event_name != 'pull_request' && github.ref == 'refs/heads/main' &&
+          !inputs.old && !inputs.new }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    concurrency: regional-dashboard
+    outputs:
+      pages: ${{ steps.settings.outputs.pages }}
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: report
+          path: build/check
+      - name: Keep compact results and the static dashboard on routing-reports
+        run: |
+          if git ls-remote --exit-code --heads origin routing-reports; then
+            git fetch --depth=1 origin routing-reports
+            git worktree add -b routing-reports site FETCH_HEAD
+            test -f site/history.json
+          else
+            git worktree add --orphan -b routing-reports site
+          fi
+          python3 checks/dashboard.py --site site
+          git -C site add README.md index.html history.json
+          git -C site -c user.name='github-actions[bot]' \
+            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -m "Update regional checks from run $GITHUB_RUN_ID"
+          git push origin routing-reports
+
+      - name: Check whether Pages is enabled
+        id: settings
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          enabled=$(gh api "repos/$GITHUB_REPOSITORY" --jq .has_pages)
+          echo "pages=$enabled" >> "$GITHUB_OUTPUT"
+          if [ "$enabled" != true ]; then
+            echo "::notice::Reports published on routing-reports. To host the site, choose GitHub Actions in Settings > Pages."
+          fi
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        if: steps.settings.outputs.pages == 'true'
+        with:
+          path: site
+
+  deploy:
+    needs: publish
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.publish.outputs.pages == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        id: deployment

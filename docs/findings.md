@@ -143,8 +143,9 @@ one-way street (Marshall Street) and a harbor ferry that does not take bikes.
 
 ## Release check
 
-`checks/release.py` makes 2,000 fixed trips on two releases: 400 each in Boston, London, Zurich, São
-Paulo and Nairobi, half by car and the rest by truck, bicycle and on foot.
+The [regional dashboard](dashboard.md) compares 2,400 fixed trips on two releases. Boston,
+London, Zurich, São Paulo, Nairobi and Luxembourg each contribute 400 trips, half by car and
+the rest by truck, bicycle and on foot. Earlier comparisons covered the five cities only.
 
 The release and OSM reports both show which trips each build could route. For trips that routed
 on both, the reports count changes in time, distance and shape independently. For example, a

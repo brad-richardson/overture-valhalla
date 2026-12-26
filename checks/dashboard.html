@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Regional routing checks · overture-valhalla</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:light;--ink:#112f39;--muted:#516974;--line:#dce5e6;--teal:#09695e;--amber:#934305}
+body{margin:0;background:#f3f6f6;color:var(--ink);font:15px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main,header>div,footer{max-width:1100px;margin:auto;padding:0 24px}
+header{background:#103343;color:white;padding:24px 0 50px}
+.flex,nav{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+nav{color:#a2e7d5;font-weight:650;letter-spacing:.03em;margin-bottom:26px}
+nav svg{vertical-align:middle;margin-right:9px}
+a{color:var(--teal);text-underline-offset:3px}
+nav a{color:white;font-size:14px;font-weight:500}
+h1,h2,p{margin:0}h1{font-size:clamp(26px,4vw,38px);letter-spacing:-.04em;line-height:1.25}
+h2,summary{font-size:19px;font-weight:650;letter-spacing:-.02em}
+header p{color:#d2e3ea;margin-top:7px}
+select{font:inherit;font-weight:550;border:1px solid #bbcbce;background:white;border-radius:7px;color:var(--ink);padding:8px 12px;max-width:100%}
+label{display:flex;align-items:center;gap:10px}
+section,details,#metrics{background:white;border:1px solid var(--line);border-radius:12px;margin:18px 0;padding:20px 24px}
+#metrics{margin-top:-28px;display:grid;grid-template-columns:repeat(4,1fr);padding:18px 0}
+#metrics div{padding:0 24px;border-left:1px solid var(--line);color:var(--muted);font-size:14px}
+#metrics div:first-child{border:0}
+strong{display:block;color:var(--ink);font-size:30px;letter-spacing:-.025em}
+small,.note,footer{font-size:14px;color:var(--muted)}
+.note{margin-top:12px}
+#status{padding:5px 12px;background:#e2f6ee;color:var(--teal);border-radius:15px;font-weight:650;font-size:14px}
+#status.warn,.warn,#stale{color:var(--amber);background:#fff2de}
+#stale{margin-bottom:16px;padding:8px 14px;border-radius:6px}
+.scroll{overflow-x:auto;margin-top:14px}
+table{border-collapse:collapse;width:100%;text-align:right;white-space:nowrap}
+td,th{padding:10px 12px;border-bottom:1px solid var(--line)}
+th{font-size:13px;color:var(--muted);background:#f3f7f7;font-weight:650}
+td:first-child,th:first-child{text-align:left}td:first-child{font-weight:600}
+tbody tr:hover{background:#f7fafa}
+#cases td:first-child{white-space:normal;min-width:210px}
+#cases td{font-size:14px}
+.good{color:var(--teal);font-weight:650}.flag{color:var(--amber);font-weight:650}
+summary{cursor:pointer}
+button{font:inherit;color:var(--teal);cursor:pointer;background:none;border:0;padding:0;text-decoration:underline;text-underline-offset:3px}
+footer{padding-bottom:30px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px}
+@media(max-width:680px){
+ main,header>div,footer{padding-left:14px;padding-right:14px}
+ section,details{padding:15px}
+ #metrics{grid-template-columns:repeat(2,1fr);row-gap:14px}
+ #areas :is(td,th):first-child{position:sticky;left:0;background:white;box-shadow:1px 0 var(--line)}
+ #areas th:first-child{background:#f3f7f7}
+ #metrics div{padding:0 14px}#metrics div:nth-child(3){border:none}
+ strong{font-size:25px}label{font-size:14px}td,th{padding:9px}
+}
+</style>
+<header><div>
+<nav><span><svg width="34" height="30" viewBox="0 0 34 30" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M5 24V14H29V5M16 14V5"/><circle cx="5" cy="24" r="3" fill="#103343"/><circle cx="16" cy="5" r="3" fill="#103343"/><circle cx="29" cy="5" r="3" fill="#103343"/></svg>overture-valhalla</span><a id="run" hidden>View workflow run ↗</a></nav>
+<div class="flex"><h1>Regional routing checks</h1><label>Overture release <select id="release"></select></label></div>
+<p id="versions"></p>
+</div></header>
+<main>
+<noscript>Open README.md for the summary or enable JavaScript to explore results.</noscript>
+<div id="metrics" aria-live="polite"></div>
+<p id="stale" hidden></p>
+<div class="flex"><span id="status"></span><small>Each comparison uses the same engine and settings on both releases.</small></div>
+<div id="alerts"></div>
+<section>
+<div class="flex"><h2>Trips by area</h2><label>Travel mode <select id="mode"><option value="">All modes</option></select></label></div>
+<div class="scroll"><table id="areas">
+<thead><tr><th>Area</th><th>Trips</th><th>On both</th><th>Lost</th><th>Gained</th><th>Neither</th><th>Slower</th><th>Faster</th><th>Distance Δ</th><th>Shape Δ</th></tr></thead>
+<tbody id="regions"></tbody></table></div>
+<p class="note" id="limits"></p>
+<p class="note">A lost route worked only on the earlier release. A gained route works only on the newer one. Time, distance and shape changes can overlap. Even a change in coordinate spacing counts as a shape change.</p>
+</section>
+<details id="known"><summary id="results"></summary>
+<p class="note">Individual rules on the selected release, across all modes. A stale case needs an updated road reference. Known failures match a documented exception.</p>
+<div class="scroll"><table><thead><tr><th>Case</th><th>Area</th><th>Expected</th><th>Observed</th><th>Result</th></tr></thead><tbody id="cases"></tbody></table></div>
+</details>
+<section><h2>Release history</h2>
+<div class="scroll"><table><thead><tr><th>Release</th><th>Compared with</th><th>Valhalla</th><th>Trips</th><th>Lost</th><th>Slower</th><th>Unexpected failures</th></tr></thead><tbody id="past"></tbody></table></div>
+<p class="note">History includes all modes. The sample can change over time. These trips describe selected areas and cannot estimate worldwide routing quality.</p>
+</section></main>
+<footer><span>© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>, <a href="https://overturemaps.org">Overture Maps Foundation</a></span><a href="https://docs.overturemaps.org/attribution/">Data sources ↗</a></footer>
+<script id="data" type="application/json">__HISTORY__</script>
+<script>
+const el = id => document.getElementById(id);
+const reports = JSON.parse(el('data').textContent);
+const areaName = a => ({'sao-paulo':'São Paulo', zurich:'Zürich'}[a] || a[0].toUpperCase()+a.slice(1));
+const modes = {auto:'Car', truck:'Truck', bicycle:'Bicycle', pedestrian:'Walking'};
+const sum = (rows,key) => rows.reduce((total,r) => total+r[key],0);
+const failed = d => d.cases.filter(c => c.status==='FAIL').length;
+function addRow(id, values) {
+  const row = el(id).insertRow();
+  for (const v of values) row.insertCell().textContent = typeof v==='number' ? v.toLocaleString('en-US') : v;
+  return row.cells;
+}
+function draw() {
+  const d = reports[el('release').value];
+  const rows = d.rows.filter(r => !el('mode').value || el('mode').value===r.mode);
+  el('versions').textContent = 'Compared with '+d.baseline+'  ·  Valhalla '+d.valhalla+'  ·  Transportation schema package '+d.schema_package;
+  el('run').hidden = !d.run;
+  if (d.run) el('run').href = d.run;
+  el('metrics').replaceChildren();
+  for (const [key,label] of [['trips','Trips checked'],['both','Routed on both'],['broken','Routes lost'],['slower','Slower trips']]) {
+    const box = document.createElement('div');
+    const value = document.createElement('strong');
+    value.textContent = sum(rows,key).toLocaleString('en-US');
+    box.append(label,value);
+    el('metrics').append(box);
+  }
+  const alerts = d.alarms.length + failed(d);
+  el('status').className = alerts ? 'warn' : '';
+  el('status').textContent = alerts ? 'Review needed across all modes · '+alerts+' flags' : 'No new alerts across all modes';
+  el('alerts').replaceChildren();
+  for (const alarm of d.alarms) {
+    const p=document.createElement('p');
+    p.textContent=alarm;
+    el('alerts').append(p);
+  }
+  el('regions').replaceChildren();
+  for (const area of new Set(rows.map(r=>r.area))) {
+    const group = rows.filter(r=>r.area===area);
+    const keys = ['trips','both','broken','repaired','neither','slower','faster','distance','shape'];
+    const cells = addRow('regions',[areaName(area), ...keys.map(k=>sum(group,k))]);
+    keys.forEach((key,i) => {
+      if (cells[i+1].textContent==='0') return;
+      if (key==='broken' || key==='slower') cells[i+1].className='flag';
+      if (key==='repaired' || key==='faster') cells[i+1].className='good';
+    });
+  }
+  const t = d.thresholds;
+  el('limits').textContent = 'Time and distance changes must exceed '+Math.round(t.share*100)+'% and the corresponding minimum of '+t.seconds+' seconds or '+t.km+' km.';
+  const known = d.cases.filter(c=>c.status==='known failure').length;
+  el('results').textContent = 'Known-answer checks · '+d.cases.length+' cases, '+failed(d)+' unexpected failures, '+known+' known failures';
+  el('known').open = failed(d)>0;
+  el('cases').replaceChildren();
+  for (const c of d.cases) {
+    const cells = addRow('cases',[c.name,areaName(c.city),c.expect,c.outcome,c.status]);
+    cells[4].className = c.status==='pass' ? 'good' : 'flag';
+  }
+}
+function selectRelease(i) {
+  el('release').value = i;
+  el('mode').length = 1;
+  for (const m of new Set(reports[i].rows.map(r=>r.mode))) el('mode').add(new Option(modes[m] || m,m));
+  draw();
+}
+reports.forEach((d,i)=>{
+  el('release').add(new Option(d.candidate,i));
+  const cells = addRow('past',['',d.baseline,d.valhalla,...['trips','broken','slower'].map(k=>sum(d.rows,k)),failed(d)]);
+  const button = document.createElement('button');
+  button.textContent = d.candidate;
+  button.onclick = () => { selectRelease(i); el('release').focus(); };
+  cells[0].append(button);
+});
+el('release').onchange = e => selectRelease(e.target.value);
+el('mode').onchange = draw;
+if (Date.now()-Date.parse(reports[0].candidate.slice(0,10)) > 45*86400000) {
+  el('stale').hidden=false;
+  el('stale').textContent='The newest release checked is over 45 days old. Check the Release check workflow for updates.';
+}
+selectRelease(0);
+</script>
+</html>
