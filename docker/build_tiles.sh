@@ -1,6 +1,10 @@
 #!/bin/bash
 # /load (from `overture-valhalla build`) -> /tiles, using Valhalla's own later build stages.
 set -euo pipefail
+if [ "${EXPECTED_VALHALLA_VERSION:-$VALHALLA_VERSION}" != "$VALHALLA_VERSION" ]; then
+  echo "Tile writer is for Valhalla $VALHALLA_VERSION, service expects $EXPECTED_VALHALLA_VERSION." >&2
+  exit 1
+fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 

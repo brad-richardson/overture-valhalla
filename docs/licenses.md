@@ -100,7 +100,9 @@ Tiles join your roads and Overture's in one network, so ask a lawyer before you 
   archived transportation-routing project, under [its own MIT license](reference/LICENSE).
 - **Valhalla** is not in this repository. Docker downloads its official image, and we compile three small programs
   against it. If you share the image that you built, keep Valhalla's notice. The image holds other
-  software with its own licenses, which we haven't listed.
+  software with its own licenses, which we haven't listed. The [tile writer image](runbook.md#choose-a-tile-writer)
+  keeps the upstream notice in `/usr/local/share/doc/valhalla/COPYING` and the project's MIT
+  license in `/usr/local/share/doc/overture-valhalla/LICENSE`. It contains no Overture extracts.
 
 ## What we could not confirm
 
