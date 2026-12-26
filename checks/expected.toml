@@ -4,8 +4,10 @@
 # find another way ("avoid").
 #
 # `options` go to Valhalla as costing options for the mode, for example a truck's height in meters.
-# `issue` names a known problem in Overture's data or schema that the case is about: a link, or a
-# few words where there is nothing to link to yet. A case with one may fail without failing the run.
+# The check compares route shape and length against the requested part of the segment.
+# `issue` provides context. Only `known_failure` excuses an outcome on the Overture build, and
+# only that exact outcome (use, avoid or off_target). Off_target means an endpoint moved over 5 m.
+# A missing segment or no route always needs review.
 #
 # Run them with: uv run python checks/expected.py
 
@@ -66,6 +68,8 @@ mode = "truck"
 segment = "d83b4c4e-119f-4a30-97ad-84db9ce9c7c4"
 along = [0.1, 0.45]
 expect = "avoid"
+issue = "Both endpoints are on a truck-restricted road. Use approach roads for a detour check."
+known_failure = "off_target"
 
 [[case]]
 name = "Low trucks fit under a low bridge"
@@ -93,6 +97,7 @@ segment = "6b46167a-1468-423b-b1d2-588368968d4c"  # Marshall Street, oneway=yes,
 along = [0.9, 0.1]
 expect = "use"
 issue = "https://github.com/OvertureMaps/tf-data-platform/issues/6746"
+known_failure = "avoid"
 
 [[case]]
 name = "Bikes may be walked along a path that says to dismount"
@@ -102,3 +107,4 @@ segment = "841d1bf9-a718-4e83-8a4c-8677abe7d284"  # footway, bicycle=dismount
 along = [0.15, 0.85]
 expect = "use"
 issue = "The schema has no way to say bicycle=dismount"
+known_failure = "off_target"
