@@ -149,7 +149,7 @@ Anything left out is counted in the build output and listed by id in `build/skip
 - [Findings](docs/findings.md): what we learned about the data and Valhalla
 - [Gaps](docs/gaps.md): what Overture data can't tell a router, and what this build does about each
 - [Release check](docs/findings.md#release-check): 2,000 fixed trips on the two newest Overture releases, each month
-- [Roadmap](docs/roadmap.md)
+- The [roadmap](docs/roadmap.md) covers comparing routes, trying a closure on the map and checking your own data.
 
 ## License
 
