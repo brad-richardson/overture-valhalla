@@ -19,7 +19,14 @@ The config lists one or more sources, each a GeoParquet `path` or a DuckDB `quer
 | `division_area` | countries and states: `division_id`, `subtype`, `country`, `geometry`, and `region` for states | replaces the area |
 | `division` | `id` and `norms`, for the side traffic keeps to | replaces the division |
 
-In an overlay, an empty value leaves the segment as it is, and an empty list clears the column.
+An overlay replaces each supplied column in full. For example, supplying `access_restrictions`
+replaces the entire list of rules. A null value keeps the current value and an empty list clears it.
+
+The build summary counts each matched id once per overlay. It reports how many matched ids changed
+at least one column and how many stayed the same. If two overlays set the same name, the second
+leaves it unchanged. Clearing an already absent list also counts as unchanged. The summary lists
+two other counts separately, for ids with no segment and for ids whose whole segment comes from a
+later source. Neither group receives the overlay.
 
 Countries and states from Overture's divisions theme become Valhalla's admin database, which
 Valhalla's own build makes from OSM boundaries. Every road then has its country and state codes, and
@@ -53,7 +60,8 @@ A made connector's id is the source's name, `@` and its position, such as `my-ro
 which is what turn restrictions in that source must use.
 
 Tried on Boston without Overture's connectors, this made 219,791 where Overture has 225,015, and 399 of
-400 trips came out the same. The other lost turn restrictions that named Overture's connector ids.
+400 trips raised no flag in the [original comparison](what-works.md#comparing-trips).
+The other lost turn restrictions that named Overture's connector ids.
 
 | Setting | |
 |---|---|
