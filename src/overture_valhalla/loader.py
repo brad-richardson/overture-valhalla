@@ -649,9 +649,20 @@ def _build(config, sources, config_path: Path, options: Options, work: Path, out
     ).fetchall()
     con.close()
     lap("way map and report")
-    manifest.write(out, build_id, config_path, sources, options)
-    lap("build manifest")
     made = {k: v for s in sources for k, v in s.get("made", {}).items()}
-    return {"rows": rows, "skipped": skipped, "replaced": total - kept, **made, **changed, **counts,
-            "segments found to be roundabouts": len(found), "countries and states": areas,
-            "seconds": lap.seconds}  # fmt: skip
+    stats = {
+        "replaced": total - kept,
+        **made,
+        **changed,
+        **counts,
+        "segments found to be roundabouts": len(found),
+        "countries and states": areas,
+    }
+    coverage = {
+        "segments_by_source": dict(rows),
+        "skipped_by_reason": dict(skipped),
+        "counts": stats,
+    }
+    manifest.write(out, build_id, config_path, sources, options, coverage)
+    lap("build manifest")
+    return {"rows": rows, "skipped": skipped, **stats, "seconds": lap.seconds}
