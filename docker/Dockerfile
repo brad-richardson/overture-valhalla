@@ -26,5 +26,7 @@ COPY --from=compile /usr/local/bin/overture-valhalla-writer /usr/local/bin/overt
     /usr/local/bin/overture-valhalla-signs /usr/local/bin/
 ARG VALHALLA_VERSION
 ENV VALHALLA_VERSION=${VALHALLA_VERSION}
+LABEL io.overture-valhalla.valhalla-version=${VALHALLA_VERSION}
+COPY LICENSE /usr/local/share/doc/overture-valhalla/LICENSE
 COPY build_manifest.py build_tiles.sh build_admins.py write_license.sh /usr/local/bin/
 ENTRYPOINT ["build_tiles.sh"]

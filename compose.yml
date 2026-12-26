@@ -4,8 +4,10 @@ services:
       context: docker
       args:
         VALHALLA_VERSION: "${VALHALLA_VERSION:-3.9.3}"   # supported ones are in docker/Dockerfile
-    image: overture-valhalla-builder:${VALHALLA_VERSION:-3.9.3}
+    image: "${OV_BUILDER_IMAGE:-overture-valhalla-builder:${VALHALLA_VERSION:-3.9.3}}"
+    mem_limit: "${TILE_MEMORY:-0}"    # 0 leaves the container uncapped
     environment:
+      EXPECTED_VALHALLA_VERSION: "${VALHALLA_VERSION:-3.9.3}"
       TIMEZONES: "${TIMEZONES:-1}"   # 0 ignores rules for certain times of day
       SIGNS: "${SIGNS:-0}"           # 1 corrects turns at stop signs and signals (docs/findings.md)
       THREADS: "${THREADS:-}"        # default: all cores. Fewer threads need less memory.
