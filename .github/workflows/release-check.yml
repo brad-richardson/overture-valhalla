@@ -39,5 +39,7 @@ jobs:
         if: always()
         with:
           name: report
-          path: build/check/report.md
+          path: |
+            build/check/report.md
+            build/check/report.json
           if-no-files-found: ignore

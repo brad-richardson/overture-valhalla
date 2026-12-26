@@ -197,6 +197,7 @@ function trip(next, keepSelection=false) {
     message("Routing…");
     request("/route",{points,mode:mode.value},data=>{
       routes = data;
+      frameTrip();
       totals();
       setPicking(false);
       inspect(selected);
@@ -211,7 +212,26 @@ function fit() {
   fitted = true;
   const boxes = builds.map(b=>b.bounds);
   const bound = (i,op)=>op(...boxes.map(b=>b[i]));
-  const w=bound(0,Math.min),s=bound(1,Math.min),e=bound(2,Math.max),n=bound(3,Math.max);
+  frame(bound(0,Math.min),bound(1,Math.min),bound(2,Math.max),bound(3,Math.max));
+}
+function frameTrip() {
+  if (!routes.some(r=>r.line)) return;
+  // Include snapped endpoints, detours and the two requested positions.
+  let w=180,s=90,e=-180,n=-90;
+  for (const line of [points,...routes.map(r=>r.line||[])]) {
+    for (const [x,y] of line) {
+      w=Math.min(w,x);s=Math.min(s,y);e=Math.max(e,x);n=Math.max(n,y);
+    }
+  }
+  const [left,bottom]=xy([w,s]),[right,top]=xy([e,n]);
+  const width=map.clientWidth,height=map.clientHeight;
+  if (left<20 || top<20 || right>width-20 || bottom>height-20 ||
+      (right-left<width*.35 && bottom-top<height*.35)) {
+    fitted=false;
+    frame(w,s,e,n);
+  }
+}
+function frame(w,s,e,n) {
   center=[(w+e)/2,(s+n)/2];
   aspect=Math.max(.01,Math.cos(center[1]*Math.PI/180));
   scale=.72*Math.min(map.clientWidth/Math.max(.00001,(e-w)*aspect),map.clientHeight/Math.max(.00001,n-s));
@@ -253,8 +273,11 @@ function draw() {
     return svg("polyline",{points:coords.map(xy).join(" "),stroke,"stroke-width":width,...attrs});
   }
   for (const [id,name,rank,coords] of roads) {
-    line(coords,"#b0c4bd",rank<=3?7:5);
-    line(coords,"#fff",rank<=3?5:3);
+    if (roads.length>500) line(coords,"#98b4ac",rank<=3?2:1);
+    else {
+      line(coords,"#b0c4bd",rank<=3?7:5);
+      line(coords,"#fff",rank<=3?5:3);
+    }
   }
   for (const group of parts) for (const part of group) line(part.line,"#f0ac3e",16);
   routes.forEach((r,i)=>{if (r.line) line(r.line,colors[i],i?5:8,i?{"stroke-dasharray":"12 6"}:{});});
