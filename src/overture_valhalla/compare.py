@@ -636,13 +636,14 @@ def report(
     """The results in Markdown, with the trips that need a look first."""
     every = [c for changes in results.values() for c in changes]
     flagged = [c for c in every if c.kind in (BROKEN, SLOWER)]
+    count = "1 trip" if len(every) == 1 else f"{len(every):,} trips"
     lines = [
         title or f"# Routing on Overture {new} compared with {old}",
         "",
         (
-            f"Compared {len(every):,} trips against the {old} baseline. "
+            f"Compared {count}. "
             f"{sum(c.kind == BROKEN for c in every)} became unreachable and "
-            f"{sum(c.kind == SLOWER for c in every)} got slower beyond the time limit."
+            f"{sum(c.kind == SLOWER for c in every)} exceeded the slowdown threshold."
         ),
         "",
         *comparison_table(results),
@@ -656,7 +657,7 @@ def report(
                 behind[what][1].add(segment)
     if behind:
         lines += ["", "## What changed along broken and slower trips", "",
-                  "These changes are on the old or the new route. Not every one is a reason.", "",
+                  "These observations can help explain the route changes. Check each one against the trip.", "",
                   "| Change | Trips | Segments | For example |", "|---|--:|--:|---|"]  # fmt: skip
         ranked = sorted(behind.items(), key=lambda x: (-len(x[1][0]), -len(x[1][1]), x[0]))
         for what, (trips, segments) in ranked[:most]:
@@ -689,7 +690,7 @@ def report(
 def alarms(results: dict[str, list[Change]]) -> list[str]:
     """Where so many trips broke or got slower that the release needs a look."""
     return [
-        f"{city}, {r['mode']}: {r[name]} of {r['trips']} trips {name}"
+        f"{city}, {r['mode']}: {r[name]} of {r['trips']} {'trip' if r['trips'] == 1 else 'trips'} {name}"
         for city, changes in results.items()
         for r in summary(changes)
         for name, share in ((BROKEN, 0.02), (SLOWER, 0.05))

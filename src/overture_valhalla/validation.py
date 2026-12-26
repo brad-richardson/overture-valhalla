@@ -73,6 +73,32 @@ def result(c: Change) -> dict:
     }
 
 
+def _endpoints(row: dict) -> list[str]:
+    def point(pair):
+        return f"{pair[0]:.6f}, {pair[1]:.6f}"
+
+    lines = [
+        "",
+        f"### Trip {_cell(row['id'])} · {row['mode']}",
+        "",
+        "| Points | Start (lon, lat) | End (lon, lat) |",
+        "|---|---|---|",
+        f"| Requested | {point(row['start'])} | {point(row['end'])} |",
+    ]
+    for stage in ("before", "after"):
+        if route := row[stage]:
+            coords = [
+                f"{point(route[key])} ({route[key + '_offset_m']:.1f} m away)"
+                for key in ("start", "end")
+            ]
+            lines.append(f"| {stage.title()} | {coords[0]} | {coords[1]} |")
+        else:
+            lines.append(f"| {stage.title()} | No route | — |")
+    if row["depart"]:
+        lines += ["", f"Requested departure at the origin · {row['depart']}"]
+    return lines
+
+
 def _table(data: dict) -> dict:
     rows = {
         "Build ID": data["build_id"],
@@ -149,6 +175,9 @@ def save(
             "trips": [result(c) for c in changes],
         }
         lines.extend(_provenance(area, (before, after)))
+        if len(changes) == 1:
+            row = data["areas"][area]["trips"][0]
+            lines.extend(_endpoints(row))
     text = "\n".join(lines) + "\n"
     (folder / "report.json").write_text(
         json.dumps(data, indent=2, allow_nan=False) + "\n", encoding="utf-8"
@@ -179,9 +208,8 @@ def run(args) -> int:
     save(
         args.out, results, {"local": (metadata(a), metadata(b))}, title="# Local routing comparison"
     )
-    print(
-        f"Compared {len(changes)} trips. Reports in {args.out}/report.md and {args.out}/report.json"
-    )
+    total = "1 trip" if len(changes) == 1 else f"{len(changes):,} trips"
+    print(f"Compared {total}. Reports in {args.out}/report.md and {args.out}/report.json")
     found = alarms(results)
     for alarm in found:
         print(f"needs a look: {alarm}", file=sys.stderr)

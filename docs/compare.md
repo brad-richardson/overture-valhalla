@@ -25,6 +25,9 @@ uv run overture-valhalla compare build/closure-demo/before.toml build/closure-de
   examples/closure-trips.csv --trip walk --out build/walk
 ```
 
+The Markdown report for a single trip also shows requested and routed coordinates side by side,
+including the distance each endpoint moved.
+
 ## Supply your own trips
 
 Use UTF-8 CSV with these column names. Coordinates are longitude first in decimal degrees.
