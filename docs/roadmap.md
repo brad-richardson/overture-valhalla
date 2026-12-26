@@ -27,8 +27,9 @@ Next we'd like to make each result easy to verify.
 
 - Show which roads and rules changed where two routes diverge. Account for segments that
   get split or joined between releases.
-- Make the [connector experiment](findings.md#release-check) easy to repeat. Compare a build
-  with itself, then deliberately disconnect a road and see which trips change.
+
+The [connector experiment](findings.md#test-the-check-with-disconnected-roads) compares a build
+with itself, then disconnects roads to check that the report detects the change.
 
 ## Try a change on the map
 

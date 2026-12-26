@@ -70,6 +70,10 @@ def fetch(release: str, city: str) -> Path:
 
 def built(release: str, city: str) -> Path:
     folder = fetch(release, city)
+    return build_extract(folder, city)
+
+
+def build_extract(folder: Path, city: str) -> Path:
     config = folder / "build.toml"
     config.write_text(
         f"""driving_side = "{regions()[city]["driving_side"]}"
