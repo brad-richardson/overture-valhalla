@@ -23,7 +23,12 @@ def expected(monkeypatch, tmp_path):
         con.execute("INSTALL spatial; LOAD spatial")
         con.execute(
             """COPY (SELECT 'a' AS id,
-                      ST_GeomFromText('LINESTRING(-0.0005 0, 0.0015 0)') AS geometry)
+                      ST_GeomFromText('LINESTRING(-0.0005 0, 0.0015 0)') AS geometry,
+                      [{'connector_id': 'corner', 'at': 1.0}] AS connectors
+                   UNION ALL SELECT 'b', ST_GeomFromText('LINESTRING(0.0015 0.001, 0.0015 0)'),
+                      [{'connector_id': 'corner', 'at': 1.0}]
+                   UNION ALL SELECT 'bridge', ST_GeomFromText('LINESTRING(0.0015 0.001, 0.0015 0)'),
+                      [{'connector_id': 'elsewhere', 'at': 1.0}])
                TO ? (FORMAT parquet)""",
             [str(tmp_path / "segments.parquet")],
         )
@@ -64,7 +69,7 @@ def test_no_route_never_counts_as_avoidance_and_stale_cases_are_reported(expecte
     def no_route(*args):
         raise NoRoute()
 
-    monkeypatch.setattr(expected, "serve", lambda path: nullcontext(no_route))
+    monkeypatch.setattr(expected, "serve", lambda path, **kw: nullcontext(no_route))
     assert expected.main() == 1
     text = (expected.WORK / "expected.md").read_text()
     assert "**FAIL** (stale)" in text and "old-id" in text
@@ -75,7 +80,7 @@ def test_only_the_documented_outcome_can_be_waived(expected, monkeypatch):
     case = expected.Case("drive", "here", "auto", "a", (0.75, 0.25), "avoid", (), "issue")
     monkeypatch.setattr(expected, "cases", lambda: [case])
     # Reverse trip along the segment. The issue reference alone cannot waive it.
-    monkeypatch.setattr(expected, "serve", lambda path: nullcontext(reply("?o}@?n}@", 0.111)))
+    monkeypatch.setattr(expected, "serve", lambda path, **kw: nullcontext(reply("?o}@?n}@", 0.111)))
     assert expected.main() == 1
     case = case._replace(known_failure="use")
     assert expected.main() == 0
@@ -102,4 +107,102 @@ def test_a_missing_route_cannot_be_waived_in_toml(expected, monkeypatch):
         '[[case]]\nname = "test"\nexpect = "avoid"\nissue = "issue"\nknown_failure = "no_route"\n'
     )
     with pytest.raises(SystemExit, match="known_failure"):
+        expected.cases()
+
+
+def test_turn_in_travel_order_needs_shared_connector(expected):
+    case = expected.Case(
+        "turn",
+        "here",
+        "auto",
+        "a",
+        (0.5, 1.0),
+        "avoid",
+        (),
+        "",
+        turn=expected.Section("b", (1.0, 0.0)),
+    )
+    bridge = case._replace(turn=expected.Section("bridge", (1.0, 0.0)))
+    backwards = case._replace(turn=expected.Section("b", (0.0, 1.0)))
+    missing = case._replace(turn=expected.Section("gone", (1.0, 0.0)))
+    where = expected.places(expected.WORK / "segments.parquet", [case, bridge, backwards, missing])
+    assert list(where) == [case]
+    point = where[case]
+    assert point.start == (0.0005, 0)
+    assert point.end == (0.0015, 0.001)
+    assert 220 < point.meters < 223
+    assert expected.run(reply("?g^?o}@o}@?", 0.222), case, point)[0] == "use"
+    assert expected.run(reply("?g^?n}@o}@??_|B", 0.445), case, point)[0] == "avoid"
+
+
+def test_local_departure_on_both_builds_and_selector(expected, monkeypatch):
+    case = expected.Case(
+        "morning",
+        "here",
+        "truck",
+        "a",
+        (0.25, 0.75),
+        "use",
+        (("weight", 12.0),),
+        "",
+        depart="2026-12-14T07:00",
+    )
+    monkeypatch.setattr(expected, "cases", lambda: [case, case._replace(name="other")])
+    monkeypatch.setattr(expected, "OSM", expected.WORK)
+    (expected.OSM / "here.osm.pbf").touch()
+    monkeypatch.setattr("sys.argv", ["expected.py", "example", "--osm", "--case", "morning"])
+    requests = []
+
+    def start(path, *, timezones):
+        assert timezones
+
+        def call(action, body):
+            requests.append(body)
+            return reply("???o}@", 0.111)(action, body)
+
+        return nullcontext(call)
+
+    monkeypatch.setattr(expected, "serve", start)
+    monkeypatch.setattr(expected, "serve_osm", start)
+    assert expected.main() == 0
+    assert len(requests) == 2
+    for body in requests:
+        assert body["date_time"] == {"type": 1, "value": case.depart}
+        assert body["costing_options"] == {"truck": {"weight": 12.0}}
+    text = (expected.WORK / "expected.md").read_text()
+    assert case.depart in text and "other" not in text
+
+
+@pytest.mark.parametrize(
+    "value", ['"2026-02-31T12:00"', '"2026-12-14T12:00Z"', "2026-12-14T12:00:00"]
+)
+def test_depart_needs_a_local_time_string(expected, monkeypatch, value):
+    monkeypatch.setattr(expected, "HERE", expected.WORK)
+    (expected.WORK / "expected.toml").write_text(
+        f'[[case]]\nname = "test"\nexpect = "avoid"\ndepart = {value}\n'
+    )
+    with pytest.raises(SystemExit, match="depart"):
+        expected.cases()
+
+
+def test_unknown_city_stops_before_building(expected, monkeypatch):
+    monkeypatch.setattr("sys.argv", ["expected.py", "--city", "unknown"])
+    with pytest.raises(SystemExit) as exc:
+        expected.main()
+    assert exc.value.code == 2
+
+
+def test_duplicate_case_name(expected, monkeypatch, tmp_path):
+    monkeypatch.setattr(expected, "HERE", tmp_path)
+    entry = """
+[[case]]
+name = "West"
+city = "boston"
+mode = "auto"
+segment = "x"
+along = [0,1]
+expect = "use"
+"""
+    (tmp_path / "expected.toml").write_text(entry * 2)
+    with pytest.raises(SystemExit, match="duplicate case name"):
         expected.cases()

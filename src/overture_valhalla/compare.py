@@ -16,6 +16,7 @@ from collections import defaultdict
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from datetime import datetime
 from itertools import groupby
 from pathlib import Path
 from statistics import median
@@ -64,6 +65,16 @@ class Change(NamedTuple):
         return kind(self.old, self.new)
 
 
+def valid_depart(value: str) -> bool:
+    """Valhalla expects a local departure at the origin, YYYY-MM-DDTHH:MM."""
+    if not isinstance(value, str) or len(value) != 16:
+        return False
+    try:
+        return datetime.fromisoformat(value).isoformat(timespec="minutes") == value
+    except ValueError:
+        return False
+
+
 def read_trips(path: Path) -> list[Trip]:
     with open(path, newline="", encoding="utf-8") as f:
         return [
@@ -90,11 +101,10 @@ def build_image() -> str:
 
 
 @contextmanager
-def serve(built: Path) -> Iterator[Call]:
+def serve(built: Path, *, timezones: bool = False) -> Iterator[Call]:
     """Make tiles from the files `build` wrote, and run Valhalla on them until done."""
     name = f"overture-valhalla-compare-{uuid.uuid4().hex[:8]}"
-    # Trips are made without a time of day, so rules about one do not need time zones.
-    make = ["-e", "TIMEZONES=0", "-v", f"{built.resolve()}:/load:ro", BUILDER]
+    make = ["-e", f"TIMEZONES={int(timezones)}", "-v", f"{built.resolve()}:/load:ro", BUILDER]
     with _service(name, make) as call:
         yield call
 
@@ -102,9 +112,15 @@ def serve(built: Path) -> Iterator[Call]:
 # The same settings as docker/build_tiles.sh, so the two builds differ only in their data. The
 # admin database, for countries, states and the side traffic keeps to, comes from the boundaries in
 # the OSM file. Valhalla's country rules for who may use what are left off, as here.
-_OSM = """mkdir -p /tiles/graph
+_OSM = """set -e
+mkdir -p /tiles/graph
+zones=
+if [ "$TIMEZONES" = 1 ]; then
+  zones=/tiles/timezones.sqlite
+  (cd /tmp && valhalla_build_timezones > "$zones")
+fi
 valhalla_build_config --mjolnir-tile-dir /tiles/graph --mjolnir-tile-extract '' \\
-  --mjolnir-traffic-extract '' --mjolnir-admin /tiles/admin.sqlite --mjolnir-timezone '' \\
+  --mjolnir-traffic-extract '' --mjolnir-admin /tiles/admin.sqlite --mjolnir-timezone "$zones" \\
   --mjolnir-data-processing-apply-country-overrides False \\
   --mjolnir-concurrency "$(nproc)" > /tiles/valhalla.json
 valhalla_build_admins -c /tiles/valhalla.json /osm.pbf
@@ -112,14 +128,17 @@ valhalla_build_tiles -c /tiles/valhalla.json /osm.pbf"""
 
 
 @contextmanager
-def serve_osm(pbf: Path) -> Iterator[Call]:
+def serve_osm(pbf: Path, *, timezones: bool = False) -> Iterator[Call]:
     """Make tiles with Valhalla's own build from an OSM file, and run Valhalla on them until done.
 
     For comparison only: this is how Valhalla is usually built, which Overture data should match.
     The file needs whole boundaries for the countries and states it is in.
     """
     name = f"overture-valhalla-compare-{uuid.uuid4().hex[:8]}"
-    make = ["-v", f"{pbf.resolve()}:/osm.pbf:ro", "--entrypoint", "bash", STOCK, "-c", _OSM]
+    make = [
+        "-e", f"TIMEZONES={int(timezones)}", "-v", f"{pbf.resolve()}:/osm.pbf:ro",
+        "--entrypoint", "bash", STOCK, "-c", _OSM,
+    ]  # fmt: skip
     with _service(name, make) as call:
         yield call
 
