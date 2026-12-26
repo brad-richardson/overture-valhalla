@@ -53,6 +53,17 @@ def main() -> int:
     b = sub.add_parser("build", help="validate sources and write tile builder input")
     b.add_argument("config", type=Path)
     b.add_argument("--out", type=Path, default=Path("build"))
+    c = sub.add_parser("compare", help="compare trips on two build configurations")
+    c.add_argument("before", type=Path, help="baseline TOML")
+    c.add_argument("after", type=Path, help="candidate TOML")
+    c.add_argument("trips", type=Path, help="CSV of trips")
+    c.add_argument("--trip", metavar="ID", help="run a single trip")
+    c.add_argument("--out", type=Path, default=Path("build/comparison"), help="new output folder")
+    c.add_argument(
+        "--report-only",
+        action="store_true",
+        help="exit successfully even when a threshold is crossed",
+    )
     r = sub.add_parser("route", help="travel between points and show the original segment ids")
     r.add_argument("coords", type=float, nargs="+", metavar="LON LAT")
     r.add_argument("--mode", default="auto", help="auto, bicycle, pedestrian, truck, bus...")
@@ -71,6 +82,10 @@ def main() -> int:
     r.add_argument("--map", type=Path, metavar="FILE.html", help="also draw the route on a map")
     args = parser.parse_args()
     try:
+        if args.cmd == "compare":
+            from .validation import run
+
+            return run(args)
         if args.cmd == "demo":
             from .demo import run
 
@@ -79,7 +94,7 @@ def main() -> int:
         return _build(args) if args.cmd == "build" else _route(args, parser)
     except (OSError, SchemaError, ValhallaError) as exc:
         print(f"error: {exc}", file=sys.stderr)
-        return 1
+        return 2 if args.cmd == "compare" else 1
 
 
 def _build(args) -> int:

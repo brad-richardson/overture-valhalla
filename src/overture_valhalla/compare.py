@@ -24,7 +24,7 @@ from typing import NamedTuple
 
 import duckdb
 
-from .loader import cores
+from .loader import SchemaError, _quote, cores
 from .lookup import Call, NoRoute, ValhallaError, http, map_id, ways
 from .rules import BIKE, BUS, CAR, FOOT, TRUCK
 
@@ -42,6 +42,7 @@ class Trip(NamedTuple):
     mode: str
     start: tuple[float, float]
     end: tuple[float, float]
+    depart: str = ""  # local time at the start, YYYY-MM-DDTHH:MM
 
 
 class Made(NamedTuple):
@@ -76,12 +77,48 @@ def valid_depart(value: str) -> bool:
 
 
 def read_trips(path: Path) -> list[Trip]:
-    with open(path, newline="", encoding="utf-8") as f:
-        return [
-            Trip(r["id"], r["mode"], (float(r["from_lon"]), float(r["from_lat"])),
-                 (float(r["to_lon"]), float(r["to_lat"])))
-            for r in csv.DictReader(f)
-        ]  # fmt: skip
+    """Validate before starting Docker. A duplicate key would silently replace another result."""
+    required = {"id", "mode", "from_lon", "from_lat", "to_lon", "to_lat"}
+    trips = {}
+    with path.open(newline="", encoding="utf-8-sig") as f:
+        rows = csv.DictReader(f, strict=True)
+        fields = rows.fieldnames or []
+        if len(fields) != len(set(fields)) or set(fields) - {"depart"} != required:
+            raise SchemaError(
+                f"{path}: expected columns {', '.join(sorted(required))} and optional depart"
+            )
+        for row in rows:
+            where = f"{path}:{rows.line_num}"
+            if None in row or None in row.values():
+                raise SchemaError(f"{where}: wrong number of columns")
+            key, mode = row["id"].strip(), row["mode"].strip()
+            if not key or key in trips or not key.isprintable():
+                raise SchemaError(f"{where}: missing, invalid or duplicate trip ID {key!r}")
+            if mode not in BIT:
+                raise SchemaError(f"{where}: choose a mode from {', '.join(BIT)}")
+            coords = []
+            for end in ("from", "to"):
+                try:
+                    x, y = float(row[end + "_lon"]), float(row[end + "_lat"])
+                    if not (-180 <= x <= 180 and -90 <= y <= 90):
+                        raise ValueError
+                except ValueError:
+                    raise SchemaError(f"{where}: invalid {end} longitude or latitude") from None
+                coords.append((x, y))
+            depart = row.get("depart", "").strip()
+            if depart:
+                try:
+                    if (
+                        datetime.fromisoformat(depart).isoformat(timespec="minutes") != depart
+                        or len(depart) != 16
+                    ):
+                        raise ValueError
+                except ValueError:
+                    raise SchemaError(f"{where}: depart needs local YYYY-MM-DDTHH:MM") from None
+            trips[key] = Trip(key, mode, *coords, depart)
+    if not trips:
+        raise SchemaError(f"{path}: no trips")
+    return list(trips.values())
 
 
 def _docker(*args: str | Path) -> str:
@@ -175,12 +212,16 @@ def trace_trips(
     def one(trip: Trip):
         body = {"locations": [{"lon": x, "lat": y} for x, y in (trip.start, trip.end)],
                 "costing": trip.mode, "directions_type": "none"}  # fmt: skip
+        if trip.depart:
+            body["date_time"] = {"type": 1, "value": trip.depart}
         try:
             found = call("route", body)
         except NoRoute:
             return None
         summary = found["trip"]["summary"]
         shapes = tuple(leg["shape"] for leg in found["trip"]["legs"])
+        if not shapes or not all(shapes):
+            raise ValhallaError(f"{trip.id}: Valhalla returned no route geometry")
         return Made(
             summary["time"],
             summary["length"],
@@ -259,16 +300,16 @@ class Build:
         self.con = duckdb.connect()
         for table, columns in TABLES.items():
             # A build without, say, turn restrictions has no file for them.
-            files = sorted(str(f) for f in built.glob(f"{table}.*.tsv"))
+            files = ", ".join(_quote(f) for f in sorted(built.glob(f"{table}.*.tsv")))
             self.con.execute(
-                f"""CREATE VIEW {table} AS SELECT * FROM read_csv({files}, delim='\t', header=true,
+                f"""CREATE VIEW {table} AS SELECT * FROM read_csv([{files}], delim='\t', header=true,
                     quote='', escape='', all_varchar=true)"""
                 if files
                 else f"CREATE TABLE {table} ({', '.join(f'{c} VARCHAR' for c in columns)})"
             )
         self.con.execute(
             f"""CREATE VIEW way_map AS SELECT way_id::VARCHAR AS way_id, segment_id,
-                to_frac - from_frac AS part FROM read_parquet('{built}/way_map.parquet')"""
+                to_frac - from_frac AS part FROM read_parquet({_quote(built / "way_map.parquet")})"""
         )
         # Way nodes have no way id. They come in the order of the ways, each starting at index 0.
         self.con.execute(
@@ -332,7 +373,7 @@ class Build:
         return dict(
             self.con.execute(
                 f"""SELECT segment_id, string_agg(DISTINCT reason, '; ')
-                    FROM read_parquet('{self.built}/skipped.parquet')
+                    FROM read_parquet({_quote(self.built / "skipped.parquet")})
                     WHERE list_contains(?::VARCHAR[], segment_id)
                     AND segment_id NOT IN (SELECT segment_id FROM way_map) GROUP BY 1""",
                 [sorted(ids)],
@@ -409,11 +450,13 @@ def compare(old_dir: Path, new_dir: Path, trips: list[Trip]) -> list[Change]:
     """Every trip, with possible explanations for changes in reachability, time or distance."""
     made = []
     for built in (old_dir, new_dir):
-        with serve(built) as call:
+        with serve(built, timezones=any(t.depart for t in trips)) as call:
             made.append(travel(call, built / "way_map.parquet", trips))
     old, new = made
     changed_trips = [t for t in trips if kind(old[t.id], new[t.id]) not in (WITHIN, NEITHER)]
 
+    if not changed_trips:
+        return [Change(t, old[t.id], new[t.id]) for t in trips]
     causes: dict[str, list[tuple[str, tuple[str, ...]]]] = defaultdict(list)
     builds = Build(old_dir), Build(new_dir)
     for mode in sorted({t.mode for t in trips}):
@@ -501,19 +544,26 @@ def comparison_table(results: dict[str, list[Change]]) -> list[str]:
 
 def _link(trip: Trip) -> str:
     (x1, y1), (x2, y2) = trip.start, trip.end
-    return f"{y1:.5f},{x1:.5f} to {y2:.5f},{x2:.5f}"
+    return f"lon, lat {x1:.5f},{y1:.5f} to {x2:.5f},{y2:.5f}"
 
 
 def _made(made: Made | None) -> str:
     return f"{made.seconds / 60:.0f} min, {made.km:.1f} km" if made else "no route"
 
 
-def report(old: str, new: str, results: dict[str, list[Change]], most: int = 10) -> str:
+def report(
+    old: str,
+    new: str,
+    results: dict[str, list[Change]],
+    most: int = 10,
+    *,
+    title: str | None = None,
+) -> str:
     """The results in Markdown, with the trips that need a look first."""
     every = [c for changes in results.values() for c in changes]
     flagged = [c for c in every if c.kind in (BROKEN, SLOWER)]
     lines = [
-        f"# Routing on Overture {new} compared with {old}",
+        title or f"# Routing on Overture {new} compared with {old}",
         "",
         (
             f"Compared {len(every):,} trips against the {old} baseline. "
@@ -537,13 +587,13 @@ def report(old: str, new: str, results: dict[str, list[Change]], most: int = 10)
         ranked = sorted(behind.items(), key=lambda x: (-len(x[1][0]), -len(x[1][1]), x[0]))
         for what, (trips, segments) in ranked[:most]:
             lines.append(f"| {what} | {len(trips)} | {len(segments)} | `{min(segments)}` |")
-    for title, name in (("Broken", BROKEN), ("Slower", SLOWER)):
+    for heading, name in (("Broken", BROKEN), ("Slower", SLOWER)):
         mine = [c for c in every if c.kind == name]
         if not mine:
             continue
         mine.sort(key=lambda c: (c.old.seconds - c.new.seconds) if c.new else -c.old.seconds)
         shown = f", the {most} largest of {len(mine)}" if len(mine) > most else ""
-        lines += ["", f"## {title}{shown}", ""]
+        lines += ["", f"## {heading}{shown}", ""]
         for c in mine[:most]:
             lines.append(f"- **{c.trip.id}** ({_link(c.trip)}): {_made(c.old)} to {_made(c.new)}")
             lines += [f"  - `{s}` {', '.join(what)}" for s, what in c.causes[:3]]

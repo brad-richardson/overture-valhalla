@@ -1,0 +1,3 @@
+id,mode,from_lon,from_lat,to_lon,to_lat
+drive,auto,10.002,1,10.002,1.01
+walk,pedestrian,10.002,1,10.002,1.01

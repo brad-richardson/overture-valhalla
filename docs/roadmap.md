@@ -20,12 +20,11 @@ distance and route shape. The [known-answer checks](findings.md#trips-with-a-kno
 require a detour to reach its destination, and the [build summary](input.md) distinguishes
 overlay edits that changed the data from those that had no effect. A
 [build ID](input.md#keeping-tiles-and-segment-ids-together) ties the tiles to the file used
-to look up segment IDs.
+to look up segment IDs. [Reports](compare.md) include both build IDs and highlight differences
+in input coverage, settings and software versions.
 
 Next we'd like to make each result easy to verify.
 
-- Include build IDs in comparison reports and make it easy to spot changes in input coverage,
-  settings and software versions.
 - Show which roads and rules changed where two routes diverge. Account for segments that
   get split or joined between releases.
 - Make the [connector experiment](findings.md#release-check) easy to repeat. Compare a build
@@ -45,12 +44,10 @@ detour while a pedestrian still uses the street. Select the street to inspect th
 ## Check a dataset before publishing it
 
 The [monthly check](../checks/release.py) compares 2,000 fixed trips in five cities on two
-published Overture releases. We'd like the same check to work on a candidate release, a local
-extract or a network with your own changes.
+published Overture releases. The [comparison command](compare.md) runs the same checks on two
+local configurations and a trip CSV. It can rerun a single trip by ID. The Markdown summary and
+JSON report let you check where each trip actually started and ended.
 
-- Accept two build configurations and a set of trips. Let someone rerun a single trip by ID.
-- Save a short report for people and machine-readable results for automated checks. Include
-  the points requested and where the routes actually started and ended.
 - Add cases for turns, vehicle restrictions and trips at specific local times. Extend coverage
   to more regions and publish instructions for contributing a case.
 

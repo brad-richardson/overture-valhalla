@@ -14,9 +14,10 @@ from pathlib import Path
 
 import duckdb
 
-from overture_valhalla.compare import Change, alarms, build_image, compare, read_trips, report
+from overture_valhalla.compare import Change, alarms, build_image, compare, read_trips
 from overture_valhalla.loader import build
 from overture_valhalla.releases import BUCKET, NotOnline, online, pick
+from overture_valhalla.validation import metadata, save
 
 HERE = Path(__file__).parent
 WORK = HERE.parent / "build" / "check"
@@ -108,14 +109,15 @@ def main() -> int:
     old, new = releases
     build_image()
     results: dict[str, list[Change]] = {}
+    builds = {}
     checked = [c for c, r in regions().items() if r.get("release_check", True)]
     for city in args.city or checked:
         print(f"{city}: {old} and {new}", file=sys.stderr, flush=True)
-        results[city] = compare(
-            built(old, city), built(new, city), read_trips(HERE / "trips" / f"{city}.csv")
-        )
-    text = report(old, new, results)
-    (WORK / "report.md").write_text(text)
+        a = built(old, city)
+        b = a if old == new else built(new, city)
+        builds[city] = (metadata(a), metadata(b))
+        results[city] = compare(a, b, read_trips(HERE / "trips" / f"{city}.csv"))
+    text = save(WORK, results, builds, old, new)
     print(text)
     for alarm in (found := alarms(results)):
         print(f"needs a look: {alarm}", file=sys.stderr)
