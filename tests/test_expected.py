@@ -1,5 +1,6 @@
 """Known-answer trips through part of a road, without a running service."""
 
+import json
 from contextlib import nullcontext
 from pathlib import Path
 
@@ -74,6 +75,12 @@ def test_no_route_never_counts_as_avoidance_and_stale_cases_are_reported(expecte
     text = (expected.WORK / "expected.md").read_text()
     assert "**FAIL** (stale)" in text and "old-id" in text
     assert "**FAIL** (no_route)" in text
+    report = json.loads((expected.WORK / "expected.json").read_text())
+    assert report["release"] == "example"
+    assert [(c["status"], c["outcome"]) for c in report["cases"]] == [
+        ("FAIL", "stale"),
+        ("FAIL", "no_route"),
+    ]
 
 
 def test_only_the_documented_outcome_can_be_waived(expected, monkeypatch):

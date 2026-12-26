@@ -40,8 +40,8 @@ on your own builds. Select a road to inspect its source, segment ID, speed and a
 
 ## Check a dataset before publishing it
 
-The [monthly check](../checks/release.py) compares 2,000 fixed trips in five cities on two
-published Overture releases. The [comparison command](compare.md) runs the same checks on two
+The [monthly dashboard](dashboard.md) compares 2,400 fixed trips in five cities and Luxembourg
+on two published Overture releases. The [comparison command](compare.md) runs the same checks on two
 local configurations and a trip CSV. It can rerun a single trip by ID. The Markdown summary and
 JSON report let you check where each trip actually started and ended.
 

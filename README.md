@@ -187,7 +187,7 @@ Anything left out is counted in the build output and listed by id in `build/skip
 - [Large areas](docs/large-areas.md): time, memory and disk
 - [Findings](docs/findings.md): what we learned about the data and Valhalla
 - [Gaps](docs/gaps.md): what Overture data can't tell a router, and what this build does about each
-- [Release check](docs/findings.md#release-check): 2,000 fixed trips on the two newest Overture releases, each month
+- [Regional dashboard](docs/dashboard.md) compares 2,400 trips in six areas and checks individual road rules each month.
 - The [roadmap](docs/roadmap.md) covers comparing routes, trying a closure on the map and checking your own data.
 
 ## License
