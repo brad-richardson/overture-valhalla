@@ -153,11 +153,10 @@ def main() -> int:
 
     folder = built(release, args.city)
     trips = read_trips(HERE / "trips" / f"{args.city}.csv")
-    if any(t.depart for t in trips):
-        parser.error("timed trips require the compare command")
-    with serve(folder) as call:
+    timed = any(t.depart for t in trips)
+    with serve(folder, timezones=timed) as call:
         ours = trace_trips(call, trips, folder / "way_map.parquet")
-    with serve_osm(pbf) as call:
+    with serve_osm(pbf, timezones=timed) as call:
         theirs = trace_trips(call, trips)
 
     of, versions, names, made_from = overture_ways(folder)

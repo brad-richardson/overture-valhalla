@@ -164,10 +164,29 @@ trips in a city for one mode become unreachable or more than 5% get slower beyon
 368 segments (20 km) went from 30 to 20 mph, including Kennington Lane and Walworth Road, which follows
 edits in OSM. No review threshold was crossed.
 
-**Does it catch a bad release?** We took 1% of connector references in Boston and gave them an id no
-other segment has, so roads stop meeting there. Every column is still valid, so schema checks pass. Of
-400 trips, 2 broke and 62 got slower, and the report names the lost joins. A release compared with itself shows
-no change on all 400.
+### Test the check with disconnected roads
+
+Run the [connector experiment](../checks/connectors.py) from a checkout with Docker and uv.
+
+```bash
+uv run python checks/connectors.py --city boston
+```
+
+It routes all 400 trips twice on the same inputs. Then it copies the roads and gives about 1%
+of connector references an ID unique to that segment and position. Roads can stop meeting even
+though every column still passes schema checks. The sample depends on the segment ID and
+position in its connector list, so changing the file order leaves the sample unchanged.
+
+Look in `build/check/connectors/{control,disconnected}/` for Markdown and JSON reports.
+The experiment succeeds when at least one control trip routes, every control result repeats
+and the changed network crosses a review threshold. Use `--out` for a fresh folder on each run.
+Pass `--release` to choose a release or `--extract` to reuse a cached city directory containing
+the four Parquet inputs from the monthly check. Keep that directory in place while using the
+example configurations. The experiment links to the unchanged inputs.
+
+On Boston data from 2026-11-18.0, all 400 control trips matched. After isolating 4,839 references,
+one trip became unreachable and 74 slowed beyond the time limit. The report found fewer joins on
+all 75 affected trips. Different samples can give different counts.
 
 These trips have no time of day, so timed rules are outside the check. Changes along the old and
 new routes give leads to investigate. For example, a segment ID can disappear when a road is split.
@@ -175,6 +194,8 @@ new routes give leads to investigate. For example, a segment ID can disappear wh
 ### Trips with a known answer
 
 Run `uv run python checks/expected.py` to try the [individual cases](../checks/expected.toml).
+See [how to add a case](cases.md) for directed turns in Nairobi, truck weights in London
+and a tunnel closure tested before and during its local time window.
 The check compares the route's shape and length with the requested stretch of road. A detour must
 reach the other end. Missing routes, missing segments and inconclusive geometry need review. Two
 nearby roads can fall within the same five-meter corridor, so the check alone cannot prove which

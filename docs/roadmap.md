@@ -27,8 +27,9 @@ Next we'd like to make each result easy to verify.
 
 - Show which roads and rules changed where two routes diverge. Account for segments that
   get split or joined between releases.
-- Make the [connector experiment](findings.md#release-check) easy to repeat. Compare a build
-  with itself, then deliberately disconnect a road and see which trips change.
+
+The [connector experiment](findings.md#test-the-check-with-disconnected-roads) compares a build
+with itself, then disconnects roads to check that the report detects the change.
 
 ## Try a change on the map
 
@@ -36,10 +37,9 @@ The [street closure demo](closure-demo.md) now shows four routes on one block. A
 detour while a pedestrian still uses the street. Select the street to inspect the rule that changed.
 
 - Publish a prebuilt tile writer to shorten the first run.
-- Extend the map from `route --map` to let you pick two points, switch travel modes and compare
-  the routes before and after an edit.
-- Select a road to see its original segment ID, the applicable rules and any defaults used in
-  the build. Make it easy to try the same steps on [another area](../README.md#another-area).
+
+The [local route explorer](explore.md) lets you pick two points, switch modes and compare routes
+on your own builds. Select a road to inspect its source, segment ID, speed and access rules.
 
 ## Check a dataset before publishing it
 
@@ -48,8 +48,8 @@ published Overture releases. The [comparison command](compare.md) runs the same 
 local configurations and a trip CSV. It can rerun a single trip by ID. The Markdown summary and
 JSON report let you check where each trip actually started and ended.
 
-- Add cases for turns, vehicle restrictions and trips at specific local times. Extend coverage
-  to more regions and publish instructions for contributing a case.
+The [known-answer cases](cases.md) cover turns, vehicle restrictions and trips at specific
+local times in Boston, London and Nairobi. We welcome cases from other places.
 
 ## Run repeatable builds
 
