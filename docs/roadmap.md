@@ -63,8 +63,9 @@ A normal build still runs without a persistent cache.
 ### 4. Measure where more parallelism helps
 
 The [conversion benchmark](../.github/workflows/benchmark-parts.yml) compares one runner
-with three independent workers on the same London checkpoint. It runs on demand and on
-changes to the benchmark itself. Each run compares schemas, sorted rows including duplicates
+with three independent runners on the same checkpoint. Each host can convert multiple
+parts in parallel. Choose London or Massachusetts when running it manually. Changes to the
+benchmark exercise Massachusetts. Each run compares schemas, sorted rows including duplicates
 and coverage. See its job summary for preparation, worker times, assembly and elapsed time
 including transfers and queueing. The run uses public inputs and retains intermediate artifacts
 for one day. It builds no tiles.

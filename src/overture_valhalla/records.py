@@ -71,9 +71,15 @@ class Records:
     def flush(self, name):
         rows = self.buffers[name]
         if rows:
-            columns = list(zip(*rows, strict=True))
-            params = ", ".join("unnest(?)" for _ in columns)
-            self.con.execute(f"INSERT INTO {name} SELECT {params}", columns)
+            if hasattr(self.con, "appender"):
+                # Bind rows directly, avoiding a second copy as per-column Python tuples.
+                writer = self.con.appender(name)
+                writer.append_rows(rows)
+                writer.flush()
+            else:  # DuckDB 1.x
+                columns = list(zip(*rows, strict=True))
+                params = ", ".join("unnest(?)" for _ in columns)
+                self.con.execute(f"INSERT INTO {name} SELECT {params}", columns)
             rows.clear()
 
     def __exit__(self, error, *_):

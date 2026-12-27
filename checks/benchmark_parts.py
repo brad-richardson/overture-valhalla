@@ -1,10 +1,11 @@
-"""Compare single-host and independent conversion of the same public London checkpoint."""
+"""Compare single-host and independent conversion of the same public Overture checkpoint."""
 
 import json
 import shutil
 import sys
 import tempfile
 import time
+from functools import partial
 from pathlib import Path
 
 import duckdb
@@ -48,7 +49,7 @@ def credit(folder):
     shutil.copyfile(release.HERE.parent / "docs/licenses.md", folder / "licenses.md")
 
 
-def prepare(config, version):
+def prepare(config, version, area):
     start = time.monotonic()
     n = loader.build(config, PLAN, prepare_only=True)["parts"]
     prepared = time.monotonic()
@@ -57,7 +58,7 @@ def prepare(config, version):
     local = time.monotonic() - prepared
     expected = fingerprint(control)
     if n < WORKERS:
-        raise ValueError(f"London now has only {n} parts, reduce the benchmark worker count")
+        raise ValueError(f"{area} has only {n} parts, reduce the benchmark worker count")
     for i in range(WORKERS):
         inputs = ROOT / f"input-{i}"
         inputs.mkdir()
@@ -69,7 +70,9 @@ def prepare(config, version):
             path.rename(inputs / path.name)
     credit(PLAN)
     reference = {
+        "area": area,
         "release": version,
+        "cores": loader.cores(),
         "parts": n,
         "prepare": prepared - start,
         "local": local,
@@ -84,13 +87,15 @@ def worker(i):
     source = ROOT / f"input-{i}"
     start = time.monotonic()
     n = checkpoint.read(source)["parts"]
-    for part in range(i, n, WORKERS):
-        loader.convert_part(source, part, RESULTS)
+    # Give each host the same local parallelism as the control. Workers only see their
+    # assigned input files, and return independent, verified results for each index.
+    parts = range(i, n, WORKERS)
+    loader._run(partial(loader.convert_part, source, cache=RESULTS), parts)
     seconds = time.monotonic() - start
     (RESULTS / f"time-{i}.json").write_text(json.dumps(seconds))
     credit(RESULTS)
     (RESULTS / "licenses.md").rename(RESULTS / f"licenses-{i}.md")
-    print(f"Worker {i} took {seconds:.2f} s")
+    print(f"Worker {i} converted {len(parts)} parts on {loader.cores()} CPUs in {seconds:.2f} s")
 
 
 def assemble():
@@ -110,9 +115,10 @@ def assemble():
             if expected.get(k) != actual["tables"].get(k)
         ]
         raise ValueError(f"Different coverage or table contents. Changed tables {changed}")
-    print(f"""## London conversion on Overture {reference["release"]}
+    print(f"""## {reference["area"].title()} conversion on Overture {reference["release"]}
 
 All {len(actual["tables"])} tables and coverage counts matched across {reference["parts"]} parts.
+The control used {reference["cores"]} CPUs for {actual["coverage"]["counts"]["ways"]:,} ways.
 Each run started from the same checkpoint. Fetching inputs, verifying equivalence and native tile construction are outside the comparison.
 
 | Measurement | Seconds |
@@ -131,8 +137,11 @@ Worker input bundles totaled {reference["input_bytes"] / 1e6:.2f} MB and results
 
 if __name__ == "__main__":
     if sys.argv[1] == "prepare":
+        area = sys.argv[2] if len(sys.argv) > 2 else "london"
+        if area not in ("london", "massachusetts"):
+            raise SystemExit("Choose london or massachusetts")
         version = pick()
-        prepare(release.write_config(release.fetch(version, "london"), "london"), version)
+        prepare(release.write_config(release.fetch(version, area), area), version, area)
     elif sys.argv[1] == "worker":
         worker(int(sys.argv[2]))
     else:
