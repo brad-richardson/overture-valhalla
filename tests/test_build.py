@@ -8,7 +8,6 @@ from conftest import deny, parquet, point, road, when
 from overture_valhalla import loader, lookup
 from overture_valhalla.graph import TURNING, _metres
 from overture_valhalla.loader import SchemaError, build
-from overture_valhalla.points import ALL, BOLLARD, GATE, MOTORWAY_JUNCTION, read
 from overture_valhalla.rules import (
     BIKE,
     BUS,
@@ -16,12 +15,16 @@ from overture_valhalla.rules import (
     EVERYONE,
     FOOT,
     HOV,
-    LIMITED,
     MOPED,
     TAXI,
     TRUCK,
+    WHEELCHAIR,
 )  # fmt: skip
 
+# Expected Valhalla node types and access bits.
+GATE, BOLLARD, MOTORWAY_JUNCTION = 1, 2, 9
+ALL = EVERYONE | WHEELCHAIR
+LIMITED = CAR | TRUCK | TAXI | BUS | HOV
 LINE = [(0, 0), (0.001, 0), (0.002, 0)]
 ENDS = [("a", 0.0), ("b", 1.0)]
 
@@ -759,8 +762,10 @@ def test_one_sided_exit_numbers(project):
     ("29 B", "29 B"), ("29B;30", "29B;30"), ("14A-C", "14A-C"), ("38B–C", "38B–C"), ("B", "B"),
     ("B1", "B1"), ("Boston", ""), ("I 93 North;4", "4"), ("MA 18", ""), ("M6 W", ""), (None, ""),
 ])  # fmt: skip
-def test_what_is_an_exit_number(text, numbers):
-    assert read("motorway_junction", {"ref:left": text}).exit_left == numbers
+def test_what_is_an_exit_number(project, text, numbers):
+    roads = _branch("right", -0.0002), _branch("left", 0.0002)
+    exits, _ = _exits(project, *roads, ref__left=text)
+    assert exits.get(("left", 0.0), "") == numbers
 
 
 @pytest.mark.parametrize("first", ["east", "west"])
@@ -864,7 +869,7 @@ def test_later_source_replaces_a_point(project):
 
 @pytest.mark.parametrize("kind, tags, node_type, access", [
     ("gate", {}, GATE, ALL),
-    ("gate", {"access": "no", "foot": "yes"}, GATE, read("gate", {"access": "no"}).access | 258),
+    ("gate", {"access": "no", "foot": "yes"}, GATE, FOOT | WHEELCHAIR),
     ("gate", {"motor_vehicle": "no"}, GATE, FOOT | BIKE | 256 | 16),
     ("bollard", {}, BOLLARD, FOOT | BIKE | 256),
     ("bollard", {"bus": "yes"}, BOLLARD, FOOT | BIKE | 256 | BUS),
@@ -876,15 +881,18 @@ def test_later_source_replaces_a_point(project):
     ("barrier", {"barrier": "bar"}, BOLLARD, FOOT | BIKE | 256),
     ("barrier", {"barrier": "fence"}, 0, 0),
 ])  # fmt: skip
-def test_who_may_pass_a_barrier(kind, tags, node_type, access):
-    found = read(kind, tags)
-    assert (found.type, found.access) == (node_type, access)
-    assert found.splits
+def test_who_may_pass_a_barrier(project, kind, tags, node_type, access):
+    out = result(project, road("r", LINE, ENDS), points=[point(kind, LINE[1], **tags)])
+    (found,) = parquet(out / "points.0000.parquet")
+    assert (found["type"], found["access"]) == (node_type, access)
+    assert len(edges(out)) == 2
 
 
-def test_barriers_valhalla_does_not_know_are_passed_over():
-    assert read("barrier", {"barrier": "log"}) is None
-    assert read("barrier", {}) is None
+@pytest.mark.parametrize("tags", [{"barrier": "log"}, {}])
+def test_barriers_valhalla_does_not_know_are_passed_over(project, tags):
+    out = result(project, road("r", LINE, ENDS), points=[point("barrier", LINE[1], **tags)])
+    assert not table(out, "points")
+    assert len(edges(out)) == 1
 
 
 # Segment 6910f4a7-46ca-4981-81f9-c34306f6e047 of release 2026-11-18.0 (from OpenStreetMap, ODbL)
@@ -922,10 +930,16 @@ def test_null_control_tag_and_absent_control_tag(project):
     assert control["control"] == 2
 
 
-def test_signs_that_face_a_compass_direction_are_ignored():
-    assert read("stop", {"highway": "stop", "direction": "NE"}) is None
-    assert read("traffic_signals", {"traffic_signals:direction": "forward"}).forward
-    assert read("motorway_junction", {"ref": "11"}).type == MOTORWAY_JUNCTION
+def test_signs_that_face_a_compass_direction_are_ignored(project):
+    controls = [
+        point("stop", LINE[0], highway="stop", direction="NE"),
+        point("traffic_signals", LINE[1], traffic_signals__direction="forward"),
+        point("motorway_junction", LINE[2], ref="11"),
+    ]
+    out = result(project, road("r", LINE, ENDS), points=controls)
+    signal, junction = parquet(out / "points.0000.parquet")
+    assert signal["control"] == 1 and signal["forward"]
+    assert junction["type"] == MOTORWAY_JUNCTION and junction["exit_number"] == "11"
 
 
 def _joins(out):

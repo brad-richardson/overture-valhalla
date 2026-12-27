@@ -10,19 +10,17 @@ import tempfile
 import time
 import tomllib
 from collections import Counter
-from collections.abc import Iterator
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from functools import partial
-from multiprocessing import get_context
 from pathlib import Path
 
 import duckdb
 
-from . import admins, checkpoint, manifest, points, records, roundabouts
-from .graph import CLASSES, WGS84_A, WGS84_E2, Batch, Options, connect, flatten
-from .rust import VERSION, Rust
-from .schema import REQUIRED, USED, columns, problem
+from . import admins, checkpoint, manifest, records, roundabouts
+from .graph import WGS84_A, WGS84_E2, Batch, Options, connect
+from .rust import Rust
+from .schema import POINT_CLASSES, REQUIRED, ROAD_CLASSES, USED, columns, problem
 from .sql import literal, quote
 
 PART = 100_000  # segments flattened by one process at a time
@@ -147,7 +145,7 @@ CHECKS = {
     "row(s) with a subtype other than road, water or rail": "subtype NOT IN ('road', 'water', "
     "'rail')",
     "road(s) without a class from the schema": "subtype = 'road' AND "
-    f"coalesce(class, '') NOT IN ({', '.join(map(quote, CLASSES))})",
+    f"coalesce(class, '') NOT IN ({', '.join(map(quote, ROAD_CLASSES))})",
     "segment(s) without connectors": "subtype <> 'rail' AND coalesce(len(connectors), 0) = 0",
     "segment(s) with a connector that has no id, or no `at` between 0 and 1": "subtype <> 'rail' AND "
     "len(list_filter(connectors, lambda c: c.connector_id IS NULL OR c.connector_id = '' "
@@ -170,7 +168,7 @@ def _load_points(con, rank: int, src: dict, base: Path) -> list[str]:
                 SELECT class AS kind, ST_X(geometry) AS x, ST_Y(geometry) AS y,
                        {tags}::MAP(VARCHAR, VARCHAR) AS tags, {name}::VARCHAR AS name,
                        {key}::VARCHAR AS point_id
-                FROM {rel} WHERE class IN ({", ".join(map(quote, points.CLASSES))})
+                FROM {rel} WHERE class IN ({", ".join(map(quote, POINT_CLASSES))})
                 AND ST_GeometryType(geometry)::VARCHAR = 'POINT'"""
         )
     except duckdb.Error as exc:
@@ -511,47 +509,25 @@ _TILE = """coalesce(floor((ST_Y(ST_StartPoint(geometry)) + 90) / 0.25)::BIGINT *
                      + floor((ST_X(ST_StartPoint(geometry)) + 180) / 0.25)::BIGINT, 0)"""
 
 
-def _rows(path: Path, part: int) -> Iterator[dict]:
-    with duckdb.connect(config={"threads": 1}) as con:
-        con.execute("SET enable_progress_bar = false")
-        cur = con.execute(
-            f"""SELECT * EXCLUDE (part) FROM read_parquet({quote(literal(path))}, hive_partitioning=false) WHERE part = {part}
-                ORDER BY tile, rank, id"""
-        )
-        keys = [d[0] for d in cur.description]
-        while batch := cur.fetchmany(BATCH):
-            for row in batch:
-                yield dict(zip(keys, row))
+def _worker() -> Rust:
+    try:
+        return Rust.installed()
+    except (OSError, ValueError) as exc:
+        raise SchemaError(
+            f"missing or incompatible conversion worker, reinstall overture-valhalla: {exc}"
+        ) from exc
 
 
 def _flatten_part(
-    part: int, parts: int, work: Path, out: Path, options: Options, *, rust=None
+    part: int, parts: int, work: Path, out: Path, options: Options, worker: Rust
 ) -> Batch:
     """Each part has its own range of way and node ids, so parts do not have to wait."""
     first_way = part * (MAX_WAY_ID // parts) + 1
     first_node = CONNECTOR_NODES + part * 2**40 + 1
-    source = work / checkpoint.shard(part)
-    if rust:
-        batch = rust(source, out, part, first_way, first_node, options)
-    else:
-        batch = flatten(_rows(source, part), out, part, first_way, first_node, options)
-        checkpoint.write_rules(source, out / f"rules.{part:04}.parquet")
+    batch = worker(work / checkpoint.shard(part), out, part, first_way, first_node, options)
     if batch.counts["ways"] > MAX_WAY_ID // parts or first_way + batch.counts["ways"] > MAX_WAY_ID:
         raise SchemaError(f"part {part} ran out of way IDs")
     return batch
-
-
-def _select_worker(worker: str) -> Rust | None:
-    if worker == "python":
-        return None
-    if worker != "rust":
-        raise SchemaError(f"unknown worker {worker!r}, choose python or rust")
-    try:
-        return Rust.installed()
-    except (ImportError, OSError, ValueError) as exc:
-        raise SchemaError(
-            f"install ov-worker {VERSION} for --worker rust (see docs/worker-wheels.md): {exc}"
-        ) from exc
 
 
 def _ranks(sources: list[dict], kind: str) -> list[int]:
@@ -588,7 +564,6 @@ def build(
     scratch: Path | None = None,
     prepare_only: bool = False,
     export_map: bool = True,
-    worker: str = "python",
 ) -> dict:
     """Validate sources and write tile builder input to `out`. Returns a summary."""
     config = tomllib.loads(config_path.read_text())
@@ -637,7 +612,6 @@ def build(
             con,
             staged if prepare_only else save,
             export_map,
-            _select_worker(worker),
         )
 
 
@@ -694,7 +668,6 @@ def _build(
     con,
     save: Path | None,
     export_map: bool,
-    rust: Rust | None,
 ) -> dict:
     base = config_path.parent
     lap = Laps()
@@ -806,10 +779,10 @@ def _build(
             return {"parts": parts, "seconds": lap.seconds}
     for table in ("segments", "placed", "points", "referenced", "roundabouts", "short_tons"):
         con.execute(f"DROP TABLE {table}")
-    return _finish(con, save or work, out, plan, lap, export_map=export_map, rust=rust)
+    return _finish(con, save or work, out, plan, lap, export_map=export_map)
 
 
-def _convert(folder, plan, cache, part, *, rust=None):
+def _convert(folder, plan, cache, part, *, worker: Rust):
     target = cache / f"{part:04}"
     if target.exists():
         checkpoint.read_part(target, plan, part)
@@ -821,15 +794,12 @@ def _convert(folder, plan, cache, part, *, rust=None):
         staged = Path(tmp) / "part"
         staged.mkdir()
         batch = _flatten_part(
-            part, plan["parts"], folder, staged, Options(**plan["origin"]["options"]), rust=rust
+            part, plan["parts"], folder, staged, Options(**plan["origin"]["options"]), worker
         )
-        if rust:
-            with duckdb.connect(config={"threads": 1}) as con:
-                checkpoint.check_tables(con, staged, [batch], first=part, parts=plan["parts"])
-            checkpoint.save_part(staged, plan, part, batch, producer=rust.producer)
-            checkpoint.part_metadata(staged, plan, part)
-        else:
-            checkpoint.save_part(staged, plan, part, batch)
+        with duckdb.connect(config={"threads": 1}) as con:
+            checkpoint.check_tables(con, staged, [batch], first=part, parts=plan["parts"])
+        checkpoint.save_part(staged, plan, part, batch, worker.producer)
+        checkpoint.part_metadata(staged, plan, part)
         # Two attempts can finish simultaneously. Keep the first complete result.
         try:
             staged.rename(target)
@@ -844,9 +814,7 @@ def _overlap(a, b):
     return a.is_relative_to(b) or b.is_relative_to(a)
 
 
-def convert_part(
-    folder: Path, part: int, cache: Path, *, plan_id: str | None = None, worker: str = "python"
-) -> dict:
+def convert_part(folder: Path, part: int, cache: Path, *, plan_id: str | None = None) -> dict:
     """Run one worker with only the plan, marker and selected input file available."""
     if _overlap(cache, folder):
         raise SchemaError("choose a parts directory separate from the checkpoint")
@@ -854,7 +822,7 @@ def convert_part(
         plan = checkpoint.read(folder, plan_id)
         if type(part) is not int or not 0 <= part < plan["parts"]:
             raise ValueError(f"part {part} outside plan of {plan['parts']} parts")
-        _convert(folder, plan, cache, part, rust=_select_worker(worker))
+        _convert(folder, plan, cache, part, worker=_worker())
         return checkpoint.part_metadata(cache / f"{part:04}", plan, part)
     except (ValueError, KeyError, OSError, TypeError, duckdb.Error) as exc:
         raise SchemaError(f"cannot convert part {part}: {exc}") from exc
@@ -867,14 +835,10 @@ def resume(
     scratch: Path | None = None,
     cache: Path | None = None,
     export_map: bool = True,
-    worker: str = "python",
 ) -> dict:
     """Resume locally, converting any parts missing from the cache."""
-    rust = _select_worker(worker)
-    stage = partial(_reuse, folder, cache, rust=rust) if cache else None
-    return _restore(
-        folder, out, scratch=scratch, cache=cache, export_map=export_map, stage=stage, rust=rust
-    )
+    stage = partial(_reuse, folder, cache) if cache else None
+    return _restore(folder, out, scratch=scratch, cache=cache, export_map=export_map, stage=stage)
 
 
 def _load_turn_nodes(con, folder):
@@ -895,9 +859,7 @@ def resolve_parts(folder: Path, out: Path, plan: dict, ready: dict) -> dict:
     return checkpoint.save_resolution(out, plan, ready)
 
 
-def _restore(
-    folder, out, *, scratch, export_map, stage, cache=None, plan_id=None, resolved=False, rust=None
-):
+def _restore(folder, out, *, scratch, export_map, stage, cache=None, plan_id=None, resolved=False):
     """Restore global tables and give the selected part source private output staging."""
     lap = Laps()
     if out.exists() or out.resolve().is_relative_to(folder.resolve()):
@@ -939,7 +901,6 @@ def _restore(
                 stage=stage,
                 export_map=export_map,
                 resolved=resolved,
-                rust=rust,
             )
     except (ValueError, KeyError, TypeError, FileNotFoundError, duckdb.Error) as exc:
         raise SchemaError(f"cannot resume {folder}: {exc}") from exc
@@ -948,12 +909,12 @@ def _restore(
 def _run(job, pending):
     if len(pending) <= 1:
         return [job(i) for i in pending]
-    # DuckDB has threads running, which a forked process would inherit in a broken state.
-    with ProcessPoolExecutor(min(len(pending), cores()), mp_context=get_context("spawn")) as pool:
+    # Conversion runs in native subprocesses. Threads only launch them and verify the results.
+    with ThreadPoolExecutor(min(len(pending), cores())) as pool:
         return list(pool.map(job, pending))
 
 
-def _reuse(folder, cache, plan, out, *, rust=None):
+def _reuse(folder, cache, plan, out):
     # Reject a mixed or damaged cache before adding new results.
     ready = {}
     for i in range(plan["parts"]):
@@ -961,13 +922,14 @@ def _reuse(folder, cache, plan, out, *, rust=None):
         if result.exists():
             ready[i] = checkpoint.read_part(result, plan, i, out)
     pending = [i for i in range(plan["parts"]) if i not in ready]
-    _run(partial(_convert, folder, plan, cache, rust=rust), pending)
+    if pending:
+        _run(partial(_convert, folder, plan, cache, worker=_worker()), pending)
     for i in pending:
         ready[i] = checkpoint.read_part(cache / f"{i:04}", plan, i, out)
     return ready
 
 
-def _finish(con, work, out, plan, lap, *, export_map, stage=None, resolved=False, rust=None):
+def _finish(con, work, out, plan, lap, *, export_map, stage=None, resolved=False):
     # The tile header is uint64. Keep the ID exactly representable in JSON clients.
     build_id = (1 << 52) | secrets.randbits(52)
     parts, stats, origin = plan["parts"], plan["stats"], plan["origin"]
@@ -988,10 +950,11 @@ def _finish(con, work, out, plan, lap, *, export_map, stage=None, resolved=False
                 name = f"{table}.{i:04}.parquet"
                 verified[name] = meta["files"][name]
         checkpoint.check_tables(con, out, batches, resolved=resolved)
-    else:
+    elif parts:
+        worker = _worker()
         job = partial(
             _flatten_part,
-            rust=rust,
+            worker=worker,
             parts=parts,
             work=work,
             out=out,
@@ -999,14 +962,12 @@ def _finish(con, work, out, plan, lap, *, export_map, stage=None, resolved=False
         )
         try:
             batches = _run(job, range(parts))
-            if rust:
-                checkpoint.check_tables(con, out, batches)
-        except (ValueError, duckdb.Error) as exc:
-            if not rust:
-                raise
+            checkpoint.check_tables(con, out, batches)
+        except (OSError, ValueError, duckdb.Error) as exc:
             raise SchemaError(f"Rust conversion failed: {exc}") from exc
-        if parts:
-            workers.append(rust.producer if rust else manifest.producer(origin))
+        workers.append(worker.producer)
+    else:
+        batches = []
     counts = {k: sum(b.counts[k] for b in batches) for k in batches[0].counts} if batches else {}
     # After source replacement each segment belongs to exactly one batch.
     totals = Counter()

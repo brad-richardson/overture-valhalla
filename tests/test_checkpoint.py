@@ -81,7 +81,7 @@ def test_restart_after_conversion_failure_preserves_previous_build(project, tmp_
         raise RuntimeError("interruption")
 
     with monkeypatch.context() as m:
-        m.setattr(loader, "flatten", fail)
+        m.setattr(loader, "_flatten_part", fail)
         with pytest.raises(RuntimeError, match="interruption"):
             loader.build(cfg, out, save=folder)
     assert before == {p.name: manifest.digest(p) for p in out.iterdir()}
@@ -408,10 +408,7 @@ def test_part_versions_and_optional_export(project, tmp_path, monkeypatch):
     prepared = json.loads((plan / "plan.json").read_text())
     assert receipt["format"] == prepared["format"] == 3
     assert receipt["routing_rules"] == prepared["routing_rules"] == 1
-    assert receipt["producer"] == {
-        "name": "python",
-        "version": prepared["origin"]["python_source_sha256"],
-    }
+    assert receipt["producer"] == loader.Rust.installed().producer
     assert "way_map.0000.parquet" not in receipt["files"]
     for key, invalid in (("format", 2), ("routing_rules", 0), ("producer", {"name": "unknown"})):
         loader.checkpoint._seal(part, {**receipt, key: invalid})

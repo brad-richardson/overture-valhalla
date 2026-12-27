@@ -47,10 +47,6 @@ def provenance(config: Path, sources: list[dict], options: Options) -> dict:
     }
 
 
-def producer(origin: dict) -> dict:
-    return {"name": "python", "version": origin["python_source_sha256"]}
-
-
 def write(out: Path, build_id: int, origin: dict, coverage: dict, verified: dict, workers: list):
     outputs = sorted(out.glob("*.parquet"))
     data = {

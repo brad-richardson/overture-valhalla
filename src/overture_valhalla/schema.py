@@ -20,6 +20,18 @@ from typing import Annotated, Any, Literal, NewType, Union, get_args, get_origin
 
 from pydantic import BaseModel, RootModel, TypeAdapter, ValidationError
 
+# Keep the input filters aligned with the road and point classes handled by the worker.
+ROAD_CLASSES = (
+    "motorway", "trunk", "primary", "secondary", "tertiary", "unclassified",
+    "residential", "living_street", "service", "track", "pedestrian", "footway",
+    "steps", "path", "cycleway", "bridleway", "unknown",
+)  # fmt: skip
+POINT_CLASSES = (
+    "traffic_signals", "stop", "give_way", "gate", "lift_gate", "swing_gate", "bollard",
+    "block", "chain", "cycle_barrier", "kissing_gate", "jersey_barrier", "toll_booth",
+    "border_control", "barrier", "motorway_junction",
+)  # fmt: skip
+
 REQUIRED = ("connectors",)
 USED = (
     "id", "subtype", "class", "subclass", "subclass_rules", "connectors", "names", "road_surface",

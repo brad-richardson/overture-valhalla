@@ -5,11 +5,9 @@ import json
 import shutil
 from pathlib import Path
 
-import duckdb
-
 from . import manifest, records
 from .graph import Batch
-from .sql import literal, quote
+from .sql import literal
 
 
 def shard(part: int) -> str:
@@ -80,26 +78,14 @@ def read(folder: Path, expected: str | None = None) -> dict:
     return plan
 
 
-def write_rules(source: Path, target: Path):
-    # Project the original nested values without re-inferring a schema from Python objects.
-    with duckdb.connect(config={"threads": 1}) as con:
-        con.execute(
-            f"""COPY (SELECT part, id, source, tile, rank, prohibited_transitions, destinations
-                FROM read_parquet(?, hive_partitioning=false)
-                WHERE len(prohibited_transitions) > 0 OR len(destinations) > 0)
-                TO {quote(target)} (FORMAT parquet, COMPRESSION zstd)""",
-            [literal(source)],
-        )
-
-
-def save_part(folder: Path, plan: dict, part: int, batch: Batch, *, producer=None):
+def save_part(folder: Path, plan: dict, part: int, batch: Batch, producer: dict):
     """Keep only the extra context needed for cross-part turns and signs."""
     _seal(
         folder,
         {
             "format": records.FORMAT,
             "routing_rules": records.ROUTING_RULES,
-            "producer": producer or manifest.producer(plan["origin"]),
+            "producer": producer,
             "checkpoint": plan["digest"],
             "part": part,
             "counts": batch.counts,
