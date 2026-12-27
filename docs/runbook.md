@@ -142,8 +142,9 @@ The coordinator needs the original plan and marker, `nodes.parquet`, `rail.parqu
 `admins.parquet` if present, and the segment inputs for any missing workers. It verifies
 each part, combines the results and creates one transform with a new build ID.
 
-The worker publishes by renaming a local directory. Stage files locally when using an
-object store. Checksums detect accidental changes. Run only trusted plans and code.
+The worker publishes by renaming a local directory. For machines without shared storage,
+the [optional S3 adapter](objects.md) stages each part locally and returns its digest.
+Checksums detect accidental changes. Run only trusted plans and code.
 
 ## Plan memory and disk
 

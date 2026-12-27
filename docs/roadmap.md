@@ -53,9 +53,11 @@ changing the adapter. Compare time, memory and peak disk use as well as final si
 [Prepare and retry individual parts](runbook.md#retry-individual-parts) on one machine or
 move parts between machines. Each checkpoint fixes the worker inputs and ID ranges. The
 coordinator verifies completed work, resolves turns and signs and publishes one manifest.
-A normal build still runs without a persistent cache.
+A normal build still runs without a persistent cache. The optional [object store
+adapter](objects.md) stages immutable inputs and results by digest. It needs no object
+listing or renaming.
 
-- Test reading an immutable set of objects without depending on directory listings or rename.
+- Measure transfer costs, repeated uploads and cleanup needs on an existing object store.
 - Measure preparation cost as part count grows. Keep validation and recovery local to a
   single part where possible.
 - Reduce the memory needed to resolve cross-part turns, branches and signs together.
@@ -74,10 +76,10 @@ Use the [regional measurements](large-areas.md) as a baseline. Track worker memo
 memory, scratch space, bytes read and written, and the cost of a retry on a larger extract.
 Check for uneven work on long roads and dense junctions. Publish compact validation results.
 
-If distributing segment conversion helps, provide an optional example for existing Spark
-pipelines. Workers can read prepared parts and return references to their outputs. The cluster
-can then stop while one machine resolves the remaining rules and runs the multithreaded
-Valhalla build. Keep the local path and its tests independent of Java and cloud accounts.
+The [optional PySpark example](objects.md#use-an-existing-spark-cluster) sends one part
+index per task and returns references to the results. Next, compare it with a single
+machine on an existing cluster, including startup and transfers. Keep the local path
+and its tests independent of Java and cloud accounts.
 
 A worldwide trial needs enough room for native construction and checks across part boundaries.
 Independent regional graphs remain useful for validation. Combining their files does not
