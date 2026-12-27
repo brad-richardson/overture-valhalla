@@ -94,7 +94,7 @@ def main() -> int:
         const=None,
         help="route without looking up segment IDs",
     )
-    attribution.add_argument("--way-map", type=Path)
+    attribution.add_argument("--way-map", help="local Parquet path or HTTP(S) URL for this build")
     r.set_defaults(way_map=Path("build/way_map.parquet"))
     r.add_argument("--json", action="store_true", help="print the full response")
     r.add_argument("--map", type=Path, metavar="FILE.html", help="also draw the route on a map")

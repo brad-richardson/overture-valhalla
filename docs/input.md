@@ -104,6 +104,25 @@ transform and rebuild the Docker image and tiles as described in the [quickstart
 For directions alone, add `--no-segments` or pass `None` as the Python `route` function's
 `way_map`. This skips tracing and omits the `segments` field from JSON.
 
+### Reading a remote way map
+
+Pass the URL as a string to Python's `route` or `compare.travel`, or use the CLI with
+a Valhalla service running the matching tiles.
+
+```bash
+uv run overture-valhalla route -71.0942 42.3601 -71.0865 42.3625 \
+  --way-map 'https://example.org/boston/build-123/way_map.parquet'
+```
+
+Use a separate, immutable URL per build. The build ID check and the row reads
+can require separate requests. The host should return the file size on `HEAD` and support byte
+ranges on `GET` (HTTP 206). DuckDB loads its `httpfs` extension on first use, which
+may require a download. Small files can be fetched in full.
+
+For repeated trips, keep a local copy or use `compare.travel` to look up all trips
+together. Each standalone route opens a fresh remote connection. See
+[transfer measurements](large-areas.md#remote-way-map-lookups).
+
 ## Reusing a download
 
 The [fetch example](../examples/fetch.py) and [regional checks](../checks/release.py)

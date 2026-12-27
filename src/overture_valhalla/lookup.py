@@ -11,7 +11,9 @@ import json
 import math
 import urllib.error
 import urllib.request
+from bisect import bisect_left
 from collections.abc import Callable
+from contextlib import contextmanager
 from pathlib import Path
 
 import duckdb
@@ -68,19 +70,84 @@ def http(url: str) -> Call:
     return call
 
 
-def map_id(way_map: Path) -> int:
-    """Read only the file metadata. The map may be large and can be copied on its own."""
-    try:
-        rows = duckdb.execute(
-            "SELECT value FROM parquet_kv_metadata(?) WHERE key = 'ov_build_id'", [literal(way_map)]
+# Avoid the cost of checking row group ranges on short trips. The bulk join
+# is worthwhile for thousands of IDs when the exact filter can't skip groups.
+BULK_IDS = 4096
+
+
+class WayMap:
+    """One connection for the build ID check and the subsequent attribution query."""
+
+    def __init__(self, con, path: str, description: str):
+        self.con, self.path, self.description = con, path, description
+        rows = con.execute(
+            "SELECT value FROM parquet_kv_metadata(?) WHERE key = 'ov_build_id'", [path]
         ).fetchall()
-        if len(rows) == 1:
-            return int(rows[0][0])
-    except (duckdb.Error, ValueError, TypeError) as exc:
-        raise ValhallaError(f"Cannot read the build ID in {way_map}: {exc}") from exc
-    raise ValhallaError(
-        f"No build ID in {way_map}. Rebuild the inputs and tiles or use --no-segments."
-    )
+        if len(rows) != 1:
+            raise ValhallaError(
+                f"No build ID in {description}. Rebuild the inputs and tiles or use --no-segments."
+            )
+        try:
+            self.build_id = int(rows[0][0])
+        except (ValueError, TypeError) as exc:
+            raise ValhallaError(f"Invalid build ID in {description}") from exc
+
+    def _can_skip(self, ids: list[int]) -> bool:
+        """Does any way ID range in the footer contain none of the sorted IDs?"""
+        ranges = self.con.execute(
+            """SELECT try_cast(stats_min_value AS BIGINT), try_cast(stats_max_value AS BIGINT)
+               FROM parquet_metadata(?) WHERE path_in_schema = 'way_id'""",
+            [self.path],
+        ).fetchall()
+        for low, high in ranges:
+            if low is not None and high is not None:
+                i = bisect_left(ids, low)
+                if i == len(ids) or ids[i] > high:
+                    return True
+        return False
+
+    def read(self, wanted: set[int], *, details: bool) -> list[tuple]:
+        if not wanted:
+            return []
+        ids = sorted(wanted)
+        columns = "way_id, segment_id" + (", source, from_frac, to_frac" if details else "")
+        # DuckDB can push an exact list into the Parquet scan. A semi join is
+        # faster for dense batches but its min/max filter can fetch unrelated groups.
+        lookup = "WHERE list_contains(?::BIGINT[], way_id)"
+        if len(ids) >= BULK_IDS and not self._can_skip(ids):
+            lookup = "SEMI JOIN (SELECT unnest(?::BIGINT[]) AS way_id) USING (way_id)"
+        return self.con.execute(
+            f"SELECT {columns} FROM read_parquet(?, hive_partitioning=false) {lookup}",
+            [self.path, ids],
+        ).fetchall()
+
+
+@contextmanager
+def open_map(way_map: Path | str):
+    """Keep HTTP metadata only for this lookup. Preserve literal local filenames."""
+    remote = isinstance(way_map, str) and way_map.startswith(("http://", "https://"))
+    description = "the remote way map" if remote else str(way_map)
+    try:
+        if remote:
+            # An immutable URL identifies one build. A fresh connection per operation
+            # keeps the HTTP cache and any URL parameters out of later requests.
+            with duckdb.connect(config={"enable_http_metadata_cache": True}) as con:
+                yield WayMap(con, way_map, description)
+        else:
+            with duckdb.cursor() as con:
+                yield WayMap(con, literal(Path(way_map)), description)
+    except duckdb.Error as exc:
+        if remote:
+            raise ValhallaError(
+                "Cannot read the remote way map. Check the URL, HTTP range support and DuckDB httpfs."
+            ) from None
+        raise ValhallaError(f"Cannot read {description}: {exc}") from exc
+
+
+def map_id(way_map: Path | str) -> int:
+    """Read only the file metadata. The map may be large and can be copied on its own."""
+    with open_map(way_map) as mapping:
+        return mapping.build_id
 
 
 def ways(
@@ -164,20 +231,15 @@ def _pieces(points: list[tuple[float, float]]) -> list[list[tuple[float, float]]
     return [*pieces, piece]
 
 
-def segments(call: Call, way_map: Path, route: dict, costing: str = "auto") -> list[dict]:
+def segments(call: Call, way_map: Path | str, route: dict, costing: str = "auto") -> list[dict]:
     """The segments a /route response travels, in order, with their original ids."""
-    way_ids = ways(call, route, costing, build_id=map_id(way_map))
-    if not way_ids:
-        return []
-    rows = duckdb.execute(
-        "SELECT way_id, segment_id, source, from_frac, to_frac FROM read_parquet(?, hive_partitioning=false) "
-        "WHERE list_contains(?::BIGINT[], way_id)",
-        [literal(way_map), sorted(set(way_ids))],
-    ).fetchall()
+    with open_map(way_map) as mapping:
+        way_ids = ways(call, route, costing, build_id=mapping.build_id)
+        rows = mapping.read(set(way_ids), details=True)
     by_way = {r[0]: r[1:] for r in rows}
     if unknown := set(way_ids) - by_way.keys():
         raise ValhallaError(
-            f"{len(unknown)} way id(s) are not in {way_map}. Were the tiles built from it?"
+            f"{len(unknown)} way id(s) are not in {mapping.description}. Were the tiles built from it?"
         )
     result: list[dict] = []
     for way_id in way_ids:
@@ -190,7 +252,7 @@ def segments(call: Call, way_map: Path, route: dict, costing: str = "auto") -> l
     return result
 
 
-def route(call: Call, way_map: Path | None, points: list[tuple[float, float]], costing: str = "auto",
+def route(call: Call, way_map: Path | str | None, points: list[tuple[float, float]], costing: str = "auto",
           **request) -> dict:  # fmt: skip
     """Travel through (lon, lat) points. Returns Valhalla's response plus `segments`.
 

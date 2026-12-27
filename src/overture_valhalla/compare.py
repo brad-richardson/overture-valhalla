@@ -20,7 +20,7 @@ import duckdb
 
 from . import records
 from .loader import SchemaError, cores
-from .lookup import Call, NoRoute, ValhallaError, map_id, ways
+from .lookup import Call, NoRoute, ValhallaError, map_id, open_map, ways
 from .rules import BIKE, BUS, CAR, FOOT, TRUCK
 from .runtime import serve
 from .sql import literal, quote
@@ -130,11 +130,14 @@ def read_trips(path: Path) -> list[Trip]:
 
 
 def trace_trips(
-    call: Call, trips: list[Trip], way_map: Path | None = None
+    call: Call, trips: list[Trip], way_map: Path | str | None = None
 ) -> dict[str, Made | None]:
     """Route once per trip. Keep the original geometry separate from the traced way IDs."""
 
-    build_id = map_id(way_map) if way_map else None
+    return _trace_trips(call, trips, map_id(way_map) if way_map is not None else None)
+
+
+def _trace_trips(call: Call, trips: list[Trip], build_id: int | None) -> dict[str, Made | None]:
 
     def one(trip: Trip):
         body = {"locations": [{"lon": x, "lat": y} for x, y in (trip.start, trip.end)],
@@ -160,19 +163,14 @@ def trace_trips(
         return dict(zip((t.id for t in trips), pool.map(one, trips)))
 
 
-def travel(call: Call, way_map: Path, trips: list[Trip]) -> dict[str, Made | None]:
+def travel(call: Call, way_map: Path | str, trips: list[Trip]) -> dict[str, Made | None]:
     """Look up all the trips in one pass over the way map."""
-    made = trace_trips(call, trips, way_map)
-    wanted = {w for m in made.values() if m for w in m.segments}
-    if not wanted:
-        return made
-    with duckdb.connect() as con:
-        segment_of = dict(con.execute(
-            "SELECT way_id, segment_id FROM read_parquet(?, hive_partitioning=false) WHERE list_contains(?::BIGINT[], way_id)",
-            [literal(way_map), sorted(wanted)],
-        ).fetchall())  # fmt: skip
+    with open_map(way_map) as mapping:
+        made = _trace_trips(call, trips, mapping.build_id)
+        wanted = {w for m in made.values() if m for w in m.segments}
+        segment_of = dict(mapping.read(wanted, details=False))
     if unknown := wanted - segment_of.keys():
-        raise ValhallaError(f"{len(unknown)} way id(s) are not in {way_map}")
+        raise ValhallaError(f"{len(unknown)} way id(s) are not in {mapping.description}")
     for key, m in made.items():
         if m:
             # Merge adjacent pieces only. A route can return to a segment later.

@@ -84,8 +84,9 @@ for other routes. Any Valhalla client works on `http://127.0.0.1:8190`.
 Each build has its own numeric way IDs. `route` checks that the tiles and `way_map.parquet`
 belong together before showing segment IDs. **Upgrading an existing build?** Rerun `build`, then
 run `docker compose down` and `docker compose up -d --build` once to update the tile builder.
-Use `route --no-segments` for directions or a map without segment lookup.
-[How to check a build](docs/input.md#keeping-tiles-and-segment-ids-together)
+Pass a local path or an [HTTP(S) URL](docs/input.md#reading-a-remote-way-map)
+to `--way-map` to use a map stored elsewhere. Use `route --no-segments` for directions
+or a map without segment lookup.
 
 The Luxembourg example took us under a minute, plus what the first `up` does once: it compiles our tile writer (1 to 2 minutes) and
 downloads Valhalla's image and time zone boundaries (120 MB on disk). Rules for certain times of day need those. Use

@@ -125,3 +125,49 @@ These are individual runs. In a separate test with ten million shape rows in
 reverse order in a single part, the adapter needed about 236 MB of spill space.
 The native writer and adapter run concurrently, and the writer still needs space
 for its own working files alongside any existing graph.
+
+## Remote way map lookups
+
+Sorting by way ID helps most on individual routes. For a comparison covering much
+of a region, batch the trips. Each build needs just one lookup of the distinct way
+IDs, and the comparison reads only the way and segment ID columns.
+
+| Area and lookup | Layout | Groups fetched | HTTP requests | MB | ms |
+|---|---|---:|---:|---:|---:|
+| London, one trip | Sorted | 8 / 20 | 10 | 2.73 | 100 |
+| London, one trip | Shuffled | 20 / 20 | 22 | 8.95 | 129 |
+| London, 400 trips | Sorted | 20 / 20 | 22 | 5.50 | 147 |
+| London, 400 trips | Shuffled | 20 / 20 | 22 | 7.70 | 136 |
+| Massachusetts, one trip | Sorted | 12 / 125 | 15 | 4.32 | 116 |
+| Massachusetts, one trip | Shuffled | 125 / 125 | 128 | 53.86 | 181 |
+| Massachusetts, 400 trips | Sorted | 125 / 125 | 132 | 39.83 | 201 |
+| Massachusetts, 400 trips | Shuffled | 125 / 125 | 128 | 49.67 | 149 |
+
+Both batches fetched every group. Sorting still reduced the bytes transferred
+because the columns compressed better. It gave no consistent speedup for bulk
+lookups. The reader uses an exact list of IDs for short or sparse queries. At
+4,096 distinct IDs or more it checks the group ranges in the footer and uses a
+semi join if no group can be skipped. This keeps the faster join from pulling
+in groups between distant IDs on sparse routes.
+
+We used [fixed trips](../checks/trips) traced with Valhalla 3.9.3 in London
+(2026-12-16.0, 322,926 ways, 23,592 distinct ways requested) and Massachusetts
+(2026-11-18.0, 2,036,043 ways, 47,205 requested). Both layouts used Zstd and
+16,384 rows per group. The control orders the same rows by a hash of the way ID.
+The benchmark checks the returned rows against the local map.
+
+Each column shows the median of 400 individual lookups or five runs of one batch.
+A group counts when a response includes the start of its first segment ID data
+page, including any prefetch. Requests include HEAD and GET. MB counts response
+bodies in decimal megabytes. Times include a fresh DuckDB 2.0.1 connection,
+metadata and row reads on four CPUs over loopback HTTP. They exclude routing,
+tracing and comparison logic. Network latency and object store costs will vary.
+
+To repeat on a [matching build](input.md#reading-a-remote-way-map), start Valhalla
+for the chosen region and run the following from the repository root. The script
+serves each file on loopback and deletes the temporary shuffled copy on exit.
+
+```bash
+uv run python checks/benchmark_lookup.py build/way_map.parquet checks/trips/london.csv \
+  --url http://127.0.0.1:8190
+```
