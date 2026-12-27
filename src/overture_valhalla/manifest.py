@@ -46,14 +46,14 @@ def provenance(config: Path, sources: list[dict], options: Options) -> dict:
     }
 
 
-def write(out: Path, build_id: int, origin: dict, coverage: dict):
+def write(out: Path, build_id: int, origin: dict, coverage: dict, verified: dict):
     outputs = sorted(out.glob("*.parquet"))
     data = {
         "format": 2,
         "build_id": build_id,
         **origin,
         "coverage": coverage,
-        "files": {p.name: digest(p) for p in outputs},
+        "files": {p.name: verified.get(p.name) or digest(p) for p in outputs},
     }
     temp = out / "manifest.json.tmp"
     temp.write_text(json.dumps(data, indent=2) + "\n")

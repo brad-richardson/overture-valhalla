@@ -20,6 +20,7 @@ import re
 import struct
 import sys
 from bisect import bisect_left, bisect_right
+from collections import Counter
 from collections.abc import Iterable
 from itertools import pairwise
 from pathlib import Path
@@ -137,6 +138,7 @@ class Batch(NamedTuple):
     transitions: list[tuple[str, str, dict]]
     destinations: list[tuple[str, str, dict]]
     branches: list[Branch]
+    sources: Counter[str]
 
 
 def parse_linestring(wkb: bytes) -> list[tuple[float, float]]:
@@ -261,7 +263,7 @@ def flatten(rows: Iterable[dict], out: Path, part: int, first_way: int, first_no
             options: Options) -> Batch:  # fmt: skip
     """Write one batch. Way ids count up from first_way and new node ids from first_node."""
     way, node, restricted = first_way - 1, first_node - 1, 0
-    batch = Batch({}, {}, [], [], [])
+    batch = Batch({}, {}, [], [], [], Counter())
     with records.Records(out, part, records.LOCAL + records.REPORTS) as files:
         emit = files.emit
         for seg in rows:
@@ -310,6 +312,7 @@ def flatten(rows: Iterable[dict], out: Path, part: int, first_way: int, first_no
                     runs[-1][0].extend(piece[1:])
                 else:
                     runs.append((list(piece), made))
+            before = way
             for vertices, made in runs:
                 if not vertices:
                     continue
@@ -341,6 +344,8 @@ def flatten(rows: Iterable[dict], out: Path, part: int, first_way: int, first_no
                     batch.pieces.setdefault(seg["id"], []).append(
                         Piece(way, start.connector, end.connector, start.frac, end.frac, cars)
                     )
+            if way > before:  # count the segment once even if split into multiple ways
+                batch.sources[seg["source"]] += 1
             key = seg["id"], seg["source"]
             batch.transitions.extend((*key, x) for x in seg["prohibited_transitions"] or [])
             batch.destinations.extend((*key, x) for x in seg["destinations"] or [])

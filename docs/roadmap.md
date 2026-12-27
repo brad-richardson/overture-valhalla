@@ -6,84 +6,71 @@ an OSM conversion step.
 
 You can already [fetch a country and draw a route on a map](../README.md#try-it),
 [add your own roads or closures](input.md) and [compare two releases](findings.md#release-check).
-The [attribution guide](licenses.md) covers sharing routes and tiles.
+See [what works today](#what-works-today) for examples and the [attribution guide](licenses.md)
+for sharing routes and tiles.
 
-See [what works today](#what-works-today) for examples of the first four milestones.
+## Milestone progress
 
-## Next milestones
+A complete build runs on one machine. Larger jobs can distribute conversion. Preparation,
+resolution of turns and signs, and native tile construction each still run on a single host.
 
-Keep a complete build easy to run on one machine with DuckDB, Python and the stock Valhalla
-service. A larger pipeline should be able to run the same conversion in parts, retry work and
-inspect the result before starting the native tile builder. The remaining work is listed in delivery order.
+| Milestone | Available today | Next check |
+|---|---|---|
+| 1. Reproducibility | Input selection and routing diagnostics | Detect changed files in a cached download |
+| 2. Parquet | All converter tables and reports | Measure the native adapter's temporary files and memory |
+| 3. Recovery | Local retries and an optional object store | Limit memory when resolving rules across parts |
+| 4. Scale | Regional benchmarks and a PySpark example | Compare a larger job on one host and an existing cluster |
+
+Checked items have shipped. Open items include experiments whose outcomes will guide later work.
 
 ### 1. Make a result easy to explain and repeat
 
-Available now are [download selection checks and deterministic point ties](input.md#reusing-a-download)
-and a [record of rejected time rules](routing-evidence.md#find-the-original-segment-for-a-rejected-time)
-in the tile manifest.
-
-- Verify the contents of cached layers against their original snapshot before reusing them.
-  Keep local files and SQL inputs useful.
-- Distinguish conflicting access values from identical duplicates in the point tie count.
-  Test changes in row order, input file boundaries and worker count.
-- Track [routing evidence](routing-evidence.md) from the source through the converter and native
-  writer to the route. Include the segment IDs behind time rules rejected by the writer.
-  Keep upstream observations separate from what this tool does to handle them.
-
-A contributor should be able to reproduce a finding on a small fixture and see which stage
-changed the result. A successful workaround should leave the underlying finding visible.
+- [x] Check the requested release and area before [reusing a download](input.md#reusing-a-download).
+- [x] Choose [tied infrastructure points](input.md#tied-infrastructure-points) deterministically
+  and report the number of affected locations.
+- [x] Separate [Overture observations, converter decisions and Valhalla behavior](routing-evidence.md).
+  Record rejected time rules by way and [show how to find the source segment](routing-evidence.md#find-the-original-segment-for-a-rejected-time).
+- [ ] Verify the contents of cached layers against their original snapshot.
+- [ ] Count conflicting access tags separately from identical duplicates. Test changes in file
+  boundaries and worker count alongside row order.
+- [ ] Include original segment IDs automatically in the report of rejected time rules.
 
 ### 2. Use compressed Parquet between stages
 
-Prepared segments, the sorted way map, the skip report and all conversion tables use Zstd
-Parquet. The writer adapter, comparison, explorer and trip generator use explicit way IDs and
-shape indexes. The [tile image](runbook.md#choose-a-tile-writer) handles temporary text
-conversion for its pinned Valhalla version.
+- [x] Store prepared segments, conversion tables, the sorted way map and skip report in Zstd Parquet.
+- [x] Use explicit way IDs and shape indexes. Keep temporary text conversion inside the
+  [tile image](runbook.md#choose-a-tile-writer) and test each supported Valhalla version.
+- [x] Compare local lookup row groups for [sorted and shuffled maps in London](https://github.com/brad-richardson/overture-valhalla/pull/52).
+- [ ] Measure the adapter's peak memory and temporary disk use. Evaluate streaming native input.
+- [ ] Measure remote row group reads and benchmark bulk comparisons separately from single trips.
 
-- Track the memory and temporary disk cost of the adapter. Evaluate streaming the native input.
-- Measure how many row groups a route reads on local and remote storage. Measure bulk
-  comparisons separately. Keep the private intermediate format free to change.
-
-Reordering files or rows should leave the same ways, shapes, access rules, turns, signs and
-segment lookups. Check the existing route examples on every supported Valhalla version after
-changing the adapter. Compare time, memory and peak disk use as well as final size.
+The intermediate format remains private. Changes must preserve ways, shapes, access rules,
+turns, signs and segment lookups even when workers finish in a different order.
 
 ### 3. Resume builds and move work between machines
 
-[Prepare and retry individual parts](runbook.md#retry-individual-parts) on one machine or
-move parts between machines. Each checkpoint fixes the worker inputs and ID ranges. The
-coordinator verifies completed work, resolves turns and signs and publishes one manifest.
-A normal build still runs without a persistent cache. The optional [object store
-adapter](objects.md) stages immutable inputs and results by digest. It needs no object
-listing or renaming.
-
-- Measure transfer costs, repeated uploads and cleanup needs on an existing object store.
-- Measure preparation cost as part count grows. Keep validation and recovery local to a
-  single part where possible.
-- Reduce the memory needed to resolve cross-part turns, branches and signs together.
+- [x] [Prepare a checkpoint and retry individual parts](runbook.md#retry-individual-parts).
+  Verify the inputs and results before publishing one manifest.
+- [x] Move immutable inputs and results through an optional [S3-compatible store](objects.md).
+  The local path needs no cloud account.
+- [x] [Reduce memory and repeated reads](large-areas.md#preparation-and-assembly) by writing
+  worker inputs directly and assembling the way map in ID order without a global sort.
+- [ ] Bound the memory needed for cross-part turn restrictions, branches and signs.
+- [ ] Measure transfer cost, duplicate uploads and cleanup on a live object store.
 
 ### 4. Measure where more parallelism helps
 
-The [conversion benchmark](../.github/workflows/benchmark-parts.yml) compares one runner
-with three independent runners on the same checkpoint. Each host can convert multiple
-parts in parallel. Choose London or Massachusetts when running it manually. Changes to the
-benchmark exercise Massachusetts. Each run compares schemas, sorted rows including duplicates
-and coverage. See its job summary for preparation, worker times, assembly and elapsed time
-including transfers and queueing. The run uses public inputs and retains intermediate artifacts
-for one day. It builds no tiles.
-
-Use the [regional measurements](large-areas.md) as a baseline. Track worker memory, native
-memory, scratch space, bytes read and written, and the cost of a retry on a larger extract.
-Check for uneven work on long roads and dense junctions. Publish compact validation results.
-
-The [optional PySpark example](objects.md#use-an-existing-spark-cluster) sends one part
-index per task and returns references to the results. Next, compare it with a single
-machine on an existing cluster, including startup and transfers. Keep the local path
-and its tests independent of Java and cloud accounts.
-
-A worldwide trial needs enough room for native construction and checks across part boundaries.
-Independent regional graphs remain useful for validation. Combining their files does not
-establish worldwide connectivity.
+- [x] Compare one host with three independent GitHub-hosted workers on
+  [London and Massachusetts](large-areas.md#when-to-use-separate-workers). The
+  [benchmark](../.github/workflows/benchmark-parts.yml) checks schemas, rows including duplicates,
+  and coverage, and reports elapsed time including queueing and transfers.
+- [x] Run the [optional PySpark example](objects.md#use-an-existing-spark-cluster) locally with
+  an S3 emulator. Only part references return to the driver.
+- [ ] Compare one host with an existing cluster on a larger extract, including startup and transfers.
+  Track preparation as part count grows, uneven worker times, native memory, scratch space,
+  bytes transferred and retry cost.
+- [ ] Check connectivity across part boundaries and budget for native construction before a
+  worldwide trial. Independent regional graphs remain useful for validation.
 
 ## What works today
 
