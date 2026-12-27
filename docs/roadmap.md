@@ -4,17 +4,18 @@ Build a routing graph on one machine, trace a trip back to its source roads and 
 what changed between two builds. Larger jobs should be able to run the same conversion
 on an existing cluster. Local builds need neither Spark nor a cloud account.
 
-**Next, test the packaged worker.** The [Parquet contract](worker.md) now lets us
-compare workers with the same prepared inputs and assembly code.
+**Next, simplify distributed assembly.** Give local and distributed callers the same
+operations for preparing a plan, converting a part and assembling verified results.
+Then let the turn and sign resolver [read only the tables it needs](large-areas.md#inputs-to-the-resolver).
 
 ## Milestone progress
 
-| Order | Milestone | Where we are | Next deliverable |
+| Order | Milestone | Where we are | Decision or next deliverable |
 |---|---|---|---|
 | 1 | [Route attribution](#1-verify-route-attribution) | Complete · [comparison and results](routing-evidence.md#route-segment-attribution) | Keep the diagnostic opt-in |
-| 2 | [Parquet and provenance](#2-keep-source-information-with-each-way) | Complete · [worker contract](worker.md) | Use format 3 for worker trials |
-| 3 | [Portable conversion](#3-package-one-conversion-worker) | Measured a standalone Rust prototype | Packaged worker trials against the Python reference |
-| 4 | [Distributed assembly](#4-move-only-the-tables-each-stage-needs) | Local retries, object storage and a PySpark example work | Resolve turns and signs without copying all road geometry |
+| 2 | [Parquet and provenance](#2-keep-source-information-with-each-way) | Complete · [worker contract](worker.md) | Keep the sorted map optional |
+| 3 | [Portable conversion](#3-package-one-conversion-worker) | Trial complete · [Linux wheel results](large-areas.md#packaged-worker-trial) | Keep Python as the supported converter |
+| 4 | [Distributed assembly](#4-move-only-the-tables-each-stage-needs) | Local retries, object storage and a PySpark example work | Share the Python operations for plans, parts and assembly |
 | 5 | [Larger builds](#5-measure-the-whole-build) | Regional benchmarks on one host and separate runners | Measure an existing cluster against one host, including transfers |
 
 Checked items below are completed work, including experiments. See [what works today](#what-works-today)
@@ -55,12 +56,12 @@ It needs no neighboring parts, scheduler or Valhalla installation.
 
 - [x] [Compare Rust and Python](large-areas.md#comparing-python-and-rust-workers) on London
   and Massachusetts, including typed rows, memory, build time and 800 trips.
-- [ ] Extend the comparison to more releases and architectures. Check connector placement,
-  repeated coordinates, close rule boundaries, Unicode route numbers and cross-part turns.
+- [x] [Test three Overture releases and two Linux architectures](large-areas.md#packaged-worker-trial).
+  Check connector placement, repeated coordinates, close rule boundaries, Unicode route numbers and cross-part turns.
   Compare compressed bytes as well as speed and peak memory.
-- [ ] Try prebuilt workers from the CLI and Python without a local Rust toolchain.
-  Switch only if the packaged worker preserves routing and diagnostics and the measured
-  benefit holds. Keep one maintained implementation of the conversion rules.
+- [x] Run an installed worker from the CLI and Python without Rust on the search path.
+  Keep a single supported implementation. Revisit a switch after validating retries,
+  Linux compatibility and route labels across Python versions.
 
 ### 4. Move only the tables each stage needs
 

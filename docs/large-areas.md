@@ -196,13 +196,66 @@ traced way IDs. The comparison covers route behavior. Tile bytes can differ.
 
 The experiment clears the threefold conversion target. A first pass differed on
 117 way map rows because a floating-point square rounded differently. Matching Python's
-calculation resolved those differences on this host. US route references with non-ASCII
-digits can still sort differently. Before switching, check those cases, repeat exact
-comparisons on other architectures and releases and try shipping a prebuilt worker.
+calculation resolved those differences on this host. The first prototype also
+sorted some non-ASCII route references differently. The packaged trial below
+uses the same Unicode version as Python 3.14.
 
-The prototype adds about 1,800 lines of Rust and an 18 MB Linux executable.
-Maintaining two sets of routing rules would add work every time the mapping changes.
-The Parquet handoff lets us test a replacement independently of the Valhalla build.
+### Packaged worker trial
+
+**Keep Python as the supported converter.** The [experimental Linux wheel](https://github.com/brad-richardson/overture-valhalla/tree/23fa6821bd62b0a58701d75c64fc1b44da4d3955/experiments/worker)
+made conversion faster on every extract. Its retry behavior, packaging and route label
+handling still need work before it can replace Python. Keeping the trial separate
+lets us maintain one set of conversion rules.
+
+The CLI and Python entry point run the same binary. Each invocation reads one
+[format 3 part](worker.md), writes nine Zstd Parquet files and seals a receipt.
+[Hosted trials](https://github.com/brad-richardson/overture-valhalla/actions/runs/52154933157)
+built and installed native wheels on Ubuntu 24.04 x86-64 and ARM64. Tests ran with
+Rust removed from the search path. They covered repeated coordinates, close speed
+boundaries, connector placement, Unicode labels, rejected inputs, and a truck ban
+and signed exit crossing part boundaries. One custom stop input exposed a difference
+between a null tag and an absent key. The corrected worker and the
+[reference tests](../tests/test_build.py) cover that distinction.
+
+We measured the installed wheel on a shared x86-64 Linux host with four CPUs,
+memory-backed scratch space, Python 3.14.6, DuckDB 2.0.1 and Rust 1.101.0.
+These are single observations. Each pair shows Python followed by Rust.
+Serial time and peak RSS use one fresh process per part on one CPU. Transform
+time includes parallel conversion and verified assembly from the prepared plan.
+It excludes preparation, tile construction and routing.
+
+| Area and release | Parts | Serial seconds | Peak MiB per worker | Transform seconds | Assembled Parquet MB |
+|---|---:|---:|---:|---:|---:|
+| Boston 2026-10-21.0 | 2 | 12.84 → 1.83 | 324 → 141 | 8.99 → 1.70 | 29.47 → 28.06 |
+| London 2026-11-18.0 | 3 | 21.67 → 2.96 | 337 → 138 | 9.39 → 1.74 | 43.92 → 42.90 |
+| Nairobi 2026-12-16.0 | 1 | 5.57 → 0.70 | 265 → 114 | 5.25 → 0.83 | 12.98 → 12.43 |
+| London 2026-12-16.0 | 3 | 21.79 → 3.04 | 335 → 141 | 9.30 → 1.75 | 43.76 → 42.81 |
+
+Boston used segments and infrastructure points. The other extracts also used
+divisions and their areas. All 5,679,575 worker rows and 6,560,320 assembled rows
+matched by schema and value, including duplicates. Coverage and source counts
+matched too. Worker files totaled 112.81 MB with Python and 108.98 MB with Rust.
+Disabling dictionary encoding for high-cardinality fields and delta-encoding way
+IDs reversed the first wheel's size increase.
+
+On December's London extract, we built fresh Valhalla 3.9.3 tiles from the Python
+output and from the packaged worker output with the sorted map disabled. All
+[400 trips](../checks/trips/london.csv) routed with identical shapes, times,
+distances and traced way IDs. The native parser reported the same 13
+[time rule rejections](routing-evidence.md#find-the-original-segment-for-a-rejected-time)
+with matching source attribution. Reading the way parts directly also reproduced
+every [attribution result](routing-evidence.md#route-segment-attribution) from the
+earlier sorted-map run, including the first differing edges.
+
+The next adoption test needs three things.
+
+- Verify and reuse completed parts after a retry or simultaneous completion.
+  The trial requires an empty destination for each part.
+- Set a supported Linux compatibility baseline. The local x86-64 wheel contains
+  a dependency on glibc 2.34 that its platform tag cannot express.
+- Set a common rule for digit recognition across Python versions. For example,
+  Python 3.11 leaves a US route reference beginning with U+11F50 (Kawi digit
+  zero) unprefixed. Python 3.14 and this worker add `US`.
 
 ## Source columns on ways
 

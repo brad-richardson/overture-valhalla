@@ -82,8 +82,12 @@ Points are longitude first, then latitude. The last part of the output lists Ove
 Open `route.html` in a browser to see the map. Add `--mode bicycle`, `pedestrian` or `truck`
 for other routes. Any Valhalla client works on `http://127.0.0.1:8190`.
 
-Each build has its own numeric way IDs. `route` checks that the tiles and `way_map.parquet`
-belong together before showing segment IDs. **Upgrading an existing build?** Rerun `build`, then
+Each build has its own numeric way IDs. `route` checks that the tiles and lookup data
+belong together before showing segment IDs. To investigate a match, use
+[`check-attribution`](docs/routing-evidence.md#route-segment-attribution) to compare
+the route's original edges with the retraced shape.
+
+**Upgrading an existing build?** Rerun `build`, then
 run `docker compose down` and `docker compose up -d --build` once to update the tile builder.
 Pass a [build folder](docs/input.md#keeping-tiles-and-segment-ids-together), local map path
 or an [HTTP(S) URL](docs/input.md#reading-a-remote-way-map)

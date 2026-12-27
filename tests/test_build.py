@@ -545,6 +545,9 @@ def test_several_route_numbers_on_a_road(project):
     [([("US:CR", "9"), ("US:GA", "38"), ("US:US", "84"), ("US:I", "16"), ("US:GA", "4")], "I 16;US 84;GA 4;GA 38;CR 9"),
      ([("US:US", "191"), ("US:US", "50")], "US 50;US 191"),
      ([("US:US:Historic", "66"), ("US:KY", "AA"), ("US:KY", "9")], "KY 9;AA;US 66 Hist"),
+     # Decimal digits sort numerically. Keep the original script in each label.
+     ([("US:US", "10"), ("US:US", "２"), ("US:US", "٠٣"), ("US:US", "¹"), ("US:US", "Ⅳ")],
+      "US ２;US ٠٣;US 10;US ¹;Ⅳ"),
      # Elsewhere they stay as they come.
      ([("e-road", "E 60"), ("ch:motorway", "A1")], "E 60;A1"),
      ([("MX:MX", "45"), ("US:US", "2")], "MEX 45;US 2")],
@@ -553,6 +556,24 @@ def test_the_order_of_route_numbers(project, routes, expected):
     routes = [{"network": n, "ref": r, "between": None} for n, r in routes]
     (way,) = ways(result(project, road("x", LINE, ENDS, routes=routes)))
     assert way["ref"] == expected
+
+
+def test_repeated_vertex_and_close_speed_boundaries_share_a_connector(project):
+    # All three fractions fall within a centimetre of the same vertex.
+    street = road(
+        "r",
+        [(11, 0), (11.005, 0), (11.005, 0), (11.010, 0)],
+        [("u", 0), ("v", 0.500001), ("w", 1)],
+        speed_limits=[limit(50, between=[0, 0.499999]), limit(60, between=[0.500002, 1])],
+    )
+    out = result(project, street)
+    left, right = parquet(out / "ways.0000.parquet")
+    assert (left["speed_limit"], right["speed_limit"]) == (50, 60)
+    assert left["to_frac"] == right["from_frac"] == pytest.approx(0.5)
+    nodes = parquet(out / "waynodes.0000.parquet")
+    junction = [n for n in nodes if n["lon"] == 11.005 and n["intersection"]]
+    assert [n["way_id"] for n in junction] == [left["way_id"], right["way_id"]]
+    assert junction[0]["node_id"] == junction[1]["node_id"]
 
 
 def test_ferries(project):
@@ -885,6 +906,20 @@ def test_connectors_land_on_their_vertex(project):
     joined = [n for n in table(out, "waynodes") if n["intersection"] == "1"]
     assert len(joined) == 3
     assert [p["node_id"] for p in table(out, "points")] == [joined[1]["node_id"]]
+
+
+def test_null_control_tag_and_absent_control_tag(project):
+    # With only a compass bearing the converter looks for an explicit control key.
+    street = road("r", [(0, 0), (0.001, 0), (0.002, 0), (0.003, 0)], ENDS)
+    controls = [
+        point("stop", (0.001, 0), direction="90", stop=None),
+        point("stop", (0.002, 0), direction="90"),
+    ]
+    out = result(project, street, points=controls)
+    (control,) = parquet(out / "points.0000.parquet")
+    nodes = parquet(out / "waynodes.0000.parquet")
+    assert [n["lon"] for n in nodes if n["node_id"] == control["node_id"]] == [0.001]
+    assert control["control"] == 2
 
 
 def test_signs_that_face_a_compass_direction_are_ignored():
