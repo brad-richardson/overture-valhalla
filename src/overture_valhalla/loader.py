@@ -816,15 +816,16 @@ def _overlap(a, b):
     return a.is_relative_to(b) or b.is_relative_to(a)
 
 
-def convert_part(folder: Path, part: int, cache: Path):
+def convert_part(folder: Path, part: int, cache: Path, *, plan_id: str | None = None) -> dict:
     """Run one worker with only the plan, marker and selected input file available."""
     if _overlap(cache, folder):
         raise SchemaError("choose a parts directory separate from the checkpoint")
     try:
-        plan = checkpoint.read(folder)
-        if not 0 <= part < plan["parts"]:
+        plan = checkpoint.read(folder, plan_id)
+        if type(part) is not int or not 0 <= part < plan["parts"]:
             raise ValueError(f"part {part} outside plan of {plan['parts']} parts")
         _convert(folder, plan, cache, part)
+        return checkpoint.part_metadata(cache / f"{part:04}", plan, part)
     except (ValueError, KeyError, OSError, TypeError) as exc:
         raise SchemaError(f"cannot convert part {part}: {exc}") from exc
 
@@ -837,7 +838,13 @@ def resume(
     cache: Path | None = None,
     export_map: bool = True,
 ) -> dict:
-    """Resume locally or assemble verified results from independent workers."""
+    """Resume locally, converting any parts missing from the cache."""
+    stage = partial(_reuse, folder, cache) if cache else None
+    return _restore(folder, out, scratch=scratch, cache=cache, export_map=export_map, stage=stage)
+
+
+def _restore(folder, out, *, scratch, export_map, stage, cache=None, plan_id=None):
+    """Restore global tables and give the selected part source private output staging."""
     lap = Laps()
     if out.exists() or out.resolve().is_relative_to(folder.resolve()):
         raise SchemaError("resume needs a new output directory outside the checkpoint")
@@ -848,9 +855,9 @@ def resume(
     ):
         raise SchemaError("choose scratch space outside checkpoint, parts and output")
     try:
-        plan = checkpoint.read(folder)
+        plan = checkpoint.read(folder, plan_id)
         for name in plan["files"]:
-            if not cache or not name.startswith("segments."):
+            if stage is None or not name.startswith("segments."):
                 checkpoint.verify(folder, plan, name)
         with _staging(out, scratch, fresh=True) as (con, _, staged):
             staged.mkdir()
@@ -869,7 +876,7 @@ def resume(
                 [literal(folder / "nodes.parquet")],
             )
             lap("load checkpoint")
-            return _finish(con, folder, staged, plan, lap, cache=cache, export_map=export_map)
+            return _finish(con, folder, staged, plan, lap, stage=stage, export_map=export_map)
     except (ValueError, KeyError, TypeError, FileNotFoundError, duckdb.Error) as exc:
         raise SchemaError(f"cannot resume {folder}: {exc}") from exc
 
@@ -882,32 +889,40 @@ def _run(job, pending):
         return list(pool.map(job, pending))
 
 
-def _finish(con, work, out, plan, lap, *, export_map, cache=None):
+def _reuse(folder, cache, plan, out):
+    # Reject a mixed or damaged cache before adding new results.
+    ready = {}
+    for i in range(plan["parts"]):
+        result = cache / f"{i:04}"
+        if result.exists():
+            ready[i] = checkpoint.read_part(result, plan, i, out)
+    pending = [i for i in range(plan["parts"]) if i not in ready]
+    _run(partial(_convert, folder, plan, cache), pending)
+    for i in pending:
+        ready[i] = checkpoint.read_part(cache / f"{i:04}", plan, i, out)
+    return ready
+
+
+def _finish(con, work, out, plan, lap, *, export_map, stage=None):
     # The tile header is uint64. Keep the ID exactly representable in JSON clients.
     build_id = (1 << 52) | secrets.randbits(52)
     parts, stats, origin = plan["parts"], plan["stats"], plan["origin"]
     verified = {}
     workers = []
-    if cache:
-        # Reject a mixed or damaged cache before adding new results. Completion order
-        # must not affect the order of signs or pieces in a multi-way restriction.
-        ready = {}
-        for i in range(parts):
-            result = cache / f"{i:04}"
-            if result.exists():
-                ready[i] = checkpoint.read_part(result, plan, i, out)
-        pending = [i for i in range(parts) if i not in ready]
-        _run(partial(_convert, work, plan, cache), pending)
-        lap("reuse parts and convert missing ones")
-        for i in pending:
-            ready[i] = checkpoint.read_part(cache / f"{i:04}", plan, i, out)
+    if stage is not None:
+        ready = stage(plan, out)
+        lap("stage verified parts")
         batches = []
+        # Completion order must not affect the signs or pieces of a restriction.
         for i in range(parts):
-            batch, files, producer = ready.pop(i)
-            if producer not in workers:
-                workers.append(producer)
-            batches.append(batch)
-            verified.update(files)
+            meta = ready.pop(i)
+            if meta["producer"] not in workers:
+                workers.append(meta["producer"])
+            batches.append(Batch(meta["counts"], Counter(meta["sources"])))
+            # Only local tables pass through staging unchanged. Reports are rewritten.
+            for table in records.LOCAL:
+                name = f"{table}.{i:04}.parquet"
+                verified[name] = meta["files"][name]
         checkpoint.check_tables(con, out, batches)
     else:
         job = partial(

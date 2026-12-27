@@ -20,7 +20,7 @@ class Store:
         self.prefix = prefix.strip("/")
 
     def _key(self, digest):
-        if not re.fullmatch("[0-9a-f]{64}", digest):
+        if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest):
             raise ValueError("invalid object digest")
         return f"{self.prefix}/sha256/{digest}".lstrip("/")
 
@@ -75,6 +75,13 @@ class Store:
         with (folder / name).open("xb") as target:
             self._get(meta["files"][name], target)
 
+    def prepare(self, config: Path, *, scratch: Path | None = None) -> tuple[str, int]:
+        """Prepare and publish a plan, keeping only the remote copy."""
+        with TemporaryDirectory(dir=scratch) as tmp:
+            folder = Path(tmp) / "plan"
+            loader.build(config, folder, prepare_only=True)
+            return self.publish(folder)
+
     def publish(self, folder: Path) -> tuple[str, int]:
         """Upload a local checkpoint. Return its immutable reference and worker count."""
         plan = checkpoint.read(folder)
@@ -89,9 +96,8 @@ class Store:
             if type(index) is not int or not 0 <= index < plan["parts"]:
                 raise ValueError("worker index outside plan")
             self._fetch(folder, plan, checkpoint.shard(index))
-            loader.convert_part(folder, index, cache)
+            meta = loader.convert_part(folder, index, cache, plan_id=plan_id)
             result = cache / f"{index:04}"
-            meta = checkpoint.part_metadata(result, plan, index)
             return index, self._publish(result, meta)
 
     def assemble(
@@ -107,25 +113,32 @@ class Store:
         if out.exists():
             raise ValueError("assemble needs a new output directory")
         with TemporaryDirectory(dir=scratch) as tmp:
-            folder, cache = Path(tmp) / "plan", Path(tmp) / "parts"
+            folder = Path(tmp) / "plan"
             self._metadata(folder, plan_id)
             plan = checkpoint.read(folder)
-            cache.mkdir()
-            pending = set(range(plan["parts"]))
-            for index, digest in receipts:
-                if type(index) is not int or index not in pending:
-                    raise ValueError(f"duplicate or unexpected part {index}")
-                pending.remove(index)
-                result = cache / f"{index:04}"
+
+            def locate(index, digest):
+                result = Path(tmp) / f"{index:04}"
                 self._metadata(result, digest)
-                meta = checkpoint.part_metadata(result, plan, index)
-                for name in meta["files"]:
-                    self._fetch(result, meta, name)
-            if pending:
-                raise ValueError(f"missing parts {sorted(pending)}")
+                return result
+
+            ready = checkpoint.select_parts(plan, receipts, locate)
             for name in plan["files"]:
                 if not name.startswith("segments."):
                     self._fetch(folder, plan, name)
-            return loader.resume(
-                folder, out, cache=cache, scratch=Path(tmp) / "work", export_map=export_map
+
+            def stage(_plan, staged):
+                # Verify bytes as they land on the output filesystem. No second cache copy.
+                for meta in ready.values():
+                    for name in meta["files"]:
+                        self._fetch(staged, meta, name)
+                return ready
+
+            return loader._restore(
+                folder,
+                out,
+                scratch=Path(tmp) / "work",
+                export_map=export_map,
+                stage=stage,
+                plan_id=plan_id,
             )
