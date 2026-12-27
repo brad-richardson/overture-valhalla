@@ -92,14 +92,9 @@ def main() -> int:
     check = sub.add_parser("check-attribution", help="compare route edges with shape matching")
     check.add_argument("trips", type=Path, help="CSV of trips")
     check.add_argument("--trip", metavar="ID", help="run a single trip")
-    check.add_argument("--url", default="http://127.0.0.1:8190")
-    check.add_argument(
-        "--way-map", default=Path("build/way_map.parquet"), help="local path or HTTP(S) URL"
-    )
     r = sub.add_parser("route", help="travel between points and show the original segment ids")
     r.add_argument("coords", type=float, nargs="+", metavar="LON LAT")
     r.add_argument("--mode", default="auto", help="auto, bicycle, pedestrian, truck, bus...")
-    r.add_argument("--url", default="http://127.0.0.1:8190")
     attribution = r.add_mutually_exclusive_group()
     attribution.add_argument(
         "--no-segments",
@@ -108,13 +103,15 @@ def main() -> int:
         const=None,
         help="route without looking up segment IDs",
     )
-    attribution.add_argument(
-        "--way-map", help="build folder, manifest.json, local Parquet path or HTTP(S) URL"
-    )
     default = Path("build/way_map.parquet")
     if not default.exists() and default.with_name("manifest.json").exists():
         default = default.parent
-    r.set_defaults(way_map=default)
+    for command, group in ((r, attribution), (check, check)):
+        command.add_argument("--url", default="http://127.0.0.1:8190")
+        group.add_argument(
+            "--way-map", help="build folder, manifest.json, local Parquet path or HTTP(S) URL"
+        )
+        command.set_defaults(way_map=default)
     r.add_argument("--json", action="store_true", help="print the full response")
     r.add_argument("--map", type=Path, metavar="FILE.html", help="also draw the route on a map")
     args = parser.parse_args()

@@ -91,12 +91,14 @@ def test_direct_checks_every_leg():
         attribution.direct(lambda *_: b"", [A, B], "auto", 8)
 
 
-def test_csv_selection_mode_departure_and_counts(project, monkeypatch, tmp_path, capsys):
+@pytest.mark.parametrize("export", [True, False])
+def test_csv_selection_mode_departure_and_counts(project, monkeypatch, tmp_path, capsys, export):
     v = pytest.importorskip("valhalla_proto.valhalla")
     config, out = project(roads=[road("a", [A, B], [("u", 0), ("v", 1)])])
-    loader.build(config, out)
-    way_map = out / "way_map.parquet"
-    build = lookup.map_id(way_map)
+    monkeypatch.chdir(tmp_path)
+    out = tmp_path / "build"
+    loader.build(config, out, export_map=export)
+    build = lookup.map_id(out)
 
     def call(action, body):
         if isinstance(body, bytes):
@@ -116,9 +118,7 @@ def test_csv_selection_mode_departure_and_counts(project, monkeypatch, tmp_path,
         "a,auto,0,0,1,1,\nb,bicycle,0,0,1,1,2026-06-15T08:00\n"
     )
     monkeypatch.setattr(cli, "http", lambda url: call)
-    monkeypatch.setattr(
-        "sys.argv", ["x", "check-attribution", str(csv), "--trip", "b", "--way-map", str(way_map)]
-    )
+    monkeypatch.setattr("sys.argv", ["x", "check-attribution", str(csv), "--trip", "b"])
     assert cli.main() == 0
     report = json.loads(capsys.readouterr().out)
     assert report["trips"] == {"b": {"kind": "same_edges", "same_json_shape": True}}

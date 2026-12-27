@@ -4,16 +4,15 @@ Build a routing graph on one machine, trace a trip back to its source roads and 
 what changed between two builds. Larger jobs should be able to run the same conversion
 on an existing cluster. Local builds need neither Spark nor a cloud account.
 
-**Keep source information with the conversion output.** We can now [compare a route
-with its retrace](routing-evidence.md#route-segment-attribution) before changing the
-format of the lookup tables.
+**Next, test the packaged worker.** The [Parquet contract](worker.md) now lets us
+compare workers with the same prepared inputs and assembly code.
 
 ## Milestone progress
 
 | Order | Milestone | Where we are | Next deliverable |
 |---|---|---|---|
 | 1 | [Route attribution](#1-verify-route-attribution) | Complete · [comparison and results](routing-evidence.md#route-segment-attribution) | Keep the diagnostic opt-in |
-| 2 | [Parquet and provenance](#2-keep-source-information-with-each-way) | Tested source columns on the ways themselves | A versioned, private worker contract and compatibility tests |
+| 2 | [Parquet and provenance](#2-keep-source-information-with-each-way) | Complete · [worker contract](worker.md) | Use format 3 for worker trials |
 | 3 | [Portable conversion](#3-package-one-conversion-worker) | Measured a standalone Rust prototype | Packaged worker trials against the Python reference |
 | 4 | [Distributed assembly](#4-move-only-the-tables-each-stage-needs) | Local retries, object storage and a PySpark example work | Resolve turns and signs without copying all road geometry |
 | 5 | [Larger builds](#5-measure-the-whole-build) | Regional benchmarks on one host and separate runners | Measure an existing cluster against one host, including transfers |
@@ -45,10 +44,10 @@ It needs no neighboring parts, scheduler or Valhalla installation.
   pieces of one source segment together and preserve junction nodes.
 - [x] [Test storing source fields on ways](large-areas.md#source-columns-on-ways) and
   recover the existing mapping by selecting those columns.
-- [ ] Specify the prepared and converted schemas, partition and ID assignment, ordering
+- [x] Specify the prepared and converted schemas, partition and ID assignment, ordering
   and receipt checks. Record format version, routing rules and producer versions separately.
   Reject incompatible results and test retries in different completion orders.
-- [ ] Carry source, segment ID and start and end fractions on each way. Update the writer,
+- [x] Carry source, segment ID and start and end fractions on each way. Update the writer,
   rejected-rule diagnostics and lookup clients together. Check identical results with
   local and remote reads before making the sorted map an optional export.
 
