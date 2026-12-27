@@ -843,7 +843,25 @@ def resume(
     return _restore(folder, out, scratch=scratch, cache=cache, export_map=export_map, stage=stage)
 
 
-def _restore(folder, out, *, scratch, export_map, stage, cache=None, plan_id=None):
+def _load_turn_nodes(con, folder):
+    con.execute(
+        "CREATE TEMP TABLE turn_nodes AS FROM read_parquet(?, hive_partitioning=false)",
+        [literal(folder / "nodes.parquet")],
+    )
+
+
+def resolve_parts(folder: Path, out: Path, plan: dict, ready: dict) -> dict:
+    """Resolve only the linking tables. No worker road geometry is required."""
+    with duckdb.connect(
+        folder / "resolve.duckdb", config={"threads": 1, "memory_limit": "256MB"}
+    ) as con:
+        _load_turn_nodes(con, folder)
+        checkpoint.check_schemas(con, out, records.LINKS, range(plan["parts"]))
+        connect(con, plan["parts"], out)
+    return checkpoint.save_resolution(out, plan, ready)
+
+
+def _restore(folder, out, *, scratch, export_map, stage, cache=None, plan_id=None, resolved=False):
     """Restore global tables and give the selected part source private output staging."""
     lap = Laps()
     if out.exists() or out.resolve().is_relative_to(folder.resolve()):
@@ -857,6 +875,8 @@ def _restore(folder, out, *, scratch, export_map, stage, cache=None, plan_id=Non
     try:
         plan = checkpoint.read(folder, plan_id)
         for name in plan["files"]:
+            if resolved and name == "nodes.parquet":
+                continue
             if stage is None or not name.startswith("segments."):
                 checkpoint.verify(folder, plan, name)
         with _staging(out, scratch, fresh=True) as (con, _, staged):
@@ -871,12 +891,19 @@ def _restore(folder, out, *, scratch, export_map, stage, cache=None, plan_id=Non
                 "CREATE TABLE rail AS FROM read_parquet(?, hive_partitioning=false)",
                 [literal(folder / "rail.parquet")],
             )
-            con.execute(
-                "CREATE TEMP TABLE turn_nodes AS FROM read_parquet(?, hive_partitioning=false)",
-                [literal(folder / "nodes.parquet")],
-            )
+            if not resolved:
+                _load_turn_nodes(con, folder)
             lap("load checkpoint")
-            return _finish(con, folder, staged, plan, lap, stage=stage, export_map=export_map)
+            return _finish(
+                con,
+                folder,
+                staged,
+                plan,
+                lap,
+                stage=stage,
+                export_map=export_map,
+                resolved=resolved,
+            )
     except (ValueError, KeyError, TypeError, FileNotFoundError, duckdb.Error) as exc:
         raise SchemaError(f"cannot resume {folder}: {exc}") from exc
 
@@ -903,7 +930,7 @@ def _reuse(folder, cache, plan, out):
     return ready
 
 
-def _finish(con, work, out, plan, lap, *, export_map, stage=None):
+def _finish(con, work, out, plan, lap, *, export_map, stage=None, resolved=False):
     # The tile header is uint64. Keep the ID exactly representable in JSON clients.
     build_id = (1 << 52) | secrets.randbits(52)
     parts, stats, origin = plan["parts"], plan["stats"], plan["origin"]
@@ -923,7 +950,7 @@ def _finish(con, work, out, plan, lap, *, export_map, stage=None):
             for table in records.LOCAL:
                 name = f"{table}.{i:04}.parquet"
                 verified[name] = meta["files"][name]
-        checkpoint.check_tables(con, out, batches)
+        checkpoint.check_tables(con, out, batches, resolved=resolved)
     else:
         job = partial(
             _flatten_part,
@@ -943,7 +970,14 @@ def _finish(con, work, out, plan, lap, *, export_map, stage=None):
     rows = sorted(totals.items())
     lap("make ways and nodes")
     con.execute("SET threads = 1")
-    counts |= connect(con, parts, out)
+    if resolved:
+        for table, key in (("restrictions", "turn restrictions"), ("signs", "signs")):
+            counts[key] = con.execute(
+                "SELECT count(*) FROM read_parquet(?, hive_partitioning=false)",
+                [literal(out / f"{table}.{parts:04}.parquet")],
+            ).fetchone()[0]
+    else:
+        counts |= connect(con, parts, out)
     lap("turn restrictions and signs")
 
     # Internal files carry their own keys. Never infer columns from e.g. a part=1 folder.

@@ -8,7 +8,7 @@ from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from . import checkpoint, loader, manifest
+from . import checkpoint, loader, manifest, records
 
 
 class Store:
@@ -100,6 +100,63 @@ class Store:
             result = cache / f"{index:04}"
             return index, self._publish(result, meta)
 
+    def _selected(self, folder, plan_id, receipts):
+        self._metadata(folder, plan_id)
+        plan = checkpoint.read(folder)
+
+        def locate(index, digest):
+            result = folder.parent / f"{index:04}"
+            self._metadata(result, digest)
+            return result
+
+        return plan, checkpoint.select_parts(plan, receipts, locate)
+
+    def _tables(self, out, ready, tables):
+        for index, meta in ready.items():
+            for table in tables:
+                self._fetch(out, meta, f"{table}.{index:04}.parquet")
+
+    def resolve(
+        self,
+        plan_id: str,
+        receipts: Iterable[tuple[int, str]],
+        *,
+        scratch: Path | None = None,
+    ) -> str:
+        """Resolve cross-part rules and publish a reference for the tile writer host."""
+        with TemporaryDirectory(dir=scratch) as tmp:
+            folder, out = Path(tmp) / "plan", Path(tmp) / "resolved"
+            plan, ready = self._selected(folder, plan_id, receipts)
+            self._fetch(folder, plan, "nodes.parquet")
+            out.mkdir()
+            self._tables(out, ready, records.LINKS + ("rules",))
+            resolution = loader.resolve_parts(folder, out, plan, ready)
+            return self._publish(out, resolution)
+
+    def materialize(
+        self,
+        resolution_id: str,
+        out: Path,
+        *,
+        scratch: Path | None = None,
+        export_map: bool = True,
+    ) -> dict:
+        """On the writer host, fetch verified roads directly and finalize a normal transform."""
+        if out.exists():
+            raise ValueError("materialize needs a new output directory")
+        with TemporaryDirectory(dir=scratch) as tmp:
+            resolved = Path(tmp) / "resolved"
+            self._metadata(resolved, resolution_id)
+            resolution = checkpoint.read_resolution(resolved)
+            return self._assemble(
+                Path(tmp),
+                resolution["checkpoint"],
+                enumerate(resolution["receipts"]),
+                out,
+                export_map,
+                resolution,
+            )
+
     def assemble(
         self,
         plan_id: str,
@@ -113,32 +170,33 @@ class Store:
         if out.exists():
             raise ValueError("assemble needs a new output directory")
         with TemporaryDirectory(dir=scratch) as tmp:
-            folder = Path(tmp) / "plan"
-            self._metadata(folder, plan_id)
-            plan = checkpoint.read(folder)
+            return self._assemble(Path(tmp), plan_id, receipts, out, export_map)
 
-            def locate(index, digest):
-                result = Path(tmp) / f"{index:04}"
-                self._metadata(result, digest)
-                return result
+    def _assemble(self, tmp, plan_id, receipts, out, export_map, resolution=None):
+        folder = tmp / "plan"
+        plan, ready = self._selected(folder, plan_id, receipts)
+        for name in plan["files"]:
+            if name.startswith("segments.") or (resolution and name == "nodes.parquet"):
+                continue
+            self._fetch(folder, plan, name)
 
-            ready = checkpoint.select_parts(plan, receipts, locate)
-            for name in plan["files"]:
-                if not name.startswith("segments."):
-                    self._fetch(folder, plan, name)
+        def stage(_plan, staged):
+            # Verify bytes as they land on the output filesystem. No second cache copy.
+            tables = records.LOCAL + records.REPORTS
+            if resolution:
+                for name in resolution["files"]:
+                    self._fetch(staged, resolution, name)
+            else:
+                tables += records.LINKS + ("rules",)
+            self._tables(staged, ready, tables)
+            return ready
 
-            def stage(_plan, staged):
-                # Verify bytes as they land on the output filesystem. No second cache copy.
-                for meta in ready.values():
-                    for name in meta["files"]:
-                        self._fetch(staged, meta, name)
-                return ready
-
-            return loader._restore(
-                folder,
-                out,
-                scratch=Path(tmp) / "work",
-                export_map=export_map,
-                stage=stage,
-                plan_id=plan_id,
-            )
+        return loader._restore(
+            folder,
+            out,
+            scratch=tmp / "work",
+            export_map=export_map,
+            stage=stage,
+            plan_id=plan_id,
+            resolved=resolution is not None,
+        )
