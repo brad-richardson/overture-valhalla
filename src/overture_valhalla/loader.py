@@ -206,7 +206,7 @@ def _load_divisions(con, rank: int, src: dict, base: Path) -> list[str]:
     return []
 
 
-# graph.py's _metres, in SQL.
+# Keep distance calculations in sync with worker/src/geometry.rs.
 _METRES = f"""CREATE OR REPLACE TEMP MACRO wgs84_w(lat0, lat1) AS
                 1 - {WGS84_E2} * sin(radians((lat0 + lat1) / 2)) ** 2;
               CREATE OR REPLACE TEMP MACRO metres(lon0, lat0, lon1, lat1) AS
@@ -216,7 +216,7 @@ _METRES = f"""CREATE OR REPLACE TEMP MACRO wgs84_w(lat0, lat1) AS
 
 
 def _vertices(table: str, where: str = "true") -> str:
-    """Every vertex of the segments in `table`, with its length fraction measured as graph.py does."""
+    """Every vertex of the segments in `table`, with the same length fraction as the worker."""
     return f"""(
         SELECT id, i, n, x, y, round(x, 7) AS kx, round(y, 7) AS ky,
                CASE WHEN i = n THEN 1.0 ELSE coalesce(d / nullif(max(d) OVER (PARTITION BY id), 0), 0)

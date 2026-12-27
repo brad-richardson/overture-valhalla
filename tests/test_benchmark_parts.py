@@ -29,6 +29,7 @@ def test_native_compares_routes_and_missing_trips(bench, monkeypatch, tmp_path):
     monkeypatch.setattr(bench, "ROOT", tmp_path)
     monkeypatch.setattr(bench.runtime, "build_image", lambda: None)
     monkeypatch.setattr(bench.runtime, "_service", service)
+    monkeypatch.setattr(bench.runtime, "_docker", lambda *args: None)
     trips = {"first": Made(2.0, 1.0, ("a", "b"), ("shape",)), "second": None}
     monkeypatch.setattr(bench.compare, "travel", lambda *args: trips)
 
