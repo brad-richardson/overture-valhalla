@@ -86,7 +86,7 @@ impl Worker {
                 continue;
             }
             let t = (vs[a].frac + vs[end].frac) / 2.;
-            let Some(w) = way::make(seg, t, &self.options, &mut skip) else {
+            let Some(w) = way::make(seg, t, &self.options, &mut skip)? else {
                 continue;
             };
             if let Some((first, last, prev)) = runs.last_mut() {

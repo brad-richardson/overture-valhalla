@@ -101,7 +101,7 @@ fn main() -> Result<()> {
         return Err("private converter; use overture-valhalla convert-part --worker rust".into());
     };
     let request: Value = serde_json::from_reader(io::stdin().lock())?;
-    if request["protocol"] != 1 || request["format"] != 3 || request["routing_rules"] != 1 {
+    if request["protocol"] != 2 || request["format"] != 3 || request["routing_rules"] != 1 {
         return Err("incompatible worker protocol, Parquet format or routing rules".into());
     }
     let part = request["part"].as_u64().ok_or("missing part")? as usize;
@@ -127,6 +127,11 @@ fn main() -> Result<()> {
             .as_str()
             .ok_or("missing non-decimal digits")?,
     );
+    points::number_pattern(
+        request["alnum"]
+            .as_str()
+            .ok_or("missing alphanumeric ranges")?,
+    )?;
     let stats = convert(
         Path::new(source),
         Path::new(target),
@@ -138,7 +143,7 @@ fn main() -> Result<()> {
     println!(
         "{}",
         json!({
-            "protocol": 1,
+            "protocol": 2,
             "format": 3,
             "routing_rules": 1,
             "version": env!("CARGO_PKG_VERSION"),

@@ -7,7 +7,7 @@ from functools import partial
 from types import SimpleNamespace
 
 import pytest
-from conftest import parquet, point, road
+from conftest import deny, parquet, point, road
 from test_boundaries import interchange
 from test_build import ENDS, LINE
 
@@ -77,13 +77,16 @@ def test_build_resume_and_mixed_retries(native, project, tmp_path, monkeypatch):
         convert(3)
 
 
-def test_unicode_route_numbers_follow_running_python(native, project, tmp_path):
+@pytest.mark.parametrize("prefix", ["", "1"])
+def test_unicode_route_numbers_follow_running_python(native, project, tmp_path, prefix):
     # Kawi digits first appeared in Unicode 15. Python 3.11 uses Unicode 14.
     routes = [
         {"network": "US:I", "ref": ref, "between": None}
         for ref in ["10", "\U00011f52", "٣", "²", "１"]
     ]
-    exits = point("motorway_junction", LINE[1], ref__left="\U00011f52", ref__right="Sydney")
+    exits = point(
+        "motorway_junction", LINE[1], ref__left=prefix + "\U00011f52", ref__right="Sydney"
+    )
     connectors = [ENDS[0], ("junction", 0.5), ENDS[1]]
     cfg, out = project(mine=[road("1", LINE, connectors, routes=routes)], points=[exits])
     plan = tmp_path / "plan"
@@ -134,6 +137,34 @@ def test_wrong_way_count_stops_publication(native, project, tmp_path, monkeypatc
         loader.build(cfg, out, worker="rust")
     assert not out.exists()
     with pytest.raises(loader.SchemaError, match="incompatible way IDs"):
+        loader.convert_part(plan, 0, cache, worker="rust")
+    assert not list(cache.iterdir())
+
+
+@pytest.mark.parametrize(
+    "dimension,unit,value",
+    [
+        ("height", "m", 1e24),
+        ("height", "m", float("inf")),
+        ("weight", "t", 9e16),  # fits in tonnes, overflows after conversion to short tons
+    ],
+)
+def test_reject_vehicle_limit_overflow(
+    native, project, tmp_path, monkeypatch, dimension, unit, value
+):
+    vehicle = {"dimension": dimension, "value": value, "unit": unit, "comparison": "greater_than"}
+    row = road("1", LINE, ENDS, access_restrictions=[deny(vehicle=[vehicle])])
+    cfg, plan = project(mine=[row])
+    if dimension == "weight":
+
+        def in_us(con, *args):
+            con.execute("CREATE TABLE short_tons AS SELECT '1' AS id")
+            return 0
+
+        monkeypatch.setattr(loader.admins, "export", in_us)
+    loader.build(cfg, plan, prepare_only=True)
+    cache = tmp_path / "cache"
+    with pytest.raises(loader.SchemaError, match="vehicle limit outside BIGINT range"):
         loader.convert_part(plan, 0, cache, worker="rust")
     assert not list(cache.iterdir())
 

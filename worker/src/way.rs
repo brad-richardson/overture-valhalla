@@ -1,7 +1,9 @@
 //! Attributes shared by every edge of a Valhalla way, mirroring graph._way.
 
-use crate::rules::{access, speeds, Access, BIKE, CAR, EVERYONE, FOOT, MOPED, TRUCK};
-use crate::{names, Cell, Options};
+use crate::rules::{
+    access, rounded_speed, speeds, Access, BIKE, CAR, EVERYONE, FOOT, MOPED, TRUCK,
+};
+use crate::{names, Cell, Options, Result};
 use std::collections::BTreeSet;
 
 // Valhalla use values.
@@ -64,7 +66,12 @@ fn value_at(rules: Cell, t: f64) -> Option<Cell> {
         .map(|rule| rule.get("value"))
 }
 
-pub fn make(seg: Cell, t: f64, options: &Options, skip: &mut BTreeSet<String>) -> Option<Way> {
+pub fn make(
+    seg: Cell,
+    t: f64,
+    options: &Options,
+    skip: &mut BTreeSet<String>,
+) -> Result<Option<Way>> {
     let class = seg.get("class").text();
     let ferry = seg.get("subtype").text() == "water";
     let (road_class, mut usage, mut kmh, default, surface) = if ferry {
@@ -105,8 +112,8 @@ pub fn make(seg: Cell, t: f64, options: &Options, skip: &mut BTreeSet<String>) -
         _ if usage == CROSSING => 1,
         _ => surface,
     };
-    let mut forward = access(seg, default, t, "forward", skip);
-    let mut backward = access(seg, default, t, "backward", skip);
+    let mut forward = access(seg, default, t, "forward", skip)?;
+    let mut backward = access(seg, default, t, "backward", skip)?;
     let modes = forward.modes | backward.modes;
     if modes == 0 {
         skip.insert(if default == 0 {
@@ -114,7 +121,7 @@ pub fn make(seg: Cell, t: f64, options: &Options, skip: &mut BTreeSet<String>) -
         } else {
             "closed to everyone".into()
         });
-        return None;
+        return Ok(None);
     }
     if !ferry && usage != STEPS {
         if modes & (FOOT | CAR) == 0
@@ -170,8 +177,8 @@ pub fn make(seg: Cell, t: f64, options: &Options, skip: &mut BTreeSet<String>) -
     }
 
     let limits = seg.get("speed_limits");
-    let ahead = speeds(limits, t, "forward", skip);
-    let back = speeds(limits, t, "backward", skip);
+    let ahead = speeds(limits, t, "forward", skip)?;
+    let back = speeds(limits, t, "backward", skip)?;
     let cars = [forward.modes & CAR != 0, backward.modes & CAR != 0];
     let timed = match cars {
         [true, true] if ahead.timed != back.timed => {
@@ -207,12 +214,12 @@ pub fn make(seg: Cell, t: f64, options: &Options, skip: &mut BTreeSet<String>) -
         (destination & users == users || driveway) as i32,
         (destination & TRUCK != 0 || driveway) as i32,
         (forward.truck_route || backward.truck_route) as i32,
-        speed.round_ties_even() as i32,
-        a.round_ties_even() as i32,
-        b.round_ties_even() as i32,
-        ahead.car.max(back.car).round_ties_even() as i32,
-        ahead.truck.round_ties_even() as i32,
-        back.truck.round_ties_even() as i32,
+        rounded_speed(speed)?,
+        rounded_speed(a)?,
+        rounded_speed(b)?,
+        rounded_speed(ahead.car.max(back.car))?,
+        rounded_speed(ahead.truck)?,
+        rounded_speed(back.truck)?,
         surface,
         tunnel as i32,
         bridge as i32,
@@ -222,11 +229,11 @@ pub fn make(seg: Cell, t: f64, options: &Options, skip: &mut BTreeSet<String>) -
         ferry as i32,
         seg.get("roundabout").flag() as i32,
     ];
-    Some(Way {
+    Ok(Some(Way {
         labels: names::labels(seg, t, options.alternate_names),
         columns,
         restrictions,
         timed,
         cars,
-    })
+    }))
 }

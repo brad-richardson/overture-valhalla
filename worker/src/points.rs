@@ -5,7 +5,7 @@ use crate::rules::{
 };
 use crate::Cell;
 use regex::Regex;
-use std::sync::LazyLock;
+use std::sync::OnceLock;
 
 const ALL: i32 = EVERYONE | WHEELCHAIR;
 const WALK_CYCLE: i32 = FOOT | WHEELCHAIR | BIKE;
@@ -26,18 +26,23 @@ impl Point {
     }
 }
 
+static NUMBER: OnceLock<Regex> = OnceLock::new();
+
+pub fn number_pattern(alnum: &str) -> crate::Result<()> {
+    let digits: String = crate::names::decimal_digits().iter().collect();
+    let regex = Regex::new(&format!(
+        r"^(?:[{digits}][{alnum}_./–-]*(?: [A-Z])?|[A-Z][{digits}]*)$"
+    ))?;
+    NUMBER.set(regex).unwrap();
+    Ok(())
+}
+
 // Side-specific refs can also contain place or road names.
 fn numbers(s: &str) -> String {
-    static NUMBER: LazyLock<Regex> = LazyLock::new(|| {
-        let digits: String = crate::names::decimal_digits().iter().collect();
-        Regex::new(&format!(
-            r"^(?:[{digits}][\p{{L}}\p{{N}}_./–-]*(?: [A-Z])?|[A-Z][{digits}]*)$"
-        ))
-        .unwrap()
-    });
+    let number = NUMBER.get().unwrap();
     s.split(';')
         .map(|v| v.trim_matches(|c: char| c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)))
-        .filter(|v| NUMBER.is_match(v))
+        .filter(|v| number.is_match(v))
         .collect::<Vec<_>>()
         .join(";")
 }

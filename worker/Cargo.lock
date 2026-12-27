@@ -520,6 +520,7 @@ dependencies = [
  "arrow-array",
  "arrow-schema",
  "arrow-select",
+ "num-traits",
  "parquet",
  "regex",
  "serde_json",

@@ -1,6 +1,7 @@
 //! Directional access and speed rules for one piece, mirroring rules.py.
 
-use crate::Cell;
+use crate::{Cell, Result};
+use num_traits::ToPrimitive;
 use std::collections::{BTreeMap, BTreeSet};
 
 // Valhalla access bits.
@@ -51,21 +52,43 @@ const TIMED_DESTINATION: i32 = 8;
 const MAX_AXLES: i32 = 9;
 const SHORT_TON: f64 = 0.90718474;
 
+// A direct float-to-integer cast saturates on overflow and maps NaN to zero.
+// Neither is a usable routing restriction.
+fn checked_limit(value: f64, adjust: i64) -> Result<i64> {
+    value
+        .to_i64()
+        .and_then(|v| v.checked_sub(adjust))
+        .ok_or_else(|| "vehicle limit outside BIGINT range".into())
+}
+
+pub fn rounded_speed(value: f64) -> Result<i32> {
+    value
+        .round_ties_even()
+        .to_i32()
+        .ok_or_else(|| "speed outside INTEGER range".into())
+}
+
 /// The largest allowed value in centimetres, tens of kg or axles.
-fn limit(vehicle: Cell) -> Option<(i32, i64)> {
+fn limit(vehicle: Cell) -> Result<Option<(i32, i64)>> {
     let adjust = matches!(
         vehicle.get("comparison").text(),
         "greater_than_equal" | "less_than"
     ) as i64;
-    let value = vehicle.get("value").float();
+    let value = vehicle.get("value");
     let kind = match vehicle.get("dimension").text() {
         "height" => 1,
         "width" => 2,
         "length" => 3,
         "weight" => MAX_WEIGHT,
-        "axle_count" => return Some((MAX_AXLES, value as i64 - adjust)),
-        _ => return None,
+        "axle_count" => MAX_AXLES,
+        _ => return Ok(None),
     };
+    if value.is_null() {
+        return Err("missing vehicle limit".into());
+    }
+    if kind == MAX_AXLES {
+        return Ok(Some((kind, checked_limit(value.float(), adjust)?)));
+    }
     let unit = match (kind == MAX_WEIGHT, vehicle.get("unit").text()) {
         (true, "oz") => 2.8349523125e-5,
         (true, "lb") => 0.45359237e-3,
@@ -80,12 +103,10 @@ fn limit(vehicle: Cell) -> Option<(i32, i64)> {
         (false, "mi") => 1609.344,
         (false, "cm") => 0.01,
         (false, "km") => 1000.0,
-        _ => return None,
+        _ => return Ok(None),
     };
-    Some((
-        kind,
-        (value * unit * 100.0).round_ties_even() as i64 - adjust,
-    ))
+    let scaled = (value.float() * unit * 100.0).round_ties_even();
+    Ok(Some((kind, checked_limit(scaled, adjust)?)))
 }
 
 // Key order matches Restriction in rules.py, including sorting before text cleanup.
@@ -105,7 +126,7 @@ pub fn access<'a>(
     t: f64,
     heading: &str,
     skip: &mut BTreeSet<String>,
-) -> Access<'a> {
+) -> Result<Access<'a>> {
     let mut allowed = default;
     let mut destination = 0;
     let mut truck_route = false;
@@ -138,29 +159,29 @@ pub fn access<'a>(
         let vehicles = when.get("vehicle");
         if vehicles.present() {
             // Combined "greater than" conditions originate from independent OSM limits.
-            let mut conditions = vehicles.items();
-            let first = conditions.next().unwrap();
-            if conditions.next().is_some() {
+            let conditions = vehicles.items().map(limit).collect::<Result<Vec<_>>>()?;
+            if conditions.len() > 1 {
                 if denied
                     && !purposes
                     && during.is_empty()
-                    && vehicles.items().all(|v| {
-                        v.get("comparison").text().starts_with("greater") && limit(v).is_some()
-                    })
+                    && conditions.iter().all(Option::is_some)
+                    && vehicles
+                        .items()
+                        .all(|v| v.get("comparison").text().starts_with("greater"))
                 {
-                    for vehicle in vehicles.items() {
-                        limits.entry(limit(vehicle).unwrap()).or_default().0 |= modes;
+                    for key in conditions.into_iter().flatten() {
+                        limits.entry(key).or_default().0 |= modes;
                     }
                 } else {
                     skip.insert("access rule: combined vehicle conditions".into());
                 }
                 continue;
             }
-            let Some(key) = limit(first) else {
+            let Some(key) = conditions[0] else {
                 skip.insert("access rule: combined vehicle conditions".into());
                 continue;
             };
-            let op = first.get("comparison").text();
+            let op = vehicles.items().next().unwrap().get("comparison").text();
             if !during.is_empty() {
                 skip.insert("access rule: size limit at certain times".into());
             } else if denied && op.starts_with("greater") && !purposes {
@@ -230,7 +251,7 @@ pub fn access<'a>(
                 CAR | TRUCK | TAXI | BUS | HOV
             });
         if kind == MAX_WEIGHT && seg.get("short_tons").flag() {
-            value = (value as f64 / SHORT_TON).round_ties_even() as i64;
+            value = checked_limit((value as f64 / SHORT_TON).round_ties_even(), 0)?;
         }
         for (bits, flag) in [(checked & !exempt, 0), (checked & exempt, 1)] {
             if bits != 0 {
@@ -247,12 +268,12 @@ pub fn access<'a>(
             restrictions.insert((kind, 0, bits, 0, during));
         }
     }
-    Access {
+    Ok(Access {
         modes: allowed,
         destination: destination & allowed,
         truck_route: truck_route && allowed & TRUCK != 0,
         restrictions,
-    }
+    })
 }
 
 #[derive(Default)]
@@ -267,7 +288,7 @@ pub fn speeds<'a>(
     t: f64,
     heading: &str,
     skip: &mut BTreeSet<String>,
-) -> Speeds<'a> {
+) -> Result<Speeds<'a>> {
     let mut speeds = Speeds::default();
     for rule in rules.items() {
         let when = rule.get("when");
@@ -306,9 +327,7 @@ pub fn speeds<'a>(
             let during = when.get("during").text();
             if !during.is_empty() {
                 if modes & CAR != 0 {
-                    speeds
-                        .timed
-                        .insert((limit.round_ties_even() as i32, during));
+                    speeds.timed.insert((rounded_speed(limit)?, during));
                 } else {
                     skip.insert("speed limit: timed, trucks only".into());
                 }
@@ -325,5 +344,5 @@ pub fn speeds<'a>(
     if speeds.car == speeds.truck {
         speeds.truck = 0.0;
     }
-    speeds
+    Ok(speeds)
 }

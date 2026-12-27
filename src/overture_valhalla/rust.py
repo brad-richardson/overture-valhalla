@@ -16,14 +16,22 @@ VERSION = "0.1.0"
 
 
 @cache
-def _digits() -> dict:
-    # Route numbers use both isdigit and int. Match this interpreter's Unicode
-    # tables even when the prebuilt binary targets several Python releases.
-    digits = "".join(filter(str.isdigit, map(chr, range(sys.maxunicode + 1))))
-    return {
-        "decimal": "".join(filter(str.isdecimal, digits)),
-        "other": "".join(c for c in digits if not c.isdecimal()),
-    }
+def _number_classes() -> dict:
+    # Match the interpreter's digit, decimal and alphanumeric classes, including
+    # exit suffixes. Send compact ranges once per part instead of a Unicode table.
+    decimal, other, alnum = [], [], []
+    start = None
+    for code in range(sys.maxunicode + 1):
+        c = chr(code)
+        if c.isdigit():
+            (decimal if c.isdecimal() else other).append(c)
+        if c.isalnum():
+            if start is None:
+                start = c
+        elif start is not None:
+            alnum.append(f"{start}-{chr(code - 1)}")
+            start = None
+    return {"decimal": "".join(decimal), "other": "".join(other), "alnum": "".join(alnum)}
 
 
 class Rust(NamedTuple):
@@ -41,7 +49,7 @@ class Rust(NamedTuple):
 
     def __call__(self, source, out, part, first_way, first_node, options) -> Batch:
         contract = {
-            "protocol": 1,
+            "protocol": 2,
             "format": records.FORMAT,
             "routing_rules": records.ROUTING_RULES,
             "part": part,
@@ -51,7 +59,7 @@ class Rust(NamedTuple):
             "first_way": first_way,
             "first_node": first_node,
             "options": options._asdict(),
-            **_digits(),
+            **_number_classes(),
         }
         result = subprocess.run(
             [self.path, source, out],
