@@ -121,13 +121,13 @@ tables! {
     ways:"way_id:long name:text name_left:text name_right:text official_name:text alt_name:text
         ref:text road_class use link modes_forward modes_backward destination destination_truck
         truck_route speed speed_forward speed_backward speed_limit truck_forward truck_backward
-        surface tunnel bridge indoor layer cycle_lane ferry roundabout drive_on_right",
+        surface tunnel bridge indoor layer cycle_lane ferry roundabout drive_on_right segment_id:text source:text from_frac:float to_frac:float",
     waynodes:"way_id:long shape_index node_id:long lon:float lat:float intersection",
     points:"node_id:long control forward backward minor type access tagged_access private
         exit_number:text exit_name:text",
     access:"way_id:long type value:long modes direction except_destination during:text rule_index",
     speeds:"way_id:long kmh during:text rule_index",
-    way_map:"way_id:long segment_id:text source:text from_frac:float to_frac:float",
+
     skipped:"segment_id:text source:text reason:text",
     pieces:"segment_id:text way_id:long start_connector:text end_connector:text
         from_frac:float to_frac:float car_forward:bool car_backward:bool",

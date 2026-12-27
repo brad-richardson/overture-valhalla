@@ -11,9 +11,10 @@ from pathlib import Path
 
 import duckdb
 
-from overture_valhalla import checkpoint, compare, loader, manifest, runtime
+from prebuilt import convert_part, executable
 
-WORKER = Path(__file__).resolve().parent / "target/release/ov-worker"
+from overture_valhalla import checkpoint, compare, loader, runtime
+
 PYTHON = [
     sys.executable,
     "-c",
@@ -33,7 +34,7 @@ def check(left, right, *, assembled=False):
         if assembled
         else ("part", "checkpoint", "counts", "sources")
     )
-    for field in fields:
+    for field in ("format", "routing_rules", *fields):
         if a[field] != b[field]:
             raise ValueError(f"{right}: different {field}")
     if a["files"].keys() != b["files"].keys():
@@ -57,6 +58,10 @@ def check(left, right, *, assembled=False):
                 raise ValueError(f"{right / file}: {rows} vs {other} rows, {diff} missing")
             total += rows
     return total
+
+
+def parquet_bytes(folder):
+    return sum(p.stat().st_size for p in folder.rglob("*.parquet"))
 
 
 def serial(plan, parts, cache, command):
@@ -83,7 +88,16 @@ def serial(plan, parts, cache, command):
             check=True,
         )
         peak = max(peak, int(rss.read_text()))
-    print(cache.name, "serial seconds", time.monotonic() - start, "peak KiB", peak, flush=True)
+    print(
+        cache.name,
+        "serial seconds",
+        time.monotonic() - start,
+        "peak KiB",
+        peak,
+        "Parquet bytes",
+        parquet_bytes(cache),
+        flush=True,
+    )
 
 
 def parallel(plan, out, *, rust):
@@ -94,24 +108,29 @@ def parallel(plan, out, *, rust):
         parts = prepared["parts"]
 
         def one(i):
-            subprocess.run([WORKER, plan, str(i), cache], check=True)
+            convert_part(plan, i, cache)
 
         with ThreadPoolExecutor(loader.cores()) as pool:
             list(pool.map(one, range(parts)))
         # Resume fills gaps with Python workers. Never count those as Rust.
         for i in range(parts):
             receipt = checkpoint.part_metadata(cache / f"{i:04}", prepared, i)
-            if receipt.get("experimental_worker") != "rust":
+            if receipt["producer"]["name"] != "rust":
                 raise ValueError(f"expected a Rust receipt for part {i}")
         loader.resume(plan, out, cache=cache)
     else:
         loader.resume(plan, out)
-    print(out.name, "transform seconds", time.monotonic() - start, flush=True)
-    if rust:
-        path = out / "manifest.json"
-        data = json.loads(path.read_text())
-        data["experimental_worker"] = {"sha256": manifest.digest(WORKER)}
-        path.write_text(json.dumps(data, indent=2) + "\n")
+    print(
+        out.name,
+        "transform seconds",
+        time.monotonic() - start,
+        "Parquet bytes",
+        parquet_bytes(out),
+        flush=True,
+    )
+    data = json.loads((out / "manifest.json").read_text())
+    if [p["name"] for p in data["workers"]] != ["rust" if rust else "python"]:
+        raise ValueError(f"{out}: unexpected worker provenance")
 
 
 def main():
@@ -124,7 +143,7 @@ def main():
     args.work.mkdir()
     py, rs = args.work / "python", args.work / "rust"
     serial(args.plan, parts, py, PYTHON)
-    serial(args.plan, parts, rs, [WORKER])
+    serial(args.plan, parts, rs, [executable()])
     print("worker rows", sum(check(py / f"{i:04}", rs / f"{i:04}") for i in range(parts)))
     baseline, experiment = args.work / "py-out", args.work / "rs-out"
     parallel(args.plan, baseline, rust=False)

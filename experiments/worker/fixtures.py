@@ -1,15 +1,15 @@
 """Run existing small conversion fixtures through both implementations."""
 
 import os
-import subprocess
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import pytest
-from benchmark import WORKER, check
+from benchmark import check
+from prebuilt import convert_part
 
-from overture_valhalla import checkpoint, loader, manifest
+from overture_valhalla import checkpoint, loader, manifest, records
 
 python_worker = loader._flatten_part
 
@@ -25,7 +25,8 @@ def both(part, parts, work, out, options):
         checkpoint._seal(
             plan,
             {
-                "format": 2,
+                "format": records.FORMAT,
+                "routing_rules": records.ROUTING_RULES,
                 "parts": parts,
                 "origin": {**manifest.runtime(), "options": options._asdict()},
                 "files": {name: manifest.digest(plan / name)},
@@ -36,7 +37,7 @@ def both(part, parts, work, out, options):
         for path in out.glob(f"*.{part:04}.parquet"):
             (expected / path.name).symlink_to(path.resolve())
         checkpoint.save_part(expected, meta, part, batch)
-        subprocess.run([WORKER, plan, str(part), cache], check=True)
+        convert_part(plan, part, cache)
         actual = cache / f"{part:04}"
         checkpoint.read_part(actual, meta, part)
         check(expected, actual)

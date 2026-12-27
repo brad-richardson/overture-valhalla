@@ -114,15 +114,14 @@ impl Worker {
                     .into_iter()
                     .chain(w.labels.iter().map(|s| Text(s)))
                     .chain(w.columns.map(Int))
-                    .chain([Int(self.options.drive_on_right as i32)]),
+                    .chain([
+                        Int(self.options.drive_on_right as i32),
+                        Text(id),
+                        Text(source),
+                        Float(start.frac),
+                        Float(end.frac),
+                    ]),
             )?;
-            out.way_map.row([
-                Long(way),
-                Text(id),
-                Text(source),
-                Float(start.frac),
-                Float(end.frac),
-            ])?;
             for (k, v) in vs[a..=b].iter().enumerate() {
                 out.waynodes.row([
                     Long(way),

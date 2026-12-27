@@ -126,14 +126,8 @@ fn main() -> Result<()> {
     }
     let data: Value = serde_json::from_slice(&raw)?;
     let parts = data["parts"].as_u64().ok_or("missing parts")? as usize;
-    if data["format"] != 2 || part >= parts {
-        return Err("expected a format 2 checkpoint and valid part".into());
-    }
-    // Only the prepared schema and conversion rules at d4e6794 were ported.
-    if data["origin"]["python_source_sha256"]
-        != "4c7ace5c627c68a2f8e07a724827d7e92145edb1bd5b8c8e471bc9af29a14119"
-    {
-        return Err("checkpoint needs the study checkout".into());
+    if data["format"] != 3 || data["routing_rules"] != 1 || part >= parts {
+        return Err("expected format 3, routing rules 1 and a valid part".into());
     }
     let file = format!("segments.{part:04}.parquet");
     let source = plan.join(&file);
@@ -172,8 +166,13 @@ fn main() -> Result<()> {
             digest(&path)?.into(),
         );
     }
-    let meta = json!({"part":part,"checkpoint":checkpoint,"files":files,"sources":stats.sources,
-        "experimental_worker":"rust","counts":{"ways":stats.ways,"size and time limits":stats.limits}});
+    let version = format!(
+        "{}+{}",
+        env!("CARGO_PKG_VERSION"),
+        digest(&env::current_exe()?)?
+    );
+    let meta = json!({"format":3,"routing_rules":1,"producer":{"name":"rust","version":version},"part":part,"checkpoint":checkpoint,"files":files,"sources":stats.sources,
+        "counts":{"ways":stats.ways,"size and time limits":stats.limits}});
     let raw = serde_json::to_vec_pretty(&meta)?;
     fs::write(tmp.join("plan.json"), &raw)?;
     fs::write(tmp.join("complete"), format!("{:x}", Sha256::digest(&raw)))?;
