@@ -31,7 +31,12 @@ def verify(folder):
     expected.update(f"{name}.{parts:04}.parquet" for name in RESOLVED)
     if "admins.parquet" in files:
         expected.add("admins.parquet")
-    if files != expected or files != set(data["files"]) or any(folder.glob("*.tsv")):
+    legacy = any(
+        path.name == "admins.tsv"
+        or (path.name.count(".") > 1 and path.name.split(".")[0] in PART_TABLES + RESOLVED)
+        for path in folder.glob("*.tsv")
+    )
+    if files != expected or files != set(data["files"]) or legacy:
         raise SystemExit(
             "Build files differ from manifest.json. Run overture-valhalla build again."
         )

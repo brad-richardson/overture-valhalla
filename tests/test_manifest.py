@@ -184,3 +184,45 @@ def test_native_adapter_orders_shapes_by_explicit_keys(project, tmp_path):
     (out / "waynodes.0000.parquet").unlink()
     with pytest.raises(OSError, match="incomplete waynodes"):
         records.files(out, "waynodes")
+
+
+@pytest.mark.parametrize(
+    "filename",
+    [
+        "ways.2026.parquet",
+        "points.0.parquet",
+        "admins.parquet",
+        "way_map.parquet",
+        "ways.extra.parquet",
+    ],
+)
+def test_build_preserves_unmanaged_input_files(project, filename):
+    from overture_valhalla.loader import SchemaError
+
+    cfg, out = project(roads=[road("one", LINE, ENDS)])
+    out.mkdir()
+    (out / filename).write_bytes(b"source")
+    with pytest.raises(SchemaError, match="unmanaged"):
+        build(cfg, out)
+    assert list(out.iterdir()) == [out / filename]
+    assert (out / filename).read_bytes() == b"source"
+
+
+def test_rebuild_removes_only_managed_legacy_files(project):
+    from overture_valhalla.loader import SchemaError
+
+    cfg, out = project(roads=[road("one", LINE, ENDS)])
+    out.mkdir()
+    (out / "report.tsv").write_text("keep")
+    (out / "ways.0000.tsv").write_text("old")
+    legacy = {"format": 1, "files": {"ways.0000.tsv": hashlib.sha256(b"old").hexdigest()}}
+    (out / "manifest.json").write_text(json.dumps(legacy))
+    build(cfg, out)
+    assert (out / "report.tsv").read_text() == "keep"
+    assert not (out / "ways.0000.tsv").exists()
+    info = (out / "manifest.json").read_bytes()
+    (out / "ways.0000.parquet").write_bytes(b"changed")
+    with pytest.raises(SchemaError, match="modified"):
+        build(cfg, out)
+    assert (out / "manifest.json").read_bytes() == info
+    assert (out / "ways.0000.parquet").read_bytes() == b"changed"
