@@ -136,3 +136,34 @@ def test_wrong_way_count_stops_publication(native, project, tmp_path, monkeypatc
     with pytest.raises(loader.SchemaError, match="incompatible way IDs"):
         loader.convert_part(plan, 0, cache, worker="rust")
     assert not list(cache.iterdir())
+
+
+def test_shared_checkpoint_and_split_assembly(native, project, tmp_path, monkeypatch):
+    from test_objects import Client
+
+    from overture_valhalla.pipeline import Local, Store
+
+    cfg, out = project(mine=interchange())
+    monkeypatch.setattr(loader, "PART", 1)
+    local = Local(tmp_path / "plan", tmp_path / "cache")
+    plan_id, count = local.prepare(cfg)
+    store = Store(Client(), "test", "jobs")
+    assert store.publish(local.plan) == (plan_id, count)
+    control = tmp_path / "control"
+    local.assemble(plan_id, [local.convert(plan_id, i) for i in range(count)], control)
+    remote = [store.convert(plan_id, i, worker="rust") for i in range(count)]
+    # An independent scheduler can select a Python retry and keep the Rust results.
+    remote[0] = store.convert(plan_id, 0)
+    other = Local(local.plan, tmp_path / "independent")
+    assert other.convert(plan_id, 1, worker="rust") == remote[1]
+    assert other.convert(plan_id, 1) == remote[1]
+
+    # The resolver and writer run without the conversion wheel.
+    monkeypatch.setitem(sys.modules, "ov_worker", None)
+    store.materialize(store.resolve(plan_id, reversed(remote)), out)
+    expected, actual = [json.loads((f / "manifest.json").read_text()) for f in (control, out)]
+    assert actual["workers"] == [*expected["workers"], native.producer]
+    assert actual["coverage"] == expected["coverage"]
+    assert actual["files"].keys() == expected["files"].keys()
+    for name in actual["files"]:
+        assert parquet(out / name) == parquet(control / name), name
