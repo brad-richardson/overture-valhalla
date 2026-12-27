@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 
+import duckdb
 import pytest
 from conftest import parquet, road
 from test_build import ENDS, LINE, ban
@@ -121,3 +122,53 @@ def test_empty_road_selection_keeps_rail_diagnostic(project):
     assert parquet(out / "skipped.parquet") == [
         {"source": "mine", "reason": "rail segment", "segment_id": "train"}
     ]
+
+
+def test_hive_paths_cannot_override_internal_columns(project, tmp_path):
+    cfg, _ = project(mine=[road("original", LINE, ENDS)])
+    out = tmp_path / "source=wrong" / "first"
+    save = tmp_path / "release=2026-12-16.0" / "prepared"
+    scratch = tmp_path / "part=1" / "id=wrong"
+    expected = [("mine", 1)]
+    assert loader.build(cfg, out, save=save, scratch=scratch)["rows"] == expected
+    moved = tmp_path / "city=london" / "id=wrong" / "moved"
+    moved.parent.mkdir(parents=True)
+    save.rename(moved)
+    again = tmp_path / "segment_id=wrong" / "retry"
+    assert loader.resume(moved, again)["rows"] == expected
+    with duckdb.connect() as con:
+        for folder in (out, again):
+            assert con.execute(
+                "SELECT segment_id, source FROM read_parquet(?, hive_partitioning=false)",
+                [str(folder / "way_map.parquet")],
+            ).fetchall() == [("original", "mine")]
+
+
+def test_resume_does_not_replace_concurrent_output(project, tmp_path, monkeypatch):
+    cfg, out = project(mine=[road("original", LINE, ENDS)])
+    folder = tmp_path / "save"
+    loader.build(cfg, out, save=folder)
+    target = tmp_path / "retry"
+    finish = loader._finish
+
+    def competing_build(*args, **kwargs):
+        target.mkdir()
+        (target / "ways.0000.tsv").write_text("other")
+        return finish(*args, **kwargs)
+
+    monkeypatch.setattr(loader, "_finish", competing_build)
+    with pytest.raises(OSError):
+        loader.resume(folder, target)
+    assert (target / "ways.0000.tsv").read_text() == "other"
+    assert not (target / "manifest.json").exists()
+
+
+def test_checkpoint_reads_the_verified_directory_literally(project, tmp_path):
+    cfg, out = project(mine=[road("other", LINE, ENDS)])
+    loader.build(cfg, out, save=tmp_path / "save1")
+    cfg, out = project(mine=[road("verified", LINE, ENDS)])
+    folder = tmp_path / "save[1]"
+    loader.build(cfg, out, save=folder, scratch=tmp_path / "scratch[1]")
+    again = tmp_path / "retry"
+    loader.resume(folder, again)
+    assert parquet(again / "way_map.parquet")[0]["segment_id"] == "verified"

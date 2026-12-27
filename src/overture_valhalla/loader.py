@@ -20,6 +20,7 @@ import duckdb
 from . import admins, checkpoint, manifest, points, records, roundabouts
 from .graph import CLASSES, WGS84_A, WGS84_E2, Batch, Options, connect, flatten
 from .schema import REQUIRED, USED, columns, problem
+from .sql import literal, quote
 
 PART = 100_000  # segments flattened by one process at a time
 BATCH = 5_000
@@ -61,10 +62,6 @@ class Laps:
         self._last = now
 
 
-def _quote(value: str) -> str:
-    return "'" + str(value).replace("'", "''") + "'"
-
-
 def _relation(src: dict, base: Path) -> str:
     if ("path" in src) == ("query" in src):
         raise SchemaError(f"source {src.get('name')!r}: give exactly one of 'path' or 'query'")
@@ -72,8 +69,8 @@ def _relation(src: dict, base: Path) -> str:
         return f"({src['query']})"
     path = src["path"]
     if "://" not in path and not Path(path).is_absolute():
-        path = str(base / path)
-    return f"read_parquet({_quote(path)})"
+        path = str(Path(literal(base)) / path)
+    return f"read_parquet({quote(path)})"
 
 
 def _name(value: str) -> str:
@@ -147,7 +144,7 @@ CHECKS = {
     "row(s) with a subtype other than road, water or rail": "subtype NOT IN ('road', 'water', "
     "'rail')",
     "road(s) without a class from the schema": "subtype = 'road' AND "
-    f"coalesce(class, '') NOT IN ({', '.join(map(_quote, CLASSES))})",
+    f"coalesce(class, '') NOT IN ({', '.join(map(quote, CLASSES))})",
     "segment(s) without connectors": "subtype <> 'rail' AND coalesce(len(connectors), 0) = 0",
     "segment(s) with a connector that has no id, or no `at` between 0 and 1": "subtype <> 'rail' AND "
     "len(list_filter(connectors, lambda c: c.connector_id IS NULL OR c.connector_id = '' "
@@ -170,7 +167,7 @@ def _load_points(con, rank: int, src: dict, base: Path) -> list[str]:
                 SELECT class AS kind, ST_X(geometry) AS x, ST_Y(geometry) AS y,
                        {tags}::MAP(VARCHAR, VARCHAR) AS tags, {name}::VARCHAR AS name,
                        {key}::VARCHAR AS point_id
-                FROM {rel} WHERE class IN ({", ".join(map(_quote, points.CLASSES))})
+                FROM {rel} WHERE class IN ({", ".join(map(quote, points.CLASSES))})
                 AND ST_GeometryType(geometry)::VARCHAR = 'POINT'"""
         )
     except duckdb.Error as exc:
@@ -201,7 +198,7 @@ def _load_divisions(con, rank: int, src: dict, base: Path) -> list[str]:
             select = f"""division_id, subtype, country, {region}::VARCHAR AS region,
                          {name}::VARCHAR AS name, {name_en}::VARCHAR AS name_en,
                          {territorial}::BOOLEAN AS is_territorial, geometry"""
-            where = f"subtype IN ({', '.join(map(_quote, admins.LEVELS))})"
+            where = f"subtype IN ({', '.join(map(quote, admins.LEVELS))})"
         con.execute(f"CREATE TEMP TABLE src_{rank} AS SELECT {select} FROM {rel} WHERE {where}")
     except duckdb.Error as exc:
         return [f"{label}: cannot read source: {exc}"]
@@ -280,7 +277,7 @@ def _make_connectors(con, rank: int, label: str, earlier: list[int]) -> dict[str
             SELECT s.* REPLACE (c.connectors::{columns()["connectors"]} AS connectors)
             FROM src_{rank} s LEFT JOIN (
               SELECT id, list({{'connector_id': coalesce(f.connector_id,
-                                  {_quote(label)} || printf('@%.7f,%.7f', m.kx, m.ky)),
+                                  {quote(label)} || printf('@%.7f,%.7f', m.kx, m.ky)),
                                 'at': m.frac}} ORDER BY m.i) AS connectors
               FROM made_{rank} m LEFT JOIN (
                 SELECT kx, ky, arg_max(connector_id, rank) AS connector_id FROM found_{rank}
@@ -332,7 +329,7 @@ def _load_source(con, rank: int, src: dict, base: Path, earlier: list[int] = ())
         con.execute(
             f"CREATE TABLE src_{rank} AS SELECT {select}, {geometry} AS geometry, "
             f"{subtype} AS subtype, "
-            f"{_quote(label)} AS source, {rank} AS rank FROM {rel}"
+            f"{quote(label)} AS source, {rank} AS rank FROM {rel}"
         )
     except duckdb.Error as exc:
         return [f"{label}: a column does not match the Overture type: {exc}"]
@@ -477,7 +474,7 @@ def _export(con, work: Path, found: set[str]) -> int:
                      s.id IN (SELECT id FROM short_tons) AS short_tons, {_TILE} AS tile,
                      s.rowid // {PART} AS part
               FROM segments s LEFT JOIN placed USING (id))
-            TO {_quote(work / "segments.parquet")} (FORMAT parquet, COMPRESSION zstd, ROW_GROUP_SIZE 10000)"""
+            TO {quote(work / "segments.parquet")} (FORMAT parquet, COMPRESSION zstd, ROW_GROUP_SIZE 10000)"""
     )
     return parts
 
@@ -492,7 +489,7 @@ def _rows(path: Path, part: int) -> Iterator[dict]:
     with duckdb.connect(config={"threads": 1}) as con:
         con.execute("SET enable_progress_bar = false")
         cur = con.execute(
-            f"""SELECT * EXCLUDE (part) FROM read_parquet({_quote(path)}) WHERE part = {part}
+            f"""SELECT * EXCLUDE (part) FROM read_parquet({quote(literal(path))}, hive_partitioning=false) WHERE part = {part}
                 ORDER BY tile, rank, id"""
         )
         keys = [d[0] for d in cur.description]
@@ -526,12 +523,13 @@ def _ranks(sources: list[dict], kind: str) -> list[int]:
 
 
 @contextmanager
-def _staging(out: Path, scratch: Path | None):
+def _staging(out: Path, scratch: Path | None, *, fresh=False):
     """Keep results on the output filesystem and let DuckDB spill to separate local storage."""
     out.parent.mkdir(parents=True, exist_ok=True)
     if scratch is not None:
         scratch.mkdir(parents=True, exist_ok=True)
-    parent = out if out.is_dir() else out.parent
+    replacing = not fresh and out.is_dir()
+    parent = out if replacing else out.parent
     with (
         tempfile.TemporaryDirectory(prefix=".overture-", dir=parent) as stage,
         tempfile.TemporaryDirectory(prefix=".overture-", dir=scratch or parent) as tmp,
@@ -539,7 +537,11 @@ def _staging(out: Path, scratch: Path | None):
         result, work = Path(stage) / "result", Path(tmp)
         with duckdb.connect(work / "work.duckdb") as con:
             yield con, work, result
-        _publish(result, out)
+        if replacing:
+            _publish(result, out)
+        else:
+            # A concurrent writer may have populated this target since conversion began.
+            result.rename(out)
 
 
 def build(
@@ -581,9 +583,6 @@ def build(
 
 def _publish(staged: Path, out: Path):
     """Only replace a previous transform once conversion succeeds. Install its manifest last."""
-    if not out.exists():
-        staged.rename(out)
-        return
     (out / "manifest.json").unlink(missing_ok=True)
     for old in out.glob("*.tsv"):
         old.unlink()
@@ -705,13 +704,18 @@ def resume(folder: Path, out: Path, *, scratch: Path | None = None) -> dict:
         raise SchemaError(f"cannot resume {folder}: {exc}") from exc
     if scratch and any(scratch.resolve().is_relative_to(p.resolve()) for p in (folder, out)):
         raise SchemaError("choose scratch space outside the checkpoint and new output")
-    with _staging(out, scratch) as (con, _, staged):
+    with _staging(out, scratch, fresh=True) as (con, _, staged):
         staged.mkdir()
         if "admins.tsv" in plan["files"]:
             shutil.copyfile(folder / "admins.tsv", staged / "admins.tsv")
-        con.execute("CREATE TABLE rail AS FROM read_parquet(?)", [str(folder / "rail.parquet")])
+        con.execute(
+            "CREATE TABLE rail AS FROM read_parquet(?, hive_partitioning=false)",
+            [literal(folder / "rail.parquet")],
+        )
         nodes = dict(
-            con.execute("FROM read_parquet(?)", [str(folder / "nodes.parquet")]).fetchall()
+            con.execute(
+                "FROM read_parquet(?, hive_partitioning=false)", [literal(folder / "nodes.parquet")]
+            ).fetchall()
         )
         lap("load checkpoint")
         return _finish(
@@ -737,27 +741,28 @@ def _finish(con, work, out, parts, stats, origin, lap, nodes=None):
     counts |= connect(batches, lookup, out)
     lap("turn restrictions and signs")
 
+    # Internal files carry their own keys. Never infer columns from e.g. a part=1 folder.
     # Read the planned parts only. The resolver contributes one additional skip file.
     for name, n in (("way_map", parts), ("skipped", parts + 1)):
         paths = [out / f"{name}.{i:04}.parquet" for i in range(n)]
-        source = "FROM read_parquet(?)" if paths else f"FROM empty_{name}"
+        source = "FROM read_parquet(?, hive_partitioning=false)" if paths else f"FROM empty_{name}"
         if not paths:
             con.execute(f"CREATE TEMP TABLE empty_{name} ({records.SCHEMAS[name]})")
         query = source + (" ORDER BY way_id" if name == "way_map" else " UNION ALL FROM rail")
         con.execute(
-            f"""COPY ({query}) TO {_quote(out / f"{name}.parquet")}
+            f"""COPY ({query}) TO {quote(out / f"{name}.parquet")}
                 (FORMAT parquet, COMPRESSION zstd, ROW_GROUP_SIZE {records.GROUP},
                  KV_METADATA {{ov_build_id: '{build_id}'}})""",
-            [[str(path) for path in paths]] if paths else [],
+            [[literal(path) for path in paths]] if paths else [],
         )
         for path in paths:
             path.unlink()
     rows = con.execute(
-        f"""SELECT source, count(DISTINCT segment_id) FROM {_quote(out / "way_map.parquet")}
+        f"""SELECT source, count(DISTINCT segment_id) FROM read_parquet({quote(literal(out / "way_map.parquet"))}, hive_partitioning=false)
             GROUP BY ALL ORDER BY ALL"""
     ).fetchall()
     skipped = con.execute(
-        f"""SELECT reason, count(DISTINCT segment_id) FROM {_quote(out / "skipped.parquet")}
+        f"""SELECT reason, count(DISTINCT segment_id) FROM read_parquet({quote(literal(out / "skipped.parquet"))}, hive_partitioning=false)
             GROUP BY ALL ORDER BY 2 DESC, 1"""
     ).fetchall()
     lap("way map and report")

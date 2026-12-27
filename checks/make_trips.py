@@ -18,6 +18,7 @@ from release import HERE, built, regions
 
 from overture_valhalla.compare import BIT, Trip, travel
 from overture_valhalla.runtime import build_image, serve
+from overture_valhalla.sql import literal
 
 # mode: trips per city, shortest and longest straight line in km. regions.toml can say otherwise.
 WANTED = {
@@ -36,15 +37,16 @@ def km(a, b):
 def candidates(out: Path, mode: str, country: str | None) -> list[tuple[float, float]]:
     """The middle of every way this mode can use in both directions or one, in one country if given."""
     places = duckdb.execute(
-        f"""WITH w AS (SELECT * FROM read_csv('{out}/ways.*.tsv', delim='\t', quote='', escape='',
-                       all_varchar=true, header=true)),
+        f"""WITH w AS (SELECT * FROM read_csv(?, delim='\t', quote='', escape='',
+                       all_varchar=true, header=true, hive_partitioning=false)),
             n AS (SELECT *, sum((shape_index = '0')::INT) OVER (ORDER BY line) AS i FROM (
-                    SELECT *, row_number() OVER () AS line FROM read_csv('{out}/waynodes.*.tsv',
-                    delim='\t', quote='', escape='', all_varchar=true, header=true)))
+                    SELECT *, row_number() OVER () AS line FROM read_csv(?,
+                    delim='\t', quote='', escape='', all_varchar=true, header=true, hive_partitioning=false)))
             SELECT round(avg(lon::DOUBLE), 6), round(avg(lat::DOUBLE), 6) FROM n
             JOIN (SELECT *, row_number() OVER () AS i FROM w) USING (i)
             WHERE (modes_forward::INT | modes_backward::INT) & {BIT[mode]} > 0 AND ferry = '0'
-              AND road_class::INT > 0 GROUP BY i ORDER BY i"""
+              AND road_class::INT > 0 GROUP BY i ORDER BY i""",
+        [f"{literal(out)}/ways.*.tsv", f"{literal(out)}/waynodes.*.tsv"],
     ).fetchall()
     if not country:
         return places
@@ -53,11 +55,11 @@ def candidates(out: Path, mode: str, country: str | None) -> list[tuple[float, f
     con.execute("CREATE TABLE p AS SELECT unnest(?::DOUBLE[]) AS x, unnest(?::DOUBLE[]) AS y, "
                 "unnest(range(?)) AS i", [*map(list, zip(*places)), len(places)])  # fmt: skip
     return con.execute(
-        f"""SELECT x, y FROM p WHERE EXISTS (
-                SELECT 1 FROM '{out.parent / "division_areas.parquet"}' a WHERE a.country = ?
+        """SELECT x, y FROM p WHERE EXISTS (
+                SELECT 1 FROM read_parquet(?, hive_partitioning=false) a WHERE a.country = ?
                 AND subtype = 'country' AND class = 'land' AND ST_Contains(geometry, ST_Point(x, y)))
             ORDER BY i""",
-        [country],
+        [literal(out.parent / "division_areas.parquet"), country],
     ).fetchall()
 
 

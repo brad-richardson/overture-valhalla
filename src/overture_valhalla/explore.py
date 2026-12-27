@@ -21,10 +21,11 @@ from .rules import (
     TIMED_DESTINATION,
 )
 from .runtime import build_image, serve
+from .sql import literal
 
 # At low zoom show major roads first and tell the reader to zoom in for the rest.
 LIMIT = 2500
-READ = """read_csv(?, delim='\t', header=true, quote='', escape='', all_varchar=true)"""
+READ = """read_csv(?, delim='\t', header=true, quote='', escape='', all_varchar=true, hive_partitioning=false)"""
 
 
 class Network:
@@ -36,7 +37,7 @@ class Network:
         self.build_id = map_id(self.mapping)
 
         def files(name):
-            return sorted(str(f) for f in folder.glob(f"{name}.*.tsv"))
+            return sorted(literal(f) for f in folder.glob(f"{name}.*.tsv"))
 
         # Within each part, waynodes runs in the same order as ways. Each new way
         # starts at shape_index 0. Preserve input order even on a parallel scan.
@@ -53,8 +54,8 @@ class Network:
                          FROM {READ} WITH ORDINALITY)
                 SELECT lines.*, ways.*, m.segment_id, m.source, m.from_frac, m.to_frac
                 FROM ways JOIN lines ON i=ways.ordinality
-                JOIN read_parquet(?) m USING(way_id)""",
-            [files("waynodes"), files("ways"), str(self.mapping)],
+                JOIN read_parquet(?, hive_partitioning=false) m USING(way_id)""",
+            [files("waynodes"), files("ways"), literal(self.mapping)],
         )
         self.bounds = con.execute(
             "SELECT min(west), min(south), max(east), max(north) FROM roads"

@@ -8,8 +8,7 @@ You can already [fetch a country and draw a route on a map](../README.md#try-it)
 [add your own roads or closures](input.md) and [compare two releases](findings.md#release-check).
 The [attribution guide](licenses.md) covers sharing routes and tiles.
 
-The first four milestones have working examples. See the [next milestones](#next-milestones)
-for proposed work on data quality, compressed Parquet, recovery and scale.
+See [what works today](#what-works-today) for examples of the first four milestones.
 
 ## Next milestones
 
@@ -23,9 +22,9 @@ Available now are [download selection checks and deterministic point ties](input
 and a [record of rejected time rules](routing-evidence.md#find-the-original-segment-for-a-rejected-time)
 in the tile manifest.
 
-- Record which Overture release, area, source selections and options produced an extract. Detect
-  a changed area or an incomplete cache before reusing it. Keep local files and SQL inputs useful.
-- Make ties between infrastructure points deterministic. Report conflicting access values.
+- Verify the contents of cached layers against their original snapshot before reusing them.
+  Keep local files and SQL inputs useful.
+- Distinguish conflicting access values from identical duplicates in the point tie count.
   Test changes in row order, input file boundaries and worker count.
 - Track [routing evidence](routing-evidence.md) from the source through the converter and native
   writer to the route. Include the segment IDs behind time rules rejected by the writer.
@@ -44,7 +43,7 @@ skip report no longer pass through delimited text. The native writer still reads
   `way_map.parquet` and `skipped.parquet`.
 - Use the same table definitions for the writer adapter, comparison, explorer and trip generator.
   Keep any temporary text conversion local to the adapter for the pinned Valhalla version.
-- Sort the lookup map by way ID and measure how many row groups a route reads. Measure bulk
+- Measure how many row groups a route reads on local and remote storage. Measure bulk
   comparisons separately. Keep the private intermediate format free to change.
 
 Reordering files or rows should leave the same ways, shapes, access rules, turns, signs and

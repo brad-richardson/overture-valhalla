@@ -125,3 +125,17 @@ def test_route_defaults_to_the_local_map(monkeypatch, capsys):
     monkeypatch.setattr(cli, "route", check_map)
     monkeypatch.setattr("sys.argv", ["x", "route", "0", "0", "1", "1", "--json"])
     assert cli.main() == 0
+
+
+def test_lookup_ignores_partition_names_when_a_map_is_moved(project, tmp_path):
+    config, out = project(roads=[road("actual", LINE, ENDS)])
+    build(config, out)
+    moved = tmp_path / "a[1]" / "segment_id=wrong" / "source=wrong" / "way_map.parquet"
+    moved.parent.mkdir(parents=True)
+    (out / "way_map.parquet").rename(moved)
+
+    def call(action, body):
+        return {"osm_changeset": lookup.map_id(moved), "edges": [{"way_id": 1}]}
+
+    (segment,) = lookup.segments(call, moved, TRIP)
+    assert (segment["id"], segment["source"]) == ("actual", "roads")

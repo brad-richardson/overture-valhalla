@@ -5,6 +5,7 @@ import shutil
 from pathlib import Path
 
 from . import manifest
+from .sql import literal
 
 
 def save(folder: Path, con, prepared: Path, admin: Path, parts: int, stats: dict, origin: dict):
@@ -15,11 +16,11 @@ def save(folder: Path, con, prepared: Path, admin: Path, parts: int, stats: dict
     con.execute("COPY rail TO ? (FORMAT parquet, COMPRESSION zstd)", [str(folder / "rail.parquet")])
     # Preserve the actual numeric IDs, including any seed chosen after a collision.
     con.execute(
-        """COPY (WITH rules AS (SELECT unnest(prohibited_transitions) AS rule FROM read_parquet(?)),
+        """COPY (WITH rules AS (SELECT unnest(prohibited_transitions) AS rule FROM read_parquet(?, hive_partitioning=false)),
                       steps AS (SELECT unnest(rule.sequence).connector_id AS id FROM rules)
                  SELECT DISTINCT id, node_of(id) AS node FROM steps)
            TO ? (FORMAT parquet, COMPRESSION zstd)""",
-        [str(segments), str(folder / "nodes.parquet")],
+        [literal(segments), str(folder / "nodes.parquet")],
     )
     if admin.is_file():
         shutil.copyfile(admin, folder / admin.name)

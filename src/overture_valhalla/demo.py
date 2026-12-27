@@ -9,6 +9,7 @@ import duckdb
 from .loader import build
 from .lookup import _decode, route
 from .runtime import VERSION, build_image, serve
+from .sql import literal
 
 # Start and finish on the south and north roads, closer to the west end of each.
 START, END = (10.002, 1.0), (10.002, 1.01)
@@ -69,7 +70,8 @@ def generate(work: Path) -> dict:
     roads = _inputs(work)
     with duckdb.connect() as con:
         change = con.execute(
-            "SELECT id, access_restrictions FROM read_parquet(?)", [str(work / "closure.parquet")]
+            "SELECT id, access_restrictions FROM read_parquet(?, hive_partitioning=false)",
+            [literal(work / "closure.parquet")],
         ).fetchone()
     routes = {}
     for stage in ("before", "after"):

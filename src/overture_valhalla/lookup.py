@@ -16,6 +16,8 @@ from pathlib import Path
 
 import duckdb
 
+from .sql import literal
+
 Call = Callable[[str, dict], dict]
 
 
@@ -70,7 +72,7 @@ def map_id(way_map: Path) -> int:
     """Read only the file metadata. The map may be large and can be copied on its own."""
     try:
         rows = duckdb.execute(
-            "SELECT value FROM parquet_kv_metadata(?) WHERE key = 'ov_build_id'", [str(way_map)]
+            "SELECT value FROM parquet_kv_metadata(?) WHERE key = 'ov_build_id'", [literal(way_map)]
         ).fetchall()
         if len(rows) == 1:
             return int(rows[0][0])
@@ -168,9 +170,9 @@ def segments(call: Call, way_map: Path, route: dict, costing: str = "auto") -> l
     if not way_ids:
         return []
     rows = duckdb.execute(
-        "SELECT way_id, segment_id, source, from_frac, to_frac FROM read_parquet(?) "
+        "SELECT way_id, segment_id, source, from_frac, to_frac FROM read_parquet(?, hive_partitioning=false) "
         "WHERE list_contains(?::BIGINT[], way_id)",
-        [str(way_map), sorted(set(way_ids))],
+        [literal(way_map), sorted(set(way_ids))],
     ).fetchall()
     by_way = {r[0]: r[1:] for r in rows}
     if unknown := set(way_ids) - by_way.keys():
