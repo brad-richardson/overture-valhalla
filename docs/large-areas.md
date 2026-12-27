@@ -104,6 +104,19 @@ was 346 MiB for 12 parts and 361 MiB for 48 parts. This exercises the resolver i
 isolation. Dense junctions, long restrictions and real-world label distributions
 can cost more. Leave room for scratch files as described in the [runbook](runbook.md#plan-memory-and-disk).
 
+### Inputs to the resolver
+
+In a [Rust worker trial](#comparing-python-and-rust-workers) we staged just
+`pieces`, `branches` and `rules` for the resolver, plus the checkpoint's connector
+lookup. On Massachusetts those three tables accounted for 5.4 MiB of 441.5 MiB
+of worker Parquet output. All 12,924 restrictions and 10,499 signs matched full
+assembly by schema and rows, including duplicates. London also matched on all
+4,254 restrictions and 236 signs.
+
+This isolates resolution on local files. The [object store adapter](objects.md)
+still stages all worker tables. Map creation, diagnostics and the native writer
+need other inputs, so the ratio above applies only to resolution.
+
 ## Streaming native input
 
 The writer image now pipes rows to the native writer in table and part order. The
@@ -190,6 +203,30 @@ comparisons on other architectures and releases and try shipping a prebuilt work
 The prototype adds about 1,800 lines of Rust and an 18 MB Linux executable.
 Maintaining two sets of routing rules would add work every time the mapping changes.
 The Parquet handoff lets us test a replacement independently of the Valhalla build.
+
+## Source columns on ways
+
+In a separate variant of the [worker study](#comparing-python-and-rust-workers) we
+appended `segment_id`, `source`, `from_frac` and `to_frac` to each way and omitted
+the per-part map. Selecting those columns with `way_id` reproduced all 2,358,969
+mapping rows across both regions. Selecting the original way columns reproduced
+the way rows too. We checked counts and typed multiset differences in DuckDB.
+
+| Massachusetts, 19 parts | Separate map | Source columns on ways |
+|---|---:|---:|
+| Worker output for ways and mapping only | 62.34 MiB | 56.94 MiB |
+| Local lookup for the first trip | 8.7 ms | 9.3 ms |
+| Local lookup for all 400 trips | 81.5 ms | 104.5 ms |
+
+The sizes are before assembly. The separate lookup used a compacted 42.4 MiB
+map sorted by way ID. The other lookup selected the files containing the requested
+ID ranges, two for the first trip and all 19 for the batch. Times are medians of
+seven warm queries with two DuckDB threads. They exclude routing, build ID checks
+and network access. The test covers worker output and local queries only.
+
+The current build still requires [the matching map](input.md#keeping-tiles-and-segment-ids-together).
+A sorted export may remain useful for repeated or remote lookups even if source
+information moves into the way rows.
 
 ## Remote way map lookups
 

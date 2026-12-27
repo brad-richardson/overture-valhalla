@@ -4,7 +4,7 @@ Build routing tiles for an **unmodified** [Valhalla](https://github.com/valhalla
 [Overture Maps](https://overturemaps.org) data, or from your own data in the
 [Overture schema](https://docs.overturemaps.org/schema/). Valhalla is an open-source routing engine. It normally
 builds its road network from OpenStreetMap (OSM) files. Here there is no OSM file and no conversion to an OSM format,
-and every route can be traced back to the Overture segments it uses.
+and you can trace a route back to the source segments.
 
 This is a prototype that you run yourself. It comes without support or any promise about its results.
 
@@ -77,8 +77,9 @@ segments
   ...
 ```
 
-Points are longitude first, then latitude. The last part of the output is the Overture segment ids the route
-uses. `--map` also draws the route: open `route.html` in a browser. Add `--mode bicycle`, `pedestrian` or `truck`
+Points are longitude first, then latitude. The last part of the output lists Overture segment IDs
+[matched to the route shape](docs/routing-evidence.md#route-segment-attribution).
+Open `route.html` in a browser to see the map. Add `--mode bicycle`, `pedestrian` or `truck`
 for other routes. Any Valhalla client works on `http://127.0.0.1:8190`.
 
 Each build has its own numeric way IDs. `route` checks that the tiles and `way_map.parquet`
@@ -174,8 +175,9 @@ look at OSM again. We write those intermediate files and let Valhalla do everyth
 
 1. **Validate** (`loader.py`, `schema.py`). Schema errors stop the build before anything is written.
 2. **Flatten** (`graph.py`). Cut each segment at its connectors and wherever a rule starts or ends,
-   so each piece has uniform attributes. Runs in parallel, 100,000 segments at a time.
-3. **Write** (`docker/writer.cc`). Store the pieces using Valhalla's own structs, then run
+   then [join compatible pieces](docs/routing-evidence.md#way-boundaries) within each segment
+   while keeping junctions. Workers process up to 100,000 segments at a time.
+3. **Write** (`docker/writer.cc`). Store the ways using Valhalla's own structs, then run
    `valhalla_build_tiles` from the `constructedges` stage.
 4. **Look up** (`lookup.py`). Turn a route's way ids back into segment ids with `way_map.parquet`.
 
@@ -191,7 +193,7 @@ reports time expressions it cannot parse in its log and tile manifest. See [rout
 - [Findings](docs/findings.md): what we learned about the data and Valhalla
 - [Gaps](docs/gaps.md): what Overture data can't tell a router, and what this build does about each
 - [Release check](docs/findings.md#release-check): 2,000 fixed trips on the two newest Overture releases, each month
-- The [roadmap](docs/roadmap.md) covers comparing routes, trying a closure on the map and checking your own data.
+- The [roadmap](docs/roadmap.md) tracks route attribution, portable conversion and distributed builds.
 
 ## License
 

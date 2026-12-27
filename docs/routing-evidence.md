@@ -24,7 +24,52 @@ gap numbers. They describe particular releases and examples.
 | Stop signs and signals | [Turn tests](../tests/test_signs.py) and [measurements](findings.md#turns-at-stop-signs-and-signals) document which end of the approach contributes a sign through 3.9.3. The optional `SIGNS=1` pass changes turn attributes. | Hold the input fixed. Test a sign at the junction, at the far end, behind a crosswalk, and absent. Record stock behavior separately from the optional pass on each version. |
 | Time parsing | With 3.9.3, the writer received empty parser results for the London and São Paulo access rows below. These rules were omitted. A parser can also accept only part of a value. | Test valid wall-clock hours alongside unsupported or malformed values. Compare timed routes before and during the window with the same time zone database. |
 | Incomplete admin coverage | [The build findings](findings.md#what-valhalla-would-need-for-supported-external-data) describe fallback driving side with and without an admin database. | Exercise right- and left-driving areas, an uncovered point and a border. Check the same inputs after a version upgrade. |
-| External data interface | The writer compiles against Valhalla internals. Returning original segment IDs requires tracing the route shape and consulting a matching map. | Keep [version checks](runbook.md#valhalla-compatibility) and reject a mismatched build ID. Track API requests separately from data fidelity. |
+| External data interface | The writer compiles against Valhalla internals. The CLI traces the route shape and consults a matching map to recover original segment IDs. | Keep [version checks](runbook.md#valhalla-compatibility) and reject a mismatched build ID. Track API requests separately from data fidelity. |
+
+### Route segment attribution
+
+The CLI asks for a JSON route, then sends its shape to `trace_attributes` to recover
+numeric way IDs. Matching a shape to roads can introduce ambiguity. Valhalla 3.9.3
+can also return the original path in one [Protobuf response](https://github.com/valhalla/valhalla/blob/3.9.3/src/tyr/serializers.cc#L185-L238).
+This was a local experiment with the [Rust worker](large-areas.md#comparing-python-and-rust-workers).
+The CLI still uses JSON.
+
+On the London 2026-12-16.0 build we tested the [400 fixed trips](../checks/trips/london.csv)
+against the same running service. For each trip we sent a binary `/route` request
+with `format=pbf` and selected both `trip` and `directions` in `pbf_field_selector`.
+We took [way IDs from the trip edges](https://github.com/valhalla/valhalla/blob/3.9.3/proto/descriptors/trip.proto#L195)
+and separately from retracing the same leg's shape. Both paths checked `osm_changeset`
+against the map's build ID. We compared the resulting sequences of source segment IDs
+after collapsing consecutive repeats.
+
+All 400 shapes matched the JSON routes. Segment sequences agreed on 359 trips.
+On 35 the differences were confined to the ends, including an extra final segment
+from tracing on `london-auto-6`. Six had an interior difference, including
+`london-bicycle-47`. A repeated comparison gave the same differences. These counts
+describe agreement between methods. To judge a discrepancy, inspect the directed
+edges, how much of each was traversed and where the endpoints snapped.
+
+### Way boundaries
+
+One source segment can produce several ways, and one way can span several graph
+edges. The [converter](../src/overture_valhalla/graph.py) joins adjacent pieces with
+the same effective attributes where turn rules and signs allow it. A connector
+inside the way remains a junction. The fractions in the way map describe that
+way's extent on the original segment. A trip can traverse only part of it.
+
+We varied the joining rule in the [worker study](large-areas.md#comparing-python-and-rust-workers)
+and rebuilt tiles on Valhalla 3.9.3 using the same prepared inputs.
+
+| Worker behavior | London ways | Massachusetts ways | Changed shapes across 800 trips |
+|---|---:|---:|---:|
+| Join compatible pieces | 322,926 | 2,036,043 | Reference |
+| Split at junctions and road controls that create graph nodes | 579,335 | 3,809,295 | 0 |
+| Start a new way at every cut, including redundant rule boundaries | 584,197 | 3,822,493 | 9 |
+
+The junction variant also matched travel times, distances and traced segment sequences.
+Keeping every cut changed six London shapes and three in Massachusetts. On
+`london-auto-109` the time went from 1,719.866 to 1,325.151 seconds with the same
+snapped endpoints. The cause of that path change remains open.
 
 ### Native tile replay
 
