@@ -69,6 +69,13 @@ def main() -> int:
     again.add_argument("checkpoint", type=Path)
     again.add_argument("--out", type=Path, required=True, help="new output directory")
     again.add_argument("--parts", type=Path, help="reuse verified parts and save missing ones here")
+    for command in (b, again):
+        command.add_argument(
+            "--no-way-map",
+            dest="export_map",
+            action="store_false",
+            help="keep segment attribution on ways only and skip the sorted Parquet export",
+        )
     for command in (b, again, prepare):
         command.add_argument("--scratch", type=Path, help="parent directory for DuckDB work files")
     c = sub.add_parser("compare", help="compare trips on two build configurations")
@@ -101,7 +108,9 @@ def main() -> int:
         const=None,
         help="route without looking up segment IDs",
     )
-    attribution.add_argument("--way-map", help="local Parquet path or HTTP(S) URL for this build")
+    attribution.add_argument(
+        "--way-map", help="build folder, manifest.json, local Parquet path or HTTP(S) URL"
+    )
     r.set_defaults(way_map=Path("build/way_map.parquet"))
     r.add_argument("--json", action="store_true", help="print the full response")
     r.add_argument("--map", type=Path, metavar="FILE.html", help="also draw the route on a map")
@@ -153,9 +162,21 @@ def _build(args) -> int:
             print(f"part: {args.parts / f'{args.index:04}'}")
             return 0
         if args.cmd == "resume":
-            result = resume(args.checkpoint, args.out, scratch=args.scratch, cache=args.parts)
+            result = resume(
+                args.checkpoint,
+                args.out,
+                scratch=args.scratch,
+                cache=args.parts,
+                export_map=args.export_map,
+            )
         else:
-            result = build(args.config, args.out, save=args.checkpoint, scratch=args.scratch)
+            result = build(
+                args.config,
+                args.out,
+                save=args.checkpoint,
+                scratch=args.scratch,
+                export_map=args.export_map,
+            )
     except tomllib.TOMLDecodeError as exc:
         raise SchemaError(f"{args.config}: {exc}") from exc
     print(f"manifest: {args.out / 'manifest.json'}")

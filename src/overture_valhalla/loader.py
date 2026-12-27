@@ -26,7 +26,7 @@ from .sql import literal, quote
 
 PART = 100_000  # segments flattened by one process at a time
 BATCH = 5_000
-MAX_WAY_ID = 2**32  # Valhalla keeps way ids in 32 bits in places
+MAX_WAY_ID = records.MAX_WAY_ID  # Valhalla keeps way ids in 32 bits in places
 # Node ids: a connector's is a hash of its id, from 1 to CONNECTOR_NODES. Vertices that become nodes
 # count up from above that, 2**40 for each part. Both stay below 2**63, leaving Valhalla room above.
 CONNECTOR_NODES = 2**62
@@ -568,6 +568,7 @@ def build(
     save: Path | None = None,
     scratch: Path | None = None,
     prepare_only: bool = False,
+    export_map: bool = True,
 ) -> dict:
     """Validate sources and write tile builder input to `out`. Returns a summary."""
     config = tomllib.loads(config_path.read_text())
@@ -615,6 +616,7 @@ def build(
             staged,
             con,
             staged if prepare_only else save,
+            export_map,
         )
 
 
@@ -625,7 +627,7 @@ def _publish(staged: Path, out: Path):
     if previous.exists():
         try:
             data = json.loads(previous.read_text())
-            if data["format"] not in (1, 2) or not isinstance(data["files"], dict):
+            if data["format"] not in (1, 2, records.FORMAT) or not isinstance(data["files"], dict):
                 raise ValueError
             owned = data["files"]
         except (ValueError, KeyError, TypeError) as exc:
@@ -670,6 +672,7 @@ def _build(
     out: Path,
     con,
     save: Path | None,
+    export_map: bool,
 ) -> dict:
     base = config_path.parent
     lap = Laps()
@@ -781,7 +784,7 @@ def _build(
             return {"parts": parts, "seconds": lap.seconds}
     for table in ("segments", "placed", "points", "referenced", "roundabouts", "short_tons"):
         con.execute(f"DROP TABLE {table}")
-    return _finish(con, save or work, out, plan, lap)
+    return _finish(con, save or work, out, plan, lap, export_map=export_map)
 
 
 def _convert(folder, plan, cache, part):
@@ -827,7 +830,12 @@ def convert_part(folder: Path, part: int, cache: Path):
 
 
 def resume(
-    folder: Path, out: Path, *, scratch: Path | None = None, cache: Path | None = None
+    folder: Path,
+    out: Path,
+    *,
+    scratch: Path | None = None,
+    cache: Path | None = None,
+    export_map: bool = True,
 ) -> dict:
     """Resume locally or assemble verified results from independent workers."""
     lap = Laps()
@@ -861,7 +869,7 @@ def resume(
                 [literal(folder / "nodes.parquet")],
             )
             lap("load checkpoint")
-            return _finish(con, folder, staged, plan, lap, cache=cache)
+            return _finish(con, folder, staged, plan, lap, cache=cache, export_map=export_map)
     except (ValueError, KeyError, TypeError, FileNotFoundError) as exc:
         raise SchemaError(f"cannot resume {folder}: {exc}") from exc
 
@@ -874,11 +882,12 @@ def _run(job, pending):
         return list(pool.map(job, pending))
 
 
-def _finish(con, work, out, plan, lap, *, cache=None):
+def _finish(con, work, out, plan, lap, *, export_map, cache=None):
     # The tile header is uint64. Keep the ID exactly representable in JSON clients.
     build_id = (1 << 52) | secrets.randbits(52)
     parts, stats, origin = plan["parts"], plan["stats"], plan["origin"]
     verified = {}
+    workers = []
     if cache:
         # Reject a mixed or damaged cache before adding new results. Completion order
         # must not affect the order of signs or pieces in a multi-way restriction.
@@ -894,7 +903,9 @@ def _finish(con, work, out, plan, lap, *, cache=None):
             ready[i] = checkpoint.read_part(cache / f"{i:04}", plan, i, out)
         batches = []
         for i in range(parts):
-            batch, files = ready.pop(i)
+            batch, files, producer = ready.pop(i)
+            if producer not in workers:
+                workers.append(producer)
             batches.append(batch)
             verified.update(files)
     else:
@@ -906,6 +917,8 @@ def _finish(con, work, out, plan, lap, *, cache=None):
             options=Options(**origin["options"]),
         )
         batches = _run(job, range(parts))
+        if parts:
+            workers.append(manifest.producer(origin))
     counts = {k: sum(b.counts[k] for b in batches) for k in batches[0].counts} if batches else {}
     # After source replacement each segment belongs to exactly one batch.
     totals = Counter()
@@ -922,20 +935,27 @@ def _finish(con, work, out, plan, lap, *, cache=None):
     # Workers emit increasing way IDs in disjoint ranges. Stream their files in
     # numeric part order, even if a source setup disabled insertion order.
     con.execute("SET preserve_insertion_order = true")
-    for name, n in (("way_map", parts), ("skipped", parts + 1)):
-        paths = [out / f"{name}.{i:04}.parquet" for i in range(n)]
-        source = "FROM read_parquet(?, hive_partitioning=false)" if paths else f"FROM empty_{name}"
-        if not paths:
-            con.execute(f"CREATE TEMP TABLE empty_{name} ({records.SCHEMAS[name]})")
-        query = source + (" UNION ALL FROM rail" if name == "skipped" else "")
+
+    def report(name, query, paths):
         con.execute(
             f"""COPY ({query}) TO {quote(out / f"{name}.parquet")}
                 (FORMAT parquet, COMPRESSION zstd, ROW_GROUP_SIZE {records.GROUP},
                  KV_METADATA {{ov_build_id: '{build_id}'}})""",
             [[literal(path) for path in paths]] if paths else [],
         )
-        for path in paths:
-            path.unlink()
+
+    source = "FROM read_parquet(?, hive_partitioning=false)"
+    if export_map:
+        ways = [out / f"ways.{i:04}.parquet" for i in range(parts)]
+        if ways:
+            report("way_map", f"SELECT {records.MAPPING} {source}", ways)
+        else:
+            con.execute(f"CREATE TEMP TABLE empty_way_map ({records.SCHEMAS['way_map']})")
+            report("way_map", "FROM empty_way_map", [])
+    paths = [out / f"skipped.{i:04}.parquet" for i in range(parts + 1)]
+    report("skipped", source + " UNION ALL FROM rail", paths)
+    for path in paths:
+        path.unlink()
     skipped = con.execute(
         f"""SELECT reason, count(DISTINCT segment_id) FROM read_parquet({quote(literal(out / "skipped.parquet"))}, hive_partitioning=false)
             GROUP BY ALL ORDER BY 2 DESC, 1"""
@@ -947,6 +967,6 @@ def _finish(con, work, out, plan, lap, *, cache=None):
         "skipped_by_reason": dict(skipped),
         "counts": stats,
     }
-    manifest.write(out, build_id, origin, coverage, verified)
+    manifest.write(out, build_id, origin, coverage, verified, workers)
     lap("build manifest")
     return {"rows": rows, "skipped": skipped, **stats, "seconds": lap.seconds}

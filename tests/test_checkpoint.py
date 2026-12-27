@@ -396,3 +396,44 @@ def test_resolver_preserves_rule_order_and_duplicates_across_parts(project, tmp_
     assert row["forward"] == "West;North;East"
     for name in ("pieces", "branches", "rules", "labels"):
         assert not list(out.glob(f"{name}.*"))
+
+
+def test_part_versions_and_optional_export(project, tmp_path, monkeypatch):
+    cfg, out = project(mine=[road("street", LINE, ENDS)])
+    plan, cache = tmp_path / "plan", tmp_path / "cache"
+    loader.build(cfg, plan, prepare_only=True)
+    loader.convert_part(plan, 0, cache)
+    part = cache / "0000"
+    receipt = json.loads((part / "plan.json").read_text())
+    prepared = json.loads((plan / "plan.json").read_text())
+    assert receipt["format"] == prepared["format"] == 3
+    assert receipt["routing_rules"] == prepared["routing_rules"] == 1
+    assert receipt["producer"] == {
+        "name": "python",
+        "version": prepared["origin"]["python_source_sha256"],
+    }
+    assert "way_map.0000.parquet" not in receipt["files"]
+    for key, invalid in (("format", 2), ("routing_rules", 0), ("producer", {"name": "unknown"})):
+        loader.checkpoint._seal(part, {**receipt, key: invalid})
+        with pytest.raises(loader.SchemaError, match="incompatible|producer"):
+            loader.resume(plan, out, cache=cache)
+        assert not out.exists()
+    producer = {"name": "another", "version": "1.2.3"}
+    loader.checkpoint._seal(part, {**receipt, "producer": producer})
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["ov", "resume", str(plan), "--out", str(out), "--parts", str(cache), "--no-way-map"],
+    )
+    assert cli.main() == 0
+    data = json.loads((out / "manifest.json").read_text())
+    assert data["workers"] == [producer]
+    assert data["format"] == 3 and data["routing_rules"] == 1
+    assert "way_map.parquet" not in data["files"] and not (out / "way_map.parquet").exists()
+    (way,) = parquet(out / "ways.0000.parquet")
+    assert (way["segment_id"], way["source"], way["from_frac"], way["to_frac"]) == (
+        "street",
+        "mine",
+        0,
+        1,
+    )

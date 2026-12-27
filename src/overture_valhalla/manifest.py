@@ -6,6 +6,7 @@ import platform
 from importlib.metadata import version
 from pathlib import Path
 
+from . import records
 from .graph import Options
 
 
@@ -46,10 +47,16 @@ def provenance(config: Path, sources: list[dict], options: Options) -> dict:
     }
 
 
-def write(out: Path, build_id: int, origin: dict, coverage: dict, verified: dict):
+def producer(origin: dict) -> dict:
+    return {"name": "python", "version": origin["python_source_sha256"]}
+
+
+def write(out: Path, build_id: int, origin: dict, coverage: dict, verified: dict, workers: list):
     outputs = sorted(out.glob("*.parquet"))
     data = {
-        "format": 2,
+        "format": records.FORMAT,
+        "routing_rules": records.ROUTING_RULES,
+        "workers": workers,
         "build_id": build_id,
         **origin,
         "coverage": coverage,
