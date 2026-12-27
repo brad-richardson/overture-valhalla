@@ -1,17 +1,23 @@
 """Compare single-host and independent conversion of the same public Overture checkpoint."""
 
+import hashlib
 import json
+import os
 import shutil
 import sys
 import tempfile
 import time
+import uuid
+from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
+from threading import Event, Thread
 
 import duckdb
 import release
 
-from overture_valhalla import checkpoint, loader, manifest
+from overture_valhalla import checkpoint, compare, loader, manifest, runtime
+from overture_valhalla.pipeline import Local
 from overture_valhalla.releases import pick
 from overture_valhalla.sql import literal
 
@@ -49,16 +55,99 @@ def credit(folder):
     shutil.copyfile(release.HERE.parent / "docs/licenses.md", folder / "licenses.md")
 
 
+@contextmanager
+def peak_disk(folder):
+    """Sample apparent bytes in a changing scratch directory, including hidden staging."""
+    done = Event()
+    result = {"peak": 0}
+
+    def sample():
+        while True:
+            try:
+                result["peak"] = max(result["peak"], size(folder))
+            except FileNotFoundError:
+                pass  # A temporary file disappeared during the walk.
+            if done.wait(0.25):
+                return
+
+    thread = Thread(target=sample)
+    thread.start()
+    try:
+        yield result
+    finally:
+        done.set()
+        thread.join()
+
+
+def native(out, area):
+    """Keep tiles private to the job. Transfer only per-trip fingerprints."""
+    runtime.build_image()
+    trips = compare.read_trips(release.HERE / "trips" / f"{area}.csv")
+    with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+        tiles = Path(tmp)
+        # Read the writer container's peak before Docker removes its cgroup.
+        make = [
+            "--user", f"{os.getuid()}:{os.getgid()}", "-e", "HOME=/tiles",
+            "-e", "TIMEZONES=0", "-e", f"EXPECTED_VALHALLA_VERSION={runtime.VERSION}",
+            "-v", f"{out.resolve()}:/load:ro", "--entrypoint", "bash", runtime.BUILDER,
+            "-ec", "build_tiles.sh; cat /sys/fs/cgroup/memory.peak > /tiles/peak",
+        ]  # fmt: skip
+        start = time.monotonic()
+        with (
+            peak_disk(tiles) as disk,
+            runtime._service(f"ov-bench-{uuid.uuid4().hex}", make, tiles) as call,
+        ):
+            seconds = time.monotonic() - start
+            made = compare.travel(call, out, trips)
+        if not any(made.values()):
+            raise ValueError("No trips routed")
+        report = json.loads((tiles / "graph/manifest.json").read_text())["tiles"]
+        return {
+            "version": runtime.VERSION,
+            "seconds": seconds,
+            "memory": int((tiles / "peak").read_text()),
+            "disk": max(disk["peak"], size(tiles)),
+            "tiles": size(tiles / "graph"),
+            "rejected": sorted(
+                report["rejected_times"], key=lambda row: json.dumps(row, sort_keys=True)
+            ),
+            "trips": {
+                key: hashlib.sha256(json.dumps(trip).encode()).hexdigest() if trip else None
+                for key, trip in made.items()
+            },
+        }
+
+
+def compare_routes(before, after):
+    for key in ("version", "rejected"):
+        if before[key] != after[key]:
+            raise ValueError(f"Different native {key}")
+    a, b = before["trips"], after["trips"]
+    changed = sorted(k for k in a.keys() | b.keys() if k not in a or k not in b or a[k] != b[k])
+    if changed:
+        raise ValueError(f"{len(changed)} changed trips, including {changed[:5]}")
+
+
 def prepare(config, version, area):
     start = time.monotonic()
-    n = loader.build(config, PLAN, prepare_only=True)["parts"]
+    with peak_disk(ROOT) as disk:
+        n = loader.build(config, PLAN, prepare_only=True)["parts"]
     prepared = time.monotonic()
-    control = ROOT / "control"
-    loader.resume(PLAN, control)
-    local = time.monotonic() - prepared
-    expected = fingerprint(control)
     if n < WORKERS:
         raise ValueError(f"{area} has only {n} parts, reduce the benchmark worker count")
+    control = ROOT / "control"
+    # Compare the outgoing implementation on the exact same checkpoint before retiring it.
+    loader.resume(PLAN, control)
+    python_seconds = time.monotonic() - prepared
+    expected = fingerprint(control)
+    routed = native(control, area)
+    start_local = time.monotonic()
+    local_out = ROOT / "local"
+    loader.resume(PLAN, local_out, worker="rust")
+    local = time.monotonic() - start_local
+    if fingerprint(local_out) != expected:
+        raise ValueError("Local Rust conversion changed tables or coverage")
+    sizes = [(PLAN / checkpoint.shard(i)).stat().st_size for i in range(n)]
     for i in range(WORKERS):
         inputs = ROOT / f"input-{i}"
         inputs.mkdir()
@@ -75,24 +164,44 @@ def prepare(config, version, area):
         "cores": loader.cores(),
         "parts": n,
         "prepare": prepared - start,
+        "prep_peak": disk["peak"],
+        "python": python_seconds,
         "local": local,
+        "sizes": sizes,
         "input_bytes": sum(size(ROOT / f"input-{i}") for i in range(WORKERS)),
         "expected": expected,
+        "native": routed,
         "start": time.time(),
     }
     (PLAN / "reference.json").write_text(json.dumps(reference))
 
 
+def convert(job, plan_id, index):
+    start = time.monotonic()
+    receipt = job.convert(plan_id, index, worker="rust")
+    return {"receipt": receipt, "seconds": time.monotonic() - start}
+
+
 def worker(i):
     source = ROOT / f"input-{i}"
     start = time.monotonic()
-    n = checkpoint.read(source)["parts"]
-    # Give each host the same local parallelism as the control. Workers only see their
-    # assigned input files, and return independent, verified results for each index.
-    parts = range(i, n, WORKERS)
-    loader._run(partial(loader.convert_part, source, cache=RESULTS), parts)
+    plan = checkpoint.read(source)
+    parts = range(i, plan["parts"], WORKERS)
+    task = partial(convert, Local(source, RESULTS), plan["digest"])
+    results = loader._run(task, parts)
     seconds = time.monotonic() - start
-    (RESULTS / f"time-{i}.json").write_text(json.dumps(seconds))
+    retry = task(i)
+    if retry["receipt"] != results[0]["receipt"]:
+        raise ValueError("Retry changed a completed receipt")
+    (RESULTS / f"time-{i}.json").write_text(
+        json.dumps(
+            {
+                "seconds": seconds,
+                "results": results,
+                "retry": retry["seconds"],
+            }
+        )
+    )
     credit(RESULTS)
     (RESULTS / "licenses.md").rename(RESULTS / f"licenses-{i}.md")
     print(f"Worker {i} converted {len(parts)} parts on {loader.cores()} CPUs in {seconds:.2f} s")
@@ -100,10 +209,12 @@ def worker(i):
 
 def assemble():
     reference = json.loads((PLAN / "reference.json").read_text())
-    durations = [json.loads((RESULTS / f"time-{i}.json").read_text()) for i in range(WORKERS)]
-    out = ROOT / "assembled"
+    jobs = [json.loads((RESULTS / f"time-{i}.json").read_text()) for i in range(WORKERS)]
+    parts = [row for job in jobs for row in job["results"]]
+    receipts = [tuple(row["receipt"]) for row in parts]
     start = time.monotonic()
-    loader.resume(PLAN, out, cache=RESULTS)
+    out = ROOT / "assembled"
+    Local(PLAN, RESULTS).assemble(checkpoint.read(PLAN)["digest"], receipts, out)
     assembly = time.monotonic() - start
     elapsed = time.time() - reference["start"]
     actual = fingerprint(out)
@@ -115,22 +226,36 @@ def assemble():
             if expected.get(k) != actual["tables"].get(k)
         ]
         raise ValueError(f"Different coverage or table contents. Changed tables {changed}")
-    print(f"""## {reference["area"].title()} conversion on Overture {reference["release"]}
+    before = reference["native"]
+    after = native(out, reference["area"])
+    compare_routes(before, after)
+    trips = after["trips"]
+    prep = reference["prepare"]
+    sizes = reference["sizes"]
+    costs = [r["seconds"] for r in parts]
+    durations = ", ".join(f"{job['seconds']:.2f}" for job in jobs)
+    retries = ", ".join(f"{job['retry']:.3f}" for job in jobs)
+    print(f"""## {reference["area"].title()} on Overture {reference["release"]}, Valhalla {after["version"]}
 
-All {len(actual["tables"])} tables and coverage counts matched across {reference["parts"]} parts.
-The control used {reference["cores"]} CPUs for {actual["coverage"]["counts"]["ways"]:,} ways.
-Each run started from the same checkpoint. Fetching inputs, verifying equivalence and native tile construction are outside the comparison.
+All {len(actual["tables"])} tables and coverage counts matched across {reference["parts"]} parts and {actual["coverage"]["counts"]["ways"]:,} ways.
+All {len(trips)} trip results matched ({sum(bool(v) for v in trips.values())} routed), including time, distance, geometry and segment IDs. The same {len(after["rejected"])} time rules were rejected.
 
-| Measurement | Seconds |
-|---|---:|
-| Shared preparation | {reference["prepare"]:.2f} |
-| One runner from checkpoint | {reference["local"]:.2f} |
-| Slowest independent worker | {max(durations):.2f} |
-| Final assembly | {assembly:.2f} |
-| Distributed elapsed including runner setup, transfers and queueing | {elapsed:.2f} |
+| Stage | One host | Three conversion jobs |
+|---|---:|---:|
+| Shared preparation ({reference["cores"]} CPUs) | {prep:.2f} s | {prep:.2f} s |
+| Checkpoint through assembly | {reference["python"]:.2f} s (Python) | {elapsed:.2f} s (Rust) |
+| Native build and service startup | {before["seconds"]:.2f} s | {after["seconds"]:.2f} s |
+| Total to ready service | {prep + reference["python"] + before["seconds"]:.2f} s | {prep + elapsed + after["seconds"]:.2f} s |
+| Writer cgroup peak memory | {before["memory"] / 1e6:.1f} MB | {after["memory"] / 1e6:.1f} MB |
+| Sampled tile directory peak | {before["disk"] / 1e6:.1f} MB | {after["disk"] / 1e6:.1f} MB |
+| Final graph | {before["tiles"] / 1e6:.1f} MB | {after["tiles"] / 1e6:.1f} MB |
 
-Workers took {", ".join(f"{t:.2f}" for t in durations)} seconds.
-Worker input bundles totaled {reference["input_bytes"] / 1e6:.2f} MB and results {size(RESULTS) / 1e6:.2f} MB before artifact transport.
+Local Rust from checkpoint took {reference["local"]:.2f} s. Preparation directory peak sampled at {reference["prep_peak"] / 1e6:.1f} MB.
+Parts ranged from {min(sizes) / 1e6:.2f} to {max(sizes) / 1e6:.2f} MB and {min(costs):.2f} to {max(costs):.2f} s.
+Conversion jobs took {durations} s. Verified local retries took {retries} s.
+Final assembly took {assembly:.2f} s. Worker inputs totaled {reference["input_bytes"] / 1e6:.2f} MB and results {size(RESULTS) / 1e6:.2f} MB before transport.
+
+Distributed elapsed includes setup, transfers, retries and queueing. Excludes source download, validation, image builds and routing requests. Time zones disabled.
 
 © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), [Overture Maps Foundation](https://overturemaps.org).""")
 
