@@ -4,10 +4,9 @@ Build a routing graph on one machine, trace a trip back to its source roads and 
 what changed between two builds. Larger jobs should be able to run the same conversion
 on an existing cluster. Local builds need neither Spark nor a cloud account.
 
-**Next, reduce transfers during assembly.** The [Python stages](objects.md#use-the-same-stages-locally-and-on-workers)
-now work on shared files and object storage. Let the turn and sign resolver
-[read only the tables it needs](large-areas.md#inputs-to-the-resolver) and send verified
-road parts directly to the tile writer.
+**Next, measure a larger build from source to routable tiles.** Compare one host
+with an existing cluster. Include preparation, retries, data transfers and native
+tile construction so we can see where distributing conversion pays off.
 
 ## Milestone progress
 
@@ -16,7 +15,7 @@ road parts directly to the tile writer.
 | 1 | [Route attribution](#1-verify-route-attribution) | Complete · [comparison and results](routing-evidence.md#route-segment-attribution) | Keep the diagnostic opt-in |
 | 2 | [Parquet and provenance](#2-keep-source-information-with-each-way) | Complete · [worker contract](worker.md) | Keep the sorted map optional |
 | 3 | [Portable conversion](#3-package-one-conversion-worker) | Trial complete · [Linux wheel results](large-areas.md#packaged-worker-trial) | Keep Python as the supported converter |
-| 4 | [Distributed assembly](#4-move-only-the-tables-each-stage-needs) | Shared Python stages and a PySpark example work | Separate resolver inputs from road geometry |
+| 4 | [Distributed assembly](#4-move-only-the-tables-each-stage-needs) | Complete · [storage trial](storage-trial.md) | Split assembly when the writer runs elsewhere |
 | 5 | [Larger builds](#5-measure-the-whole-build) | Regional benchmarks on one host and separate runners | Measure an existing cluster against one host, including transfers |
 
 Checked items below are completed work, including experiments. See [what works today](#what-works-today)
@@ -77,10 +76,10 @@ and native tile construction each run on a single host.
 - [x] Give local and distributed callers the [same Python operations](objects.md#use-the-same-stages-locally-and-on-workers)
   for preparing a plan, converting a part and assembling verified results. Let the scheduler
   handle retries. Check receipts before fetching worker tables and stage each file once.
-- [ ] Let the resolver read only the required tables and let the native writer fetch
+- [x] Let the resolver read only the required tables and let the [writer host](objects.md#use-a-separate-writer-host) fetch
   verified road parts directly. Check coverage, diagnostics and routes against a local
-  build, including a [retried part at a tile boundary](../tests/test_boundaries.py).
-- [ ] Measure bytes transferred, duplicate uploads, retry costs and cleanup on a live store.
+  build, including a [retried part at a tile boundary](../tests/test_resolution.py).
+- [x] Measure bytes transferred, duplicate uploads, retry costs and cleanup on a [live store](storage-trial.md).
 
 ### 5. Measure the whole build
 

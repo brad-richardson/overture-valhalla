@@ -113,9 +113,10 @@ of worker Parquet output. All 12,924 restrictions and 10,499 signs matched full
 assembly by schema and rows, including duplicates. London also matched on all
 4,254 restrictions and 236 signs.
 
-This isolates resolution on local files. The [object store adapter](objects.md)
-still stages all worker tables. Map creation, diagnostics and the native writer
-need other inputs, so the ratio above applies only to resolution.
+This isolates resolution on local files. The [object store adapter](objects.md#use-a-separate-writer-host)
+can now split these downloads between the resolver and the writer host. Map creation,
+diagnostics and the native writer need other inputs. See the [storage trial](storage-trial.md)
+for transfers across both stages.
 
 ## Streaming native input
 

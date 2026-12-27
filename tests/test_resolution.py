@@ -2,10 +2,11 @@
 
 import hashlib
 import json
+import shutil
 
 import pytest
-from conftest import parquet, road
-from test_boundaries import interchange
+from conftest import deny, parquet, road
+from test_boundaries import check_routes, interchange
 from test_objects import Client
 
 from overture_valhalla import loader
@@ -51,6 +52,7 @@ def test_resolution_fetches_disjoint_tables_and_matches_local(project, tmp_path,
         "restrictions.0004.parquet",
         "skipped.0004.parquet",
     }
+    assert store.resolve(plan_id, reversed(receipts)) == ref
     # A new client and only the resolution ID are enough on the writer host.
     fetched.clear()
     writer = Store(client, "test", "jobs")
@@ -116,3 +118,37 @@ def test_resolution_checks_objects_at_both_ends(project, tmp_path):
     with pytest.raises(ValueError, match="resolution inventory"):
         store.materialize(wrong, out)
     assert not out.exists()
+
+
+@pytest.mark.docker
+@pytest.mark.skipif(not shutil.which("docker"), reason="needs docker")
+def test_writer_matches_local_after_cross_tile_retries(project, image, tmp_path, monkeypatch):
+    clock = road(
+        "clock",
+        [(10.03, 1.02), (10.04, 1.02)],
+        [("x", 0), ("y", 1)],
+        access_restrictions=[deny(during="sunset")],
+    )
+    config, local = project(mine=[*interchange(), clock])
+    monkeypatch.setattr(loader, "PART", 1)
+    monkeypatch.setattr(loader, "_run", lambda job, pending: list(map(job, pending)))
+    loader.build(config, local)
+    store = Store(Client(), "test", "jobs")
+    plan_id, count = store.prepare(config)
+    assert count == 5
+    first = [store.convert(plan_id, i) for i in range(count)]
+    retried = [store.convert(plan_id, i) for i in reversed(range(count))]
+    assert first == retried[::-1]
+    ref = store.resolve(plan_id, retried)
+    remote = tmp_path / "writer"
+    store.materialize(ref, remote, export_map=False)
+
+    def inspect(folder):
+        tiles = tmp_path / f"{folder.name}-tiles"
+        routes = check_routes(folder, tiles=tiles)
+        manifest = json.loads((tiles / "graph" / "manifest.json").read_text())
+        (rejection,) = manifest["tiles"]["rejected_times"]
+        assert rejection["segment_id"] == "clock"
+        return routes, rejection
+
+    assert inspect(local) == inspect(remote)

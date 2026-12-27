@@ -64,3 +64,9 @@ the marker, format, rules, producer fields, plan digest, index, complete file in
 and file digests. It also checks the flat output schemas, way counts, ID order,
 ranges and presence of source fields. A retry can reuse an intact result. Assemble one result per index in
 numeric order, regardless of completion order.
+
+For [split assembly](objects.md#use-a-separate-writer-host), a resolution ID identifies
+a sealed JSON object with the format, routing rules, checkpoint digest and an ordered
+`receipts` list of result digests. Its `files` inventory covers `restrictions`, `signs`
+and `skipped` with the part count as their suffix. The writer host reads those
+exact attempts again and verifies the remaining tables before publishing the build.

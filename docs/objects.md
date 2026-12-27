@@ -2,8 +2,8 @@
 
 Most builds can use [local files](runbook.md#retry-individual-parts). If workers cannot
 share a filesystem, each can fetch its own part from an existing S3-compatible store.
-Only the coordinator needs the global tables. Conversion still runs locally on each
-worker and tile construction still runs on one machine.
+The coordinator can resolve turns and signs without fetching road geometry.
+Tile construction still runs on one machine.
 
 ## Use the same stages locally and on workers
 
@@ -92,7 +92,47 @@ Local conversion always stages beside the numbered result for atomic rename.
 Remote workers need space for one input and its converted tables. The coordinator
 uses scratch for metadata, global inputs and DuckDB work. Worker Parquet downloads
 go directly into private staging on the output filesystem. This saves a second
-local copy. Assembly still transfers every worker table, including geometry.
+local copy. Use `assemble` when the same host will resolve turns and build tiles.
+
+## Use a separate writer host
+
+When the driver has limited disk or the writer is closer to the bucket, replace
+`coordinator.assemble(...)` above with
+
+```python
+resolution_id = coordinator.resolve(plan_id, receipts)
+print(resolution_id)
+```
+
+The resolver fetches the connector lookup and only `pieces`, `branches` and `rules`
+from each part. Save the returned ID. It pins the plan, the chosen attempts and
+the resulting signs, restrictions and diagnostics. On the writer host, set
+`OV_RESOLUTION` to that ID and use the same bucket and prefix.
+
+```bash
+uv run --with boto3 python - <<'PY'
+import os
+from pathlib import Path
+
+import boto3
+from overture_valhalla.pipeline import Store
+
+writer = Store(boto3.client("s3"), os.environ["OV_BUCKET"], "routing/example")
+writer.materialize(os.environ["OV_RESOLUTION"], Path("build/candidate"), export_map=False)
+PY
+LOAD=./build/candidate docker compose up --build
+```
+
+The host downloads and verifies the remaining tables directly from the store.
+The native writer reads a normal local transform and needs no bucket credentials.
+Keep room for the transform and tiles on that host. If materialization fails,
+retry with the same ID and a fresh output path. Retain all referenced objects
+until the job finishes.
+
+In the [London storage trial](storage-trial.md), the resolver read 1.16 MB
+and the writer host read 36.96 MB. One-host assembly read 38.06 MB. Splitting
+moves the downloads to the host that uses them and adds a small exchange of
+metadata and resolved tables.
 
 ## Use an existing Spark cluster
 
@@ -112,6 +152,9 @@ spark-submit examples/spark_parts.py build/plan --bucket "$OV_BUCKET" \
 
 To prepare directly from the driver's config, replace `build/plan` with
 `--config data/lu.toml`. Add `--no-way-map` to skip the sorted export.
+For a [separate writer host](#use-a-separate-writer-host), replace `--out build/spark-candidate`
+with `--resolve-only`. The driver prints the resolution ID. Choose whether to
+export the map when you call `materialize` on the writer host.
 
 For a local trial, the following command starts two Spark tasks at a time and uses
 the same bucket. Use the same Python version for `prepare`. This example was checked
