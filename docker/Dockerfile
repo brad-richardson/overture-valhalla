@@ -34,5 +34,6 @@ ARG VALHALLA_VERSION
 ENV VALHALLA_VERSION=${VALHALLA_VERSION}
 LABEL io.overture-valhalla.valhalla-version=${VALHALLA_VERSION}
 COPY LICENSE /usr/local/share/doc/overture-valhalla/LICENSE
-COPY build_manifest.py build_tiles.sh build_admins.py write_license.sh /usr/local/bin/
+# Source archives may lose executable bits on scripts.
+COPY --chmod=755 build_manifest.py build_tiles.sh build_admins.py write_license.sh /usr/local/bin/
 ENTRYPOINT ["build_tiles.sh"]

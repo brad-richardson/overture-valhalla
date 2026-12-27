@@ -34,11 +34,11 @@ jobs:
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: "3.14"
-      - name: Build the native worker once
+      - name: Build the package once
         run: |
-          uv build --wheel worker -o build/wheels
-          uv sync --locked
-          uv pip install --no-index build/wheels/*.whl
+          uv build --wheel -o build/wheels
+          uv sync --locked --no-install-project
+          uv pip install --no-index --no-deps build/wheels/*.whl
       - uses: &upload actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: wheels
@@ -88,14 +88,16 @@ jobs:
     steps:
       - *checkout
       - *setup
-      - uses: &download actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - &wheel
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: wheels
           path: build/wheels
-      - run: |
-          uv sync --locked
-          uv pip install --no-index build/wheels/*.whl
-      - uses: *download
+      - &install
+        run: |
+          uv sync --locked --no-install-project
+          uv pip install --no-index --no-deps build/wheels/*.whl
+      - uses: &download actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: input-${{ matrix.worker }}
           path: build/benchmark/input-${{ matrix.worker }}
@@ -115,6 +117,8 @@ jobs:
     steps:
       - *checkout
       - *setup
+      - *wheel
+      - *install
       - uses: *download
         with:
           name: plan
@@ -124,5 +128,5 @@ jobs:
           pattern: result-*
           path: build/benchmark/results
           merge-multiple: true
-      - run: uv run --locked python -u checks/benchmark_parts.py assemble | tee -a "$GITHUB_STEP_SUMMARY"
+      - run: .venv/bin/python -u checks/benchmark_parts.py assemble | tee -a "$GITHUB_STEP_SUMMARY"
         shell: bash

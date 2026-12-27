@@ -147,21 +147,14 @@ on the output filesystem and uses the scratch database for larger joins and sort
 It skips the original setup SQL. The memory limit excludes worker processes and some
 allocations within the coordinator. Use process or container limits if needed.
 
-### Choose a conversion worker
+### Conversion worker
 
-Python is the default. To convert road parts in Rust, [install the worker wheel](worker-wheels.md)
-and add `--worker rust` to `build`, `convert-part` or `resume`. For example,
-
-```bash
-uv run --no-sync overture-valhalla resume build/prepared --out build/native --worker rust
-```
-
-This changes the conversion of new parts only. Preparation, verification, resolution
-and the Valhalla writer stay the same. A missing or incompatible wheel stops the job.
-To compare converters, start from the same checkpoint and give each a fresh parts
-directory or omit `--parts`. A retry reuses any valid cached part, including one
-from another compatible worker. Check `workers` in `manifest.json` to see which
-converters produced the build.
+The [package](worker-wheels.md) includes the Rust converter used by `build`,
+`convert-part` and `resume`. Python launches an independent process for each
+new part and verifies the results before publication. Check `workers` in
+`manifest.json` for the worker version and executable digest. The
+[upgrade notes](worker-wheels.md#upgrading-from-the-two-package-trial) cover the
+earlier standalone worker.
 
 ### Retry individual parts
 
@@ -219,7 +212,7 @@ succeed. Use a separate volume for a candidate build since later tile constructi
 still fail. Check both filesystems, including Docker Desktop's disk limit.
 
 - In the TOML, put `setup = ["SET memory_limit = '8GB'", "SET threads = 4"]` before the first
-  source to limit DuckDB. Python worker processes use additional memory. On Linux,
+  source to limit DuckDB. The Rust workers use additional memory. On Linux,
   `taskset -c 0-3 uv run ...` also limits the workers if those four cores are available.
 - `THREADS=4` limits tile construction threads. `TILE_MEMORY=18g` caps the tile builder
   container. By default it has no additional cap. A low cap can terminate the build.

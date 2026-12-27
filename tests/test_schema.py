@@ -7,9 +7,9 @@ from overture.schema.common.scoping import TravelMode
 from overture.schema.transportation import RoadClass, RoadFlag, RoadSubclass, RoadSurface
 from test_build import ENDS, LINE, modes, result, ways
 
-from overture_valhalla import graph, points, rules
+from overture_valhalla import rules
 from overture_valhalla.loader import SchemaError, build
-from overture_valhalla.schema import columns, problem
+from overture_valhalla.schema import POINT_CLASSES, ROAD_CLASSES, columns, problem
 
 DENIED = [{"access_type": "denied", "when": when(heading="backward"), "between": None}]
 
@@ -17,9 +17,10 @@ DENIED = [{"access_type": "denied", "when": when(heading="backward"), "between":
 @pytest.mark.parametrize(
     "enum, handled",
     [
-        (RoadClass, graph.CLASSES),
-        (RoadSubclass, {*graph.SUBCLASS_USE, "link"}),
-        (RoadSurface, {*graph.SURFACE, "unknown"}),
+        (RoadClass, ROAD_CLASSES),
+        (RoadSubclass, {"driveway", "alley", "parking_aisle", "sidewalk", "crosswalk",
+                        "cycle_crossing", "link"}),
+        (RoadSurface, {"paved", "metal", "paving_stones", "dirt", "unpaved", "gravel", "unknown"}),
         (RoadFlag, {"is_bridge", "is_link", "is_tunnel", "is_under_construction", "is_abandoned",
                     "is_indoor", "is_covered"}),
         (TravelMode, rules.MODES),
@@ -31,7 +32,7 @@ def test_we_handle_every_value_in_the_schema(enum, handled):
 
 
 def test_infrastructure_classes_exist():
-    assert set(points.CLASSES) <= {x.value for x in InfrastructureClass}
+    assert set(POINT_CLASSES) <= {x.value for x in InfrastructureClass}
 
 
 def test_types_come_from_the_models():

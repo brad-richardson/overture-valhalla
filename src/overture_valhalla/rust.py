@@ -1,11 +1,11 @@
-"""Optional native conversion of a prepared part. Python owns publication and retries."""
+"""Native conversion of a prepared part. Python owns publication and retries."""
 
 import json
 import subprocess
 import sys
 from collections import Counter
 from functools import cache
-from importlib.metadata import version
+from importlib.metadata import distribution
 from pathlib import Path
 from typing import NamedTuple
 
@@ -34,17 +34,23 @@ def _number_classes() -> dict:
     return {"decimal": "".join(decimal), "other": "".join(other), "alnum": "".join(alnum)}
 
 
+def executable() -> Path:
+    """Locate our own worker via its install record, independent of PATH."""
+    package = distribution("overture-valhalla")
+    for entry in package.files or ():
+        if entry.name == "_ov-worker":
+            return Path(package.locate_file(entry)).resolve(strict=True)
+    raise FileNotFoundError("Missing Rust converter. Reinstall overture-valhalla.")
+
+
 class Rust(NamedTuple):
     path: Path
     producer: dict
 
     @classmethod
     def installed(cls):
-        from ov_worker import executable
-
-        if version("ov-worker") != VERSION:
-            raise ValueError(f"expected ov-worker {VERSION}")
         path = executable()
+        _number_classes()  # Initialize once before parallel part conversion.
         return cls(path, {"name": "rust", "version": f"{VERSION}+{manifest.digest(path)}"})
 
     def __call__(self, source, out, part, first_way, first_node, options) -> Batch:

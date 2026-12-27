@@ -1,4 +1,4 @@
-//! Attributes shared by every edge of a Valhalla way, mirroring graph._way.
+//! Attributes shared by every edge of a Valhalla way.
 
 use crate::rules::{
     access, rounded_speed, speeds, Access, BIKE, CAR, EVERYONE, FOOT, MOPED, TRUCK,
@@ -164,7 +164,7 @@ pub fn make(
         }
     }
 
-    // Emit common limits first, followed by each direction in Python tuple order.
+    // Emit common limits first, then forward-only and backward-only limits in key order.
     let mut restrictions = Vec::new();
     let (f, b) = (&forward.restrictions, &backward.restrictions);
     for (dir, &(kind, value, bits, except, during)) in f

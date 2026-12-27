@@ -1,4 +1,7 @@
-//! Directional access and speed rules for one piece, mirroring rules.py.
+//! Directional access and speed rules for one piece.
+//! A general allowance must preserve a directional ban or vehicle limit.
+//! Overture can carry both on the same road, e.g. a low bridge with an
+//! explicit truck designation. Only a rule with a matching scope reopens it.
 
 use crate::{Cell, Result};
 use num_traits::ToPrimitive;
@@ -109,7 +112,7 @@ fn limit(vehicle: Cell) -> Result<Option<(i32, i64)>> {
     Ok(Some((kind, checked_limit(scaled, adjust)?)))
 }
 
-// Key order matches Restriction in rules.py, including sorting before text cleanup.
+// Order restrictions by type, value, modes, destination exemption and original time text.
 type Restriction<'a> = (i32, i64, i32, i32, &'a str);
 
 #[derive(Default)]

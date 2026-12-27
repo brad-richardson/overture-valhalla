@@ -82,6 +82,7 @@ def peak_disk(folder):
 def native(out, area):
     """Keep tiles private to the job. Transfer only per-trip fingerprints."""
     runtime.build_image()
+    runtime._docker("pull", runtime.STOCK)
     trips = compare.read_trips(release.HERE / "trips" / f"{area}.csv")
     with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
         tiles = Path(tmp)
@@ -136,17 +137,10 @@ def prepare(config, version, area):
     if n < WORKERS:
         raise ValueError(f"{area} has only {n} parts, reduce the benchmark worker count")
     control = ROOT / "control"
-    # Compare the outgoing implementation on the exact same checkpoint before retiring it.
     loader.resume(PLAN, control)
-    python_seconds = time.monotonic() - prepared
+    local = time.monotonic() - prepared
     expected = fingerprint(control)
     routed = native(control, area)
-    start_local = time.monotonic()
-    local_out = ROOT / "local"
-    loader.resume(PLAN, local_out, worker="rust")
-    local = time.monotonic() - start_local
-    if fingerprint(local_out) != expected:
-        raise ValueError("Local Rust conversion changed tables or coverage")
     sizes = [(PLAN / checkpoint.shard(i)).stat().st_size for i in range(n)]
     for i in range(WORKERS):
         inputs = ROOT / f"input-{i}"
@@ -165,7 +159,6 @@ def prepare(config, version, area):
         "parts": n,
         "prepare": prepared - start,
         "prep_peak": disk["peak"],
-        "python": python_seconds,
         "local": local,
         "sizes": sizes,
         "input_bytes": sum(size(ROOT / f"input-{i}") for i in range(WORKERS)),
@@ -178,7 +171,7 @@ def prepare(config, version, area):
 
 def convert(job, plan_id, index):
     start = time.monotonic()
-    receipt = job.convert(plan_id, index, worker="rust")
+    receipt = job.convert(plan_id, index)
     return {"receipt": receipt, "seconds": time.monotonic() - start}
 
 
@@ -238,19 +231,19 @@ def assemble():
     print(f"""## {reference["area"].title()} on Overture {reference["release"]}, Valhalla {after["version"]}
 
 All {len(actual["tables"])} tables and coverage counts matched across {reference["parts"]} parts and {actual["coverage"]["counts"]["ways"]:,} ways.
-All {len(trips)} trip results matched ({sum(bool(v) for v in trips.values())} routed), including time, distance, geometry and segment IDs. The same {len(after["rejected"])} time rules were rejected.
+All {len(trips)} trip results matched ({sum(bool(v) for v in trips.values())} routed), including time, distance, geometry and segment IDs. Rejected time rules matched ({len(after["rejected"])}).
 
 | Stage | One host | Three conversion jobs |
 |---|---:|---:|
 | Shared preparation ({reference["cores"]} CPUs) | {prep:.2f} s | {prep:.2f} s |
-| Checkpoint through assembly | {reference["python"]:.2f} s (Python) | {elapsed:.2f} s (Rust) |
+| Checkpoint through assembly | {reference["local"]:.2f} s | {elapsed:.2f} s |
 | Native build and service startup | {before["seconds"]:.2f} s | {after["seconds"]:.2f} s |
-| Total to ready service | {prep + reference["python"] + before["seconds"]:.2f} s | {prep + elapsed + after["seconds"]:.2f} s |
+| Total to ready service | {prep + reference["local"] + before["seconds"]:.2f} s | {prep + elapsed + after["seconds"]:.2f} s |
 | Writer cgroup peak memory | {before["memory"] / 1e6:.1f} MB | {after["memory"] / 1e6:.1f} MB |
 | Sampled tile directory peak | {before["disk"] / 1e6:.1f} MB | {after["disk"] / 1e6:.1f} MB |
 | Final graph | {before["tiles"] / 1e6:.1f} MB | {after["tiles"] / 1e6:.1f} MB |
 
-Local Rust from checkpoint took {reference["local"]:.2f} s. Preparation directory peak sampled at {reference["prep_peak"] / 1e6:.1f} MB.
+Preparation directory peak sampled at {reference["prep_peak"] / 1e6:.1f} MB.
 Parts ranged from {min(sizes) / 1e6:.2f} to {max(sizes) / 1e6:.2f} MB and {min(costs):.2f} to {max(costs):.2f} s.
 Conversion jobs took {durations} s. Verified local retries took {retries} s.
 Final assembly took {assembly:.2f} s. Worker inputs totaled {reference["input_bytes"] / 1e6:.2f} MB and results {size(RESULTS) / 1e6:.2f} MB before transport.

@@ -15,7 +15,6 @@ def main():
     source.add_argument("checkpoint", type=Path, nargs="?", help="existing local checkpoint")
     source.add_argument("--config", type=Path, help="prepare and publish from a local TOML")
     parser.add_argument("--no-way-map", action="store_true", help="skip the sorted map export")
-    parser.add_argument("--worker", choices=("python", "rust"), default="python")
     parser.add_argument("--bucket", required=True)
     parser.add_argument("--prefix", required=True)
     target = parser.add_mutually_exclusive_group(required=True)
@@ -29,7 +28,7 @@ def main():
     if args.out and args.out.exists():
         parser.error("choose a new output directory")
 
-    bucket, prefix, worker = args.bucket, args.prefix, args.worker
+    bucket, prefix = args.bucket, args.prefix
     coordinator = Store(boto3.client("s3"), bucket, prefix)
     if args.config:
         plan_id, count = coordinator.prepare(args.config)
@@ -39,7 +38,7 @@ def main():
 
     def convert(index):
         # Clients stay on the worker. Spark transports only IDs and receipts.
-        return Store(boto3.client("s3"), bucket, prefix).convert(plan_id, index, worker=worker)
+        return Store(boto3.client("s3"), bucket, prefix).convert(plan_id, index)
 
     receipts = []
     if count:

@@ -4,9 +4,9 @@ Build a routing graph on one machine, trace a trip back to its source roads and 
 what changed between two builds. Larger jobs should be able to run the same conversion
 on an existing cluster. Local builds need neither Spark nor a cloud account.
 
-**Next, measure a larger build from source to routable tiles.** Compare one host
-with an existing cluster. Include preparation, retries, data transfers and native
-tile construction so we can see where distributing conversion pays off.
+**Next, compare the same regional build on an existing cluster.** The hosted
+benchmark measures startup, transfers and tile construction on fresh runners.
+A warm cluster can help separate the cost of scheduling from the work itself.
 
 ## Milestone progress
 
@@ -14,9 +14,9 @@ tile construction so we can see where distributing conversion pays off.
 |---|---|---|---|
 | 1 | [Route attribution](#1-verify-route-attribution) | Complete · [comparison and results](routing-evidence.md#route-segment-attribution) | Keep the diagnostic opt-in |
 | 2 | [Parquet and provenance](#2-keep-source-information-with-each-way) | Complete · [worker contract](worker.md) | Keep the sorted map optional |
-| 3 | [Portable conversion](#3-package-one-conversion-worker) | [Rust worker](worker-wheels.md) available by request | Verify packaging and parity before switching defaults |
+| 3 | [Portable conversion](#3-package-one-conversion-worker) | Complete · [one wheel](worker-wheels.md) | Keep one set of conversion rules in Rust |
 | 4 | [Distributed assembly](#4-move-only-the-tables-each-stage-needs) | Complete · [storage trial](storage-trial.md) | Split assembly when the writer runs elsewhere |
-| 5 | [Larger builds](#5-measure-the-whole-build) | Regional benchmarks on one host and separate runners | Measure an existing cluster against one host, including transfers |
+| 5 | [Larger builds](#5-measure-the-whole-build) | [Hosted comparison](large-areas.md#when-to-use-separate-workers) through routable tiles | Repeat on a warm cluster |
 
 Checked items below are completed work, including experiments. See [what works today](#what-works-today)
 for the features available in the normal installation.
@@ -60,11 +60,10 @@ It needs no neighboring parts, scheduler or Valhalla installation.
   Check connector placement, repeated coordinates, close rule boundaries, Unicode route numbers and cross-part turns.
   Compare compressed bytes as well as speed and peak memory.
 - [x] Run an installed worker from the CLI and Python without Rust on the search path.
-- [x] Offer Rust on the [CLI](runbook.md#choose-a-conversion-worker), in Python and on
+- [x] Offer Rust on the [CLI](runbook.md#conversion-worker), in Python and on
   Spark executors. Check mixed retries, compatible wheels and Unicode route labels.
-- [ ] Decide when to make Rust the default. Verify that a normal install can deliver
-  the matching worker on supported platforms and compare routes on a larger build.
-  Retire the second conversion implementation once those checks pass.
+- [x] Package the CLI, Python API and Rust worker together. Compare regional routes
+  and diagnostics with the Python converter and retire the duplicate implementation.
 
 ### 4. Move only the tables each stage needs
 
@@ -88,8 +87,10 @@ and native tile construction each run on a single host.
 
 - [x] [Compare one host with three GitHub-hosted workers](large-areas.md#when-to-use-separate-workers)
   including startup, queueing and transfers.
-- [ ] Compare a larger extract on one host and an existing cluster. Track preparation,
-  uneven part sizes, assembly, native memory and scratch disk through to routable tiles.
+- [x] Extend the [hosted benchmark](../checks/benchmark_parts.py) through native tile
+  construction and compare fixed trips. Track preparation, part sizes, retries,
+  transfers, assembly, native memory and scratch disk.
+- [ ] Repeat the regional comparison on an existing cluster with workers already running.
 - [ ] If preparation limits scale, test distributed joins against the same partition plan
   and connector IDs. Budget separately for single-host native construction before a
   worldwide trial. Keep regional validation runnable on GitHub-hosted runners.

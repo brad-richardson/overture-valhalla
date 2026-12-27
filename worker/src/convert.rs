@@ -1,4 +1,6 @@
-//! Local conversion only. The existing coordinator still resolves global links.
+//! Convert segments within one part. Cut at every connector and rule boundary.
+//! Join adjacent pieces of a segment with the same attributes, retaining their
+//! junction nodes. The coordinator resolves cross-part turns and signs.
 use crate::{
     geometry::{round7, Line},
     names,

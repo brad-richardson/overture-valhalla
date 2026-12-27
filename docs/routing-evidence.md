@@ -88,7 +88,7 @@ diagnostic for investigating attribution.
 ### Way boundaries
 
 One source segment can produce several ways, and one way can span several graph
-edges. The [converter](../src/overture_valhalla/graph.py) joins adjacent pieces with
+edges. The [converter](../worker/src/convert.rs) joins adjacent pieces with
 the same effective attributes where turn rules and signs allow it. A connector
 inside the way remains a junction. The fractions in the way map describe that
 way's extent on the original segment. A trip can traverse only part of it.

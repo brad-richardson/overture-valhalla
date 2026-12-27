@@ -122,13 +122,7 @@ def test_resolution_checks_objects_at_both_ends(project, tmp_path):
 
 @pytest.mark.docker
 @pytest.mark.skipif(not shutil.which("docker"), reason="needs docker")
-@pytest.mark.parametrize("worker", ["python", "rust"])
-def test_writer_matches_local_after_cross_tile_retries(
-    project, image, tmp_path, monkeypatch, worker
-):
-    if worker == "rust":
-        pytest.importorskip("ov_worker")
-
+def test_writer_matches_local_after_cross_tile_retries(project, image, tmp_path, monkeypatch):
     clock = road(
         "clock",
         [(10.03, 1.02), (10.04, 1.02)],
@@ -142,8 +136,8 @@ def test_writer_matches_local_after_cross_tile_retries(
     store = Store(Client(), "test", "jobs")
     plan_id, count = store.prepare(config)
     assert count == 5
-    first = [store.convert(plan_id, i, worker=worker) for i in range(count)]
-    retried = [store.convert(plan_id, i, worker=worker) for i in reversed(range(count))]
+    first = [store.convert(plan_id, i) for i in range(count)]
+    retried = [store.convert(plan_id, i) for i in reversed(range(count))]
     assert first == retried[::-1]
     ref = store.resolve(plan_id, retried)
     remote = tmp_path / "writer"

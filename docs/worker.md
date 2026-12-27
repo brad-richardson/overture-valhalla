@@ -12,14 +12,13 @@ schemas or ID assignment. Bump the latter for changes in routing semantics, even
 the same columns can represent them. Regenerate older checkpoints. Existing format 2
 transforms remain readable with their matching sorted maps.
 
-Each receipt separately identifies the `producer` by name and version. The Python
-worker uses its source SHA-256 as the version. Python preparation, conversion and
-assembly also check the recorded checkout and package versions. Compatible workers can
-use different implementations. The manifest records distinct producers in part order
-in `workers`. Only run trusted workers. Checksums detect damage but cannot establish
-that an implementation follows the routing rules.
+Each receipt identifies the `producer` by name and version. The manifest records
+distinct producers in part order in `workers`. Preparation and assembly also
+check the recorded Python source and package versions. Only run trusted workers.
+Checksums detect damage but cannot establish that an implementation follows
+the routing rules.
 
-The [optional Rust worker](worker-wheels.md) records its package version and the
+The [bundled Rust worker](worker-wheels.md) records its crate version and the
 executable's SHA-256. The Python adapter verifies the input and sends options,
 the part assignment and the running interpreter's digit sets to the binary.
 This keeps route numbering consistent across Python Unicode versions. The
@@ -60,7 +59,7 @@ Write Zstd Parquet files with the same numbered suffix, including typed empty fi
 types. Emit `ways` in increasing ID order with the original segment ID, source and
 start and end fractions. Preserve `shape_index` in `waynodes` and `rule_index` in
 `access` and `speeds`. Also return `points`, `pieces`, `branches`, `skipped` and
-`rules`. The last is the [projection of original turn and sign rows](../src/overture_valhalla/checkpoint.py)
+`rules`. The last is the [projection of original turn and sign rows](../worker/src/main.rs)
 with their nested types intact. Assembly resolves cross-part turns and signs, merges
 reports and optionally projects a sorted map from the ways.
 
