@@ -15,7 +15,7 @@ from pathlib import Path
 
 import duckdb
 
-from . import admins, manifest, points, roundabouts
+from . import admins, manifest, points, records, roundabouts
 from .graph import CLASSES, WGS84_A, WGS84_E2, Batch, Options, connect, flatten
 from .schema import REQUIRED, USED, columns, problem
 
@@ -641,16 +641,21 @@ def _build(config, sources, config_path: Path, options: Options, work: Path, out
     counts |= connect(batches, _connector_ids(con, batches), out)
     lap("turn restrictions and signs")
 
-    for name, extra in (("way_map", ""), ("skipped", "UNION ALL FROM rail")):
+    # Read the planned parts only. The resolver contributes one additional skip file.
+    for name, n in (("way_map", parts), ("skipped", parts + 1)):
+        paths = [out / f"{name}.{i:04}.parquet" for i in range(n)]
+        source = "FROM read_parquet(?)" if paths else f"FROM empty_{name}"
+        if not paths:
+            con.execute(f"CREATE TEMP TABLE empty_{name} ({records.SCHEMAS[name]})")
+        query = source + (" ORDER BY way_id" if name == "way_map" else " UNION ALL FROM rail")
         con.execute(
-            f"""COPY (SELECT * FROM read_csv({_quote(out / f"{name}.*.tsv")}, delim='\t',
-                      header=true, quote='', escape='',
-                      types={{'segment_id': 'VARCHAR', 'source': 'VARCHAR'}}) {extra})
-                TO {_quote(out / f"{name}.parquet")}
-                (FORMAT parquet, KV_METADATA {{ov_build_id: '{build_id}'}})"""
+            f"""COPY ({query}) TO {_quote(out / f"{name}.parquet")}
+                (FORMAT parquet, COMPRESSION zstd, ROW_GROUP_SIZE {records.GROUP},
+                 KV_METADATA {{ov_build_id: '{build_id}'}})""",
+            [[str(path) for path in paths]] if paths else [],
         )
-        for tsv in out.glob(f"{name}.*.tsv"):
-            tsv.unlink()
+        for path in paths:
+            path.unlink()
     rows = con.execute(
         f"""SELECT source, count(DISTINCT segment_id) FROM {_quote(out / "way_map.parquet")}
             GROUP BY ALL ORDER BY ALL"""

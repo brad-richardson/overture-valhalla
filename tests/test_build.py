@@ -5,7 +5,7 @@ import duckdb
 import pytest
 from conftest import deny, parquet, point, road, tsv, when
 
-from overture_valhalla import loader
+from overture_valhalla import loader, lookup
 from overture_valhalla.graph import TURNING, _metres
 from overture_valhalla.loader import SchemaError, build
 from overture_valhalla.points import ALL, BOLLARD, GATE, MOTORWAY_JUNCTION, read
@@ -1054,3 +1054,19 @@ def test_empty_identifier_fails_before_publication(project):
     with pytest.raises(SchemaError, match="without an id"):
         build(cfg, out)
     assert not out.exists()
+
+
+def test_lookup_and_skip_reports_preserve_strings_and_use_zstd(project):
+    sid = "01\tvia\nβ"
+    cfg, out = project(mine=[road(sid, LINE, [*ENDS, ("also", 0.0)])])
+    cfg.write_text(cfg.read_text().replace('name = "mine"', 'name = "a\\tb"'))
+    build(cfg, out)
+    for name in ("way_map", "skipped"):
+        path = out / f"{name}.parquet"
+        (row,) = parquet(path)
+        assert (row["segment_id"], row["source"]) == (sid, "a\tb")
+        assert duckdb.execute(
+            "SELECT DISTINCT compression FROM parquet_metadata(?)", [str(path)]
+        ).fetchall() == [("ZSTD",)]
+        assert not list(out.glob(f"{name}.*.parquet"))
+    assert lookup.map_id(out / "skipped.parquet") == lookup.map_id(out / "way_map.parquet")
