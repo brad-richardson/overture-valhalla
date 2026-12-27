@@ -1,0 +1,49 @@
+name: Portable worker trial
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - experiments/worker/**
+      - .github/workflows/portable-worker.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  trial:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.14"
+      - name: Build a native wheel
+        run: |
+          rustc --version
+          uvx --from maturin==1.17.1 maturin build --compatibility linux --locked --release \
+            --manifest-path experiments/worker/Cargo.toml -o build/wheels
+          ls -lh build/wheels
+      - name: Install the prebuilt wheel into the reference environment
+        run: |
+          uv sync --locked
+          uv pip install --no-index build/wheels/*.whl
+      - name: Exercise the installed Python API and CLI without Rust on PATH
+        run: |
+          export PATH="$PWD/.venv/bin"
+          if command -v cargo || command -v rustc; then exit 1; fi
+          PYTHONPATH=tests python -m pytest -q experiments/worker/cases.py
+          python experiments/worker/fixtures.py -q tests/test_build.py tests/test_connectors.py \
+            tests/test_signs.py tests/test_checkpoint.py \
+            --deselect tests/test_build.py::test_connectors_that_hash_the_same_are_hashed_again
