@@ -7,10 +7,12 @@ import duckdb
 
 from .sql import literal
 
+LINKS = ("pieces", "branches")
 LOCAL = ("ways", "waynodes", "points", "access", "speeds")
 GLOBAL = ("restrictions", "signs")
 REPORTS = ("way_map", "skipped")
 SCHEMAS = {
+    "labels": "way_id BIGINT, field VARCHAR, label VARCHAR, ordinal BIGINT",
     "pieces": """segment_id VARCHAR, way_id BIGINT, start_connector VARCHAR, end_connector VARCHAR,
         from_frac DOUBLE, to_frac DOUBLE, car_forward BOOLEAN, car_backward BOOLEAN""",
     "branches": """node_id BIGINT, way_id BIGINT, leaves BOOLEAN, bearing DOUBLE, link BOOLEAN,
@@ -53,10 +55,11 @@ def files(folder: Path, name: str) -> list[str]:
 class Records:
     """Insert bounded batches into a private DuckDB, then write one file per table and part."""
 
-    def __init__(self, folder: Path, part: int, names):
+    def __init__(self, folder: Path, part: int, names, *, db=None, scratch=()):
         self.folder, self.part = folder, part
-        self.buffers = {name: [] for name in names}
-        self.con = duckdb.connect(config={"threads": 1})
+        self.names = names
+        self.buffers = {name: [] for name in (*names, *scratch)}
+        self.con = db.cursor() if db is not None else duckdb.connect(config={"threads": 1})
         for name in self.buffers:
             self.con.execute(f"CREATE TABLE {name} ({SCHEMAS[name]})")
 
@@ -85,7 +88,7 @@ class Records:
     def __exit__(self, error, *_):
         try:
             if error is None:
-                for name in self.buffers:
+                for name in self.names:
                     self.flush(name)
                     self.con.execute(
                         f"COPY {name} TO ? (FORMAT parquet, COMPRESSION zstd, ROW_GROUP_SIZE {GROUP})",

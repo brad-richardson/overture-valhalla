@@ -106,18 +106,30 @@ For directions alone, add `--no-segments` or pass `None` as the Python `route` f
 
 ## Reusing a download
 
-The fetch example and regional checks write `selection.json` before downloading layers.
-It records the release, country or box, and a revision for the extraction rules. A repeated
-request can finish missing layers for the same selection. If the selection changed or the
-download predates this record, use a new name or move the cached directory aside before
-fetching again. Existing local Parquet files still work directly with `build`. The fetch
-example preserves an existing TOML file, so check its driving side and any custom edits
-when changing areas. The selection record does not verify the contents of edited files.
+The [fetch example](../examples/fetch.py) and [regional checks](../checks/release.py)
+pin the release, country or box, and extraction rules in `selection.json`. They record a
+SHA-256 checksum as each layer finishes. Repeating the request verifies every existing
+layer before downloading any missing ones. Keep `release.txt` and the generated TOML
+with an example download. Repeating the fetch command with those files and a complete
+extract works even after the release is no longer online. The connector experiment's
+`--extract` option needs all four verified layers for the selected city.
+
+If a file changed, the selection differs or the cache predates checksums, move the
+directory aside or choose a fresh name before downloading again. The fetch example
+preserves an existing TOML file, so check its driving side and any custom edits when
+changing areas. You can still use local Parquet files, including old or edited extracts,
+directly with `build`. That command records their current contents in the build manifest
+and leaves download metadata alone.
 
 ## Tied infrastructure points
 
 At a shared position the last source wins, then the first class in alphabetical order.
 For ties within that class, prefer a point with an explicit `access` tag. Break remaining
-ties by point ID, sorted tag pairs and name. The summary counts locations tied on source
-and class, including identical duplicates. A deterministic choice does not settle conflicting
-real-world access rules.
+ties by point ID, sorted tag pairs and name.
+
+The summary counts locations tied within the winning source and class. Two additional
+counts identify locations with different explicit `access` values and locations where
+all tags and names agree, ignoring tag order and point IDs. Other ties contribute only
+to the total. For example, a missing `access` tag alongside `access=destination` is
+neither an explicit conflict nor an identical duplicate. The counts cover the selected
+infrastructure layer, including points that do not attach to a road.
