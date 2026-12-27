@@ -50,6 +50,7 @@ from overture_valhalla.compare import (
 )
 from overture_valhalla.releases import pick
 from overture_valhalla.runtime import build_image, serve, serve_osm
+from overture_valhalla.sql import literal, quote
 
 HERE = Path(__file__).parent
 OSM = HERE.parent / "build" / "osm"
@@ -73,12 +74,12 @@ def overture_ways(folder: Path):
         split_part(s.record_id, '@', 1)[2:]::BIGINT AS way, split_part(s.record_id, '@', 2) AS v,
         coalesce(s.between[1], 0) AS lo, coalesce(s.between[2], 1) AS hi
         FROM (SELECT id, names, unnest(sources) AS s
-              FROM read_parquet('{folder.parent / "segments.parquet"}'))
+              FROM read_parquet({quote(literal(folder.parent / "segments.parquet"))}, hive_partitioning=false))
         WHERE s.dataset = 'OpenStreetMap' AND s.record_id LIKE 'w%'
           AND coalesce(s.property, '') = ''""")  # fmt: skip
     of: dict[int, list[int]] = {}
     for valhalla, way in con.execute(
-        f"""SELECT m.way_id, o.way FROM read_parquet('{folder / "way_map.parquet"}') m
+        f"""SELECT m.way_id, o.way FROM read_parquet({quote(literal(folder / "way_map.parquet"))}, hive_partitioning=false) m
             JOIN osm o ON o.id = m.segment_id AND o.lo < m.to_frac AND o.hi > m.from_frac
             ORDER BY m.way_id, o.lo"""
     ).fetchall():

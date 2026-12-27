@@ -8,20 +8,23 @@ You can already [fetch a country and draw a route on a map](../README.md#try-it)
 [add your own roads or closures](input.md) and [compare two releases](findings.md#release-check).
 The [attribution guide](licenses.md) covers sharing routes and tiles.
 
-The first four milestones have working examples. See the [next milestones](#next-milestones)
-for proposed work on data quality, compressed Parquet, recovery and scale.
+See [what works today](#what-works-today) for examples of the first four milestones.
 
 ## Next milestones
 
 Keep a complete build easy to run on one machine with DuckDB, Python and the stock Valhalla
 service. A larger pipeline should be able to run the same conversion in parts, retry work and
-inspect the result before starting the native tile builder. These are proposals in delivery order.
+inspect the result before starting the native tile builder. The remaining work is listed in delivery order.
 
 ### 1. Make a result easy to explain and repeat
 
-- Record which Overture release, area, source selections and options produced an extract. Detect
-  a changed area or an incomplete cache before reusing it. Keep local files and SQL inputs useful.
-- Make ties between infrastructure points deterministic. Report conflicting access values.
+Available now are [download selection checks and deterministic point ties](input.md#reusing-a-download)
+and a [record of rejected time rules](routing-evidence.md#find-the-original-segment-for-a-rejected-time)
+in the tile manifest.
+
+- Verify the contents of cached layers against their original snapshot before reusing them.
+  Keep local files and SQL inputs useful.
+- Distinguish conflicting access values from identical duplicates in the point tie count.
   Test changes in row order, input file boundaries and worker count.
 - Track [routing evidence](routing-evidence.md) from the source through the converter and native
   writer to the route. Include the segment IDs behind time rules rejected by the writer.
@@ -32,12 +35,15 @@ changed the result. A successful workaround should leave the underlying finding 
 
 ### 2. Use compressed Parquet between stages
 
+Prepared segments, the sorted way map and the skip report now use Zstd Parquet. The map and
+skip report no longer pass through delimited text. The native writer still reads ordered TSVs.
+
 - Give each way node an explicit way ID and shape index. Write typed, Zstd-compressed Parquet
   for the conversion tables. Keep original IDs as strings and preserve the build ID in
   `way_map.parquet` and `skipped.parquet`.
 - Use the same table definitions for the writer adapter, comparison, explorer and trip generator.
   Keep any temporary text conversion local to the adapter for the pinned Valhalla version.
-- Sort the lookup map by way ID and measure how many row groups a route reads. Measure bulk
+- Measure how many row groups a route reads on local and remote storage. Measure bulk
   comparisons separately. Keep the private intermediate format free to change.
 
 Reordering files or rows should leave the same ways, shapes, access rules, turns, signs and
@@ -46,8 +52,10 @@ retiring the old path. Compare time, memory and peak disk use as well as final s
 
 ### 3. Resume builds and move work between machines
 
-- Offer an optional work directory and a separate location for scratch space. Keep the existing
-  single-command build and avoid a persistent cache by default.
+The [optional checkpoint](runbook.md#restart-after-input-preparation) lets a second process
+restart from prepared inputs. Work files can use a separate scratch disk.
+
+- Add per-part retries while keeping the default single-command build free of persistent caches.
 - Save a plan with stable logical parts and ID ranges. Verify each completed part, then publish
   one manifest listing exactly the outputs to read. Keep the previous completed build usable.
 - Let a second process finish the conversion from those files. Combine turn sequences, junction

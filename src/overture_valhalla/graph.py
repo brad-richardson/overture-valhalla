@@ -25,6 +25,7 @@ from itertools import pairwise
 from pathlib import Path
 from typing import NamedTuple
 
+from . import records
 from .points import Point, read
 from .rules import (
     BIKE,
@@ -110,8 +111,6 @@ TABLES = {
     "speeds": "way_id kmh during",
     "restrictions": "from_way via_node vias to_way modes during",
     "signs": "way_id number ref ref_to street forward backward",
-    "way_map": "way_id segment_id source from_frac to_frac",
-    "skipped": "segment_id source reason",
 }
 
 
@@ -157,11 +156,14 @@ class Batch(NamedTuple):
 
 
 class Files:
-    """TSV files named <table>.<part>.tsv"""
+    """Per-part Parquet reports and the native adapter’s TSV inputs."""
 
     def __init__(self, out: Path, part: int, *tables: str):
         self.files = {}
+        self.records = records.Records(out, part, set(tables) & records.SCHEMAS.keys())
         for table in tables:
+            if table in records.SCHEMAS:
+                continue
             f = open(out / f"{table}.{part:04}.tsv", "w", encoding="utf-8", newline="\n")
             f.write(TABLES[table].replace(" ", "\t") + "\n")
             self.files[table] = f
@@ -169,11 +171,17 @@ class Files:
     def __enter__(self):
         return self
 
-    def __exit__(self, *_):
-        for f in self.files.values():
-            f.close()
+    def __exit__(self, error, *_):
+        try:
+            for f in self.files.values():
+                f.close()
+        finally:
+            self.records.close(error is None)
 
     def emit(self, table: str, *values) -> None:
+        if table in self.records.buffers:
+            self.records.add(table, values)
+            return
         self.files[table].write("\t".join(map(str, values)) + "\n")
 
 

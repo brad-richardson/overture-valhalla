@@ -4,7 +4,7 @@ import sys
 import tomllib
 from pathlib import Path
 
-from .loader import SchemaError, build
+from .loader import SchemaError, build, resume
 from .lookup import ValhallaError, geojson, http, route
 
 # The background map comes from OpenFreeMap, which needs no key. Nothing is sent anywhere else. The map
@@ -57,6 +57,12 @@ def main() -> int:
     b = sub.add_parser("build", help="validate sources and write tile builder input")
     b.add_argument("config", type=Path)
     b.add_argument("--out", type=Path, default=Path("build"))
+    b.add_argument("--checkpoint", type=Path, help="save prepared inputs in a new folder")
+    again = sub.add_parser("resume", help="restart conversion from prepared local inputs")
+    again.add_argument("checkpoint", type=Path)
+    again.add_argument("--out", type=Path, required=True, help="new output directory")
+    for command in (b, again):
+        command.add_argument("--scratch", type=Path, help="parent directory for DuckDB work files")
     c = sub.add_parser("compare", help="compare trips on two build configurations")
     c.add_argument("before", type=Path, help="baseline TOML")
     c.add_argument("after", type=Path, help="candidate TOML")
@@ -100,7 +106,7 @@ def main() -> int:
 
             run(args.out)
             return 0
-        return _build(args) if args.cmd == "build" else _route(args, parser)
+        return _build(args) if args.cmd in ("build", "resume") else _route(args, parser)
     except (OSError, SchemaError, ValhallaError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2 if args.cmd == "compare" else 1
@@ -108,7 +114,10 @@ def main() -> int:
 
 def _build(args) -> int:
     try:
-        result = build(args.config, args.out)
+        if args.cmd == "resume":
+            result = resume(args.checkpoint, args.out, scratch=args.scratch)
+        else:
+            result = build(args.config, args.out, save=args.checkpoint, scratch=args.scratch)
     except tomllib.TOMLDecodeError as exc:
         raise SchemaError(f"{args.config}: {exc}") from exc
     print(f"manifest: {args.out / 'manifest.json'}")

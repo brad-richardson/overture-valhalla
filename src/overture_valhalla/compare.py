@@ -18,10 +18,11 @@ from typing import NamedTuple
 
 import duckdb
 
-from .loader import SchemaError, _quote, cores
+from .loader import SchemaError, cores
 from .lookup import Call, NoRoute, ValhallaError, map_id, ways
 from .rules import BIKE, BUS, CAR, FOOT, TRUCK
 from .runtime import serve
+from .sql import literal, quote
 
 BIT = {"auto": CAR, "truck": TRUCK, "bus": BUS, "bicycle": BIKE, "pedestrian": FOOT}
 # A trip is flagged if it differs by more than both of these.
@@ -166,8 +167,8 @@ def travel(call: Call, way_map: Path, trips: list[Trip]) -> dict[str, Made | Non
         return made
     with duckdb.connect() as con:
         segment_of = dict(con.execute(
-            "SELECT way_id, segment_id FROM read_parquet(?) WHERE list_contains(?::BIGINT[], way_id)",
-            [str(way_map), sorted(wanted)],
+            "SELECT way_id, segment_id FROM read_parquet(?, hive_partitioning=false) WHERE list_contains(?::BIGINT[], way_id)",
+            [literal(way_map), sorted(wanted)],
         ).fetchall())  # fmt: skip
     if unknown := wanted - segment_of.keys():
         raise ValhallaError(f"{len(unknown)} way id(s) are not in {way_map}")
@@ -225,16 +226,16 @@ class Build:
         self.con = duckdb.connect()
         for table, columns in TABLES.items():
             # A build without, say, turn restrictions has no file for them.
-            files = ", ".join(_quote(f) for f in sorted(built.glob(f"{table}.*.tsv")))
+            files = ", ".join(quote(literal(f)) for f in sorted(built.glob(f"{table}.*.tsv")))
             self.con.execute(
                 f"""CREATE VIEW {table} AS SELECT * FROM read_csv([{files}], delim='\t', header=true,
-                    quote='', escape='', all_varchar=true)"""
+                    quote='', escape='', all_varchar=true, hive_partitioning=false)"""
                 if files
                 else f"CREATE TABLE {table} ({', '.join(f'{c} VARCHAR' for c in columns)})"
             )
         self.con.execute(
             f"""CREATE VIEW way_map AS SELECT way_id::VARCHAR AS way_id, segment_id,
-                to_frac - from_frac AS part FROM read_parquet({_quote(built / "way_map.parquet")})"""
+                to_frac - from_frac AS part FROM read_parquet({quote(literal(built / "way_map.parquet"))}, hive_partitioning=false)"""
         )
         # Way nodes have no way id. They come in the order of the ways, each starting at index 0.
         self.con.execute(
@@ -299,7 +300,7 @@ class Build:
         return dict(
             self.con.execute(
                 f"""SELECT segment_id, string_agg(DISTINCT reason, '; ')
-                    FROM read_parquet({_quote(self.built / "skipped.parquet")})
+                    FROM read_parquet({quote(literal(self.built / "skipped.parquet"))}, hive_partitioning=false)
                     WHERE segment_id IN (SELECT unnest(?::VARCHAR[]))
                     AND segment_id NOT IN (SELECT segment_id FROM way_map) GROUP BY 1""",
                 [sorted(ids)],
