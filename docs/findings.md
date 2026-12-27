@@ -1,5 +1,8 @@
 # Findings
 
+The [routing evidence index](routing-evidence.md) connects examples from both Overture and
+Valhalla to controls and follow-up checks.
+
 ## What Valhalla would need for supported external data
 
 Each item is something this prototype ran into with 3.9.3.

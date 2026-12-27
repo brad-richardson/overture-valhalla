@@ -138,7 +138,7 @@ def _invalid(con, table: str, label: str, found: list[str]) -> list[str]:
 
 # Each check counts bad rows.
 CHECKS = {
-    "row(s) without an id or geometry": "id IS NULL OR geometry IS NULL",
+    "row(s) without an id or geometry": "id IS NULL OR id = '' OR geometry IS NULL",
     "row(s) whose geometry is not LINESTRING": "ST_GeometryType(geometry)::VARCHAR <> 'LINESTRING'",
     "row(s) with coordinates outside longitude/latitude range": "ST_XMin(geometry) < -180 OR "
     "ST_XMax(geometry) > 180 OR ST_YMin(geometry) < -90 OR ST_YMax(geometry) > 90",
@@ -148,7 +148,7 @@ CHECKS = {
     f"coalesce(class, '') NOT IN ({', '.join(map(_quote, CLASSES))})",
     "segment(s) without connectors": "subtype <> 'rail' AND coalesce(len(connectors), 0) = 0",
     "segment(s) with a connector that has no id, or no `at` between 0 and 1": "subtype <> 'rail' AND "
-    "len(list_filter(connectors, lambda c: c.connector_id IS NULL "
+    "len(list_filter(connectors, lambda c: c.connector_id IS NULL OR c.connector_id = '' "
     'OR NOT coalesce(c."at" BETWEEN 0 AND 1, false))) > 0',
 }
 
@@ -157,15 +157,17 @@ def _load_points(con, rank: int, src: dict, base: Path) -> list[str]:
     """Create src_<rank> with the infrastructure points we use. Returns the problems found."""
     label = src["name"]
     try:
-        rel, present = _read(con, src, base, ("class", "geometry", "names", "source_tags"))
+        rel, present = _read(con, src, base, ("id", "class", "geometry", "names", "source_tags"))
         if missing := {"class", "geometry"} - set(present):
             return [f"{label}: missing required column(s): {', '.join(sorted(missing))}"]
+        key = "id" if "id" in present else "NULL"
         tags = "source_tags" if "source_tags" in present else "NULL"
         name = 'names."primary"' if "names" in present else "NULL"
         con.execute(
             f"""CREATE TEMP TABLE src_{rank} AS
                 SELECT class AS kind, ST_X(geometry) AS x, ST_Y(geometry) AS y,
-                       {tags}::MAP(VARCHAR, VARCHAR) AS tags, {name}::VARCHAR AS name
+                       {tags}::MAP(VARCHAR, VARCHAR) AS tags, {name}::VARCHAR AS name,
+                       {key}::VARCHAR AS point_id
                 FROM {rel} WHERE class IN ({", ".join(map(_quote, points.CLASSES))})
                 AND ST_GeometryType(geometry)::VARCHAR = 'POINT'"""
         )
@@ -361,7 +363,7 @@ def _load_overlay(con, rank: int, src: dict, base: Path) -> list[str]:
     except duckdb.Error as exc:
         return [f"{label}: cannot read source: {exc}"]
     total, ids, different = con.execute(
-        f"SELECT count(*), count(id), count(DISTINCT id) FROM src_{rank}"
+        f"SELECT count(*), count(nullif(id, '')), count(DISTINCT nullif(id, '')) FROM src_{rank}"
     ).fetchone()
     errors = [f"{label}: {total - ids} row(s) without an id"] if total > ids else []
     if ids > different:
@@ -522,7 +524,9 @@ def build(config_path: Path, out: Path) -> dict:
     """Validate sources and write tile builder input to `out`. Returns a summary."""
     config = tomllib.loads(config_path.read_text())
     sources = config.get("source", [])
-    if not sources or any("name" not in s for s in sources):
+    if not sources or any(
+        not isinstance(s.get("name"), str) or not s["name"].strip() for s in sources
+    ):
         raise SchemaError("need at least one [[source]], each with a name")
     if bad := {str(s.get("type", "segment")) for s in sources} - set(TYPES):
         raise SchemaError(f"unknown source type(s): {sorted(bad)}; choose from {', '.join(TYPES)}")
@@ -574,19 +578,27 @@ def _build(config, sources, config_path: Path, options: Options, work: Path, out
         f"SELECT * FROM src_{i}" + "".join(f" ANTI JOIN src_{j} USING (id)" for j in ranks if j > i)
         for i in ranks
     )
-    # One point per spot, from the last source that has one there.
+    # Preserve source priority and class order. Within a tie prefer an explicit access tag.
+    # A point ID may be absent or repeated, so finish with the actual contents in key order.
     all_points = "".join(
         f" UNION ALL SELECT *, {i} FROM src_{i}" for i in _ranks(sources, "infrastructure")
     )
     con.execute(
         f"""CREATE TABLE points AS
-            SELECT kind, round(x, 7) AS x, round(y, 7) AS y, tags, name FROM (
-              SELECT NULL::VARCHAR AS kind, NULL::DOUBLE AS x, NULL::DOUBLE AS y,
-                     NULL::MAP(VARCHAR, VARCHAR) AS tags, NULL::VARCHAR AS name, -1 AS rank
-              {all_points}) WHERE kind IS NOT NULL
-            QUALIFY row_number() OVER (PARTITION BY round(x, 7), round(y, 7)
-                                       ORDER BY rank DESC, kind) = 1"""
+            WITH candidates AS (
+              SELECT kind, round(x, 7) AS x, round(y, 7) AS y, tags, name, point_id, rank
+              FROM (
+                SELECT NULL::VARCHAR AS kind, NULL::DOUBLE AS x, NULL::DOUBLE AS y,
+                       NULL::MAP(VARCHAR, VARCHAR) AS tags, NULL::VARCHAR AS name,
+                       NULL::VARCHAR AS point_id, -1 AS rank
+                {all_points}) WHERE kind IS NOT NULL)
+            SELECT kind, x, y, tags, name,
+                   count(*) OVER (PARTITION BY x, y, rank, kind) AS tied
+            FROM candidates
+            QUALIFY row_number() OVER (PARTITION BY x, y ORDER BY rank DESC, kind,
+                tags['access'] IS NULL, point_id NULLS LAST, list_sort(map_entries(tags)), name) = 1"""
     )
+    ties = con.execute("SELECT count(*) FROM points WHERE tied > 1").fetchone()[0]
     total = con.execute(f"SELECT count(*) FROM ({union})").fetchone()[0]
     if len(ranks) == 1:  # nothing to replace, so no need to copy
         con.execute(f"ALTER TABLE src_{ranks[0]} RENAME TO segments")
@@ -652,6 +664,7 @@ def _build(config, sources, config_path: Path, options: Options, work: Path, out
     made = {k: v for s in sources for k, v in s.get("made", {}).items()}
     stats = {
         "replaced": total - kept,
+        "locations with tied infrastructure points": ties,
         **made,
         **changed,
         **counts,

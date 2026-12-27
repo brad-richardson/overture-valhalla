@@ -493,3 +493,22 @@ def test_weights_in_the_us_are_right_after_valhalla_reads_them_as_short_tons(til
 
     assert truck(9.0) == SHORT
     assert truck(9.2) == LONG
+
+
+def test_rejected_times_are_recorded_with_the_way(tiles):
+    travel = tiles(*block(), west(access_restrictions=[deny(during="sunset")]))
+    manifest = subprocess.check_output(
+        [
+            "docker",
+            "run",
+            "--rm",
+            "-v",
+            f"{travel.volume}:/tiles:ro",
+            "--entrypoint",
+            "cat",
+            STOCK,
+            "/tiles/graph/manifest.json",
+        ]
+    )
+    (rejection,) = json.loads(manifest)["tiles"]["rejected_times"]
+    assert rejection == {"table": "access", "way_id": 4, "during": "sunset"}

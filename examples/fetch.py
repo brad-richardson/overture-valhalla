@@ -16,11 +16,11 @@ from pathlib import Path
 
 import duckdb
 
+from overture_valhalla.extract import LAYERS, select
 from overture_valhalla.releases import BUCKET, NotOnline, pick
 
 DATA = Path(__file__).parent.parent / "data"
 WRONG = {"UK": "GB", "EL": "GR"}
-FILES = ("segments", "points", "division_areas", "divisions")
 
 
 def boxes(con: duckdb.DuckDBPyConnection) -> tuple[float, list[tuple[float, ...]]]:
@@ -98,7 +98,10 @@ def main() -> None:
     have = note.read_text() if note.exists() else None
     if have and args.release and args.release != have:
         parser.error(f"{folder} has release {have}. Delete it to fetch {args.release}")
-    if have and config.exists() and all((folder / f"{f}.parquet").exists() for f in FILES):
+    area = {"box": args.box} if args.box else {"country": country}
+    if have:
+        select(folder, have, **area)
+    if have and config.exists() and all((folder / f"{f}.parquet").exists() for f in LAYERS):
         print(f"{folder} already has Overture {have}. Delete it to fetch it again")
         return
     try:
@@ -123,7 +126,7 @@ def main() -> None:
         if not con.execute("SELECT count(*) FROM part").fetchone()[0]:
             parser.error(f"Overture has no country with the code {country}")
         step, found = boxes(con)
-    folder.mkdir(parents=True, exist_ok=True)
+    select(folder, release, **area)
     note.write_text(release)
 
     def save(name: str, query: str) -> None:

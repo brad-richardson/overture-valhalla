@@ -178,7 +178,8 @@ look at OSM again. We write those intermediate files and let Valhalla do everyth
    `valhalla_build_tiles` from the `constructedges` stage.
 4. **Look up** (`lookup.py`). Turn a route's way ids back into segment ids with `way_map.parquet`.
 
-Anything left out is counted in the build output and listed by id in `build/skipped.parquet`.
+The transform lists skipped segments and rules in `build/skipped.parquet`. The native writer
+reports time expressions it cannot parse in its log and tile manifest. See [routing evidence](docs/routing-evidence.md).
 
 ## More
 

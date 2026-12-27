@@ -15,6 +15,7 @@ from pathlib import Path
 import duckdb
 
 from overture_valhalla.compare import Change, alarms, compare, read_trips
+from overture_valhalla.extract import LAYERS, select
 from overture_valhalla.loader import build
 from overture_valhalla.releases import BUCKET, NotOnline, online, pick
 from overture_valhalla.runtime import build_image
@@ -31,15 +32,14 @@ def regions() -> dict[str, dict]:
 def fetch(release: str, city: str) -> Path:
     """Download a city's roads, points and the countries and states around them, once."""
     folder = WORK / release / city
-    folder.mkdir(parents=True, exist_ok=True)
-    west, south, east, north = regions()[city]["bbox"]
+    bounds = regions()[city]["bbox"]
+    select(folder, release, box=bounds)
+    west, south, east, north = bounds
     inside = (
         f"bbox.xmin <= {east} AND bbox.xmax >= {west} "
         f"AND bbox.ymin <= {north} AND bbox.ymax >= {south}"
     )
-    missing = [n for n in ("segments", "points", "division_areas", "divisions")
-               if not (folder / f"{n}.parquet").exists()]  # fmt: skip
-    if missing:
+    if any(not (folder / f"{n}.parquet").exists() for n in LAYERS):
         try:
             pick(release)
         except NotOnline as exc:

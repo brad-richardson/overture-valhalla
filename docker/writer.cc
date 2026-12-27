@@ -163,17 +163,27 @@ OSMWay make_way(const std::vector<std::string>& c, OSMData& osmdata) {
 struct Times {
   std::map<std::string, size_t> unusable;
 
-  std::vector<uint64_t> parse(const std::string& during) {
+  // Optional scratch stream for the tile manifest. Text fields are already single TSV fields.
+  std::ofstream rejected;
+
+  std::vector<uint64_t> parse(const std::string& during, const char* table, uint64_t way) {
     auto found = get_time_range(during);
-    if (found.empty())
+    if (found.empty()) {
       ++unusable[during];
+      if (rejected.is_open())
+        rejected << table << '\t' << way << '\t' << during << '\n';
+    }
     return found;
   }
 };
 
-void write(const std::string& in, const std::string& out) {
+void write(const std::string& in, const std::string& out, const char* rejected) {
   OSMData osmdata{};
   Times times;
+  if (rejected) {
+    times.rejected.exceptions(std::ios::badbit | std::ios::failbit);
+    times.rejected.open(rejected);
+  }
   size_t complex_count = 0;
 
   struct Sign {
@@ -235,7 +245,6 @@ void write(const std::string& in, const std::string& out) {
     n.set_direction(p.control > 1 && (p.forward || p.backward));
   };
 
-  std::vector<uint64_t> way_ids;
   uint64_t max_way_id = 0, max_node_id = 0;
   {
     sequence<OSMWay> ways(out + "ways.bin", true);
@@ -256,7 +265,6 @@ void write(const std::string& in, const std::string& out) {
                  }
                  max_way_id = std::max(max_way_id, w.way_id());
                  ++osmdata.osm_way_count;
-                 way_ids.push_back(w.way_id());
                  ways.push_back(w);
                });
   }
@@ -286,7 +294,7 @@ void write(const std::string& in, const std::string& out) {
         ++way_index;
         count = 0;
       }
-      if (shape_index != count++ || way_index >= static_cast<int64_t>(way_ids.size()))
+      if (shape_index != count++ || way_index >= static_cast<int64_t>(osmdata.osm_way_count))
         throw std::runtime_error("way nodes do not match the ways");
       const auto node_id = number<uint64_t>(c[1]);
       const bool intersection = c[4] == "1";
@@ -305,7 +313,7 @@ void write(const std::string& in, const std::string& out) {
       max_node_id = std::max(max_node_id, node_id);
     });
     finish_way();
-    if (way_index + 1 != static_cast<int64_t>(way_ids.size()))
+    if (way_index + 1 != static_cast<int64_t>(osmdata.osm_way_count))
       throw std::runtime_error("way nodes do not match the ways");
   }
   osmdata.max_changeset_id_ = max_node_id;
@@ -325,14 +333,14 @@ void write(const std::string& in, const std::string& out) {
                  osmdata.access_restrictions.insert({way_id, r});
                  return;
                }
-               for (const uint64_t when : times.parse(c[6])) {
+               for (const uint64_t when : times.parse(c[6], "access", way_id)) {
                  r.set_value(when);
                  osmdata.access_restrictions.insert({way_id, r});
                }
              });
 
   read_table(in, "speeds", "way_id kmh during", [&](const auto& c) {
-    for (const uint64_t when : times.parse(c[2])) {
+    for (const uint64_t when : times.parse(c[2], "speeds", number<uint64_t>(c[0]))) {
       ConditionalSpeedLimit limit = {};
       limit.td_ = TimeDomain(when);
       limit.speed_ = std::min<uint32_t>(number<uint32_t>(c[1]), kMaxAssumedSpeed);
@@ -360,7 +368,7 @@ void write(const std::string& in, const std::string& out) {
         vias.push_back(number<uint64_t>(via));
       r.set_vias(vias);
       std::vector<uint64_t> when{0};
-      if (!c[5].empty() && (when = times.parse(c[5])).empty())
+      if (!c[5].empty() && (when = times.parse(c[5], "restrictions", r.from())).empty())
         return;
       osmdata.via_set.insert({r.from(), r.to()});
       osmdata.via_set.insert(vias.begin(), vias.end());
@@ -395,6 +403,8 @@ void write(const std::string& in, const std::string& out) {
             << " complex turn restrictions, " << osmdata.access_restrictions.size()
             << " access limits, " << signs.size() << " signs, " << points.size()
             << " signals, stops, gates and exits\n";
+  if (rejected)
+    times.rejected.close();
   for (const auto& [during, n] : times.unusable)
     std::cerr << "ignored " << n << " rule(s): Valhalla cannot represent the time '" << during
               << "'\n";
@@ -403,13 +413,13 @@ void write(const std::string& in, const std::string& out) {
 } // namespace
 
 int main(int argc, char** argv) {
-  if (argc != 3) {
-    std::cerr << "usage: overture-valhalla-writer <input_dir> <tile_dir>\n";
+  if (argc != 3 && argc != 4) {
+    std::cerr << "usage: overture-valhalla-writer <input_dir> <tile_dir> [rejected_times]\n";
     return 2;
   }
   try {
     std::filesystem::create_directories(argv[2]);
-    write(std::string(argv[1]) + "/", std::string(argv[2]) + "/");
+    write(std::string(argv[1]) + "/", std::string(argv[2]) + "/", argc == 4 ? argv[3] : nullptr);
   } catch (const std::exception& e) {
     std::cerr << "error: " << e.what() << "\n";
     return 1;

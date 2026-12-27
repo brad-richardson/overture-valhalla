@@ -37,7 +37,8 @@ fi
 rm -rf /tiles/graph
 mkdir -p /tiles/graph
 mv "$work/valhalla.json" /tiles/valhalla.json
-overture-valhalla-writer /load /tiles/graph
+overture-valhalla-writer /load /tiles/graph "$work/rejected"
+python3 /usr/local/bin/build_manifest.py --rejected "$work/rejected" "$work/manifest.json"
 valhalla_build_tiles -c /tiles/valhalla.json -s constructedges -e cleanup
 
 # Off unless asked for: count stop signs and signals in the turns of the drivers who meet them.

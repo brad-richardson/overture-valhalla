@@ -1027,3 +1027,30 @@ def test_connectors_that_cannot_have_their_own_ids_stop_the_build(project, monke
     monkeypatch.setattr(loader, "CONNECTOR_NODES", 1)
     with pytest.raises(RuntimeError, match="same node id"):
         result(project, road("ground", LINE, ENDS))
+
+
+def test_tied_points_keep_explicit_access_regardless_of_input_order(project):
+    a = point("gate", LINE[1], access="destination")
+    b = point("gate", LINE[1])
+    for pair in ([a, b], [b, a]):
+        cfg, out = project(mine=[road("r", LINE, ENDS)], points=pair)
+        assert build(cfg, out)["locations with tied infrastructure points"] == 1
+        (gate,) = table(out, "points")
+        assert gate["private"] == gate["tagged_access"] == "1"
+
+
+def test_tied_points_without_ids_choose_the_same_tags(project):
+    a = point("gate", LINE[1], access="no")
+    b = point("gate", LINE[1], access="yes")
+    seen = []
+    for pair in ([a, b], [b, a]):
+        out = result(project, road("r", LINE, ENDS), points=pair)
+        seen.append(table(out, "points"))
+    assert seen[0] == seen[1]
+
+
+def test_empty_identifier_fails_before_publication(project):
+    cfg, out = project(mine=[road("", LINE, ENDS)])
+    with pytest.raises(SchemaError, match="without an id"):
+        build(cfg, out)
+    assert not out.exists()

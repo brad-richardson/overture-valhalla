@@ -93,3 +93,21 @@ If the ID is missing or differs, check `--url` and `--way-map`. For older builds
 transform and rebuild the Docker image and tiles as described in the [quickstart](../README.md#try-it).
 For directions alone, add `--no-segments` or pass `None` as the Python `route` function's
 `way_map`. This skips tracing and omits the `segments` field from JSON.
+
+## Reusing a download
+
+The fetch example and regional checks write `selection.json` before downloading layers.
+It records the release, country or box, and a revision for the extraction rules. A repeated
+request can finish missing layers for the same selection. If the selection changed or the
+download predates this record, use a new name or move the cached directory aside before
+fetching again. Existing local Parquet files still work directly with `build`. The fetch
+example preserves an existing TOML file, so check its driving side and any custom edits
+when changing areas. The selection record does not verify the contents of edited files.
+
+## Tied infrastructure points
+
+At a shared position the last source wins, then the first class in alphabetical order.
+For ties within that class, prefer a point with an explicit `access` tag. Break remaining
+ties by point ID, sorted tag pairs and name. The summary counts locations tied on source
+and class, including identical duplicates. A deterministic choice does not settle conflicting
+real-world access rules.
