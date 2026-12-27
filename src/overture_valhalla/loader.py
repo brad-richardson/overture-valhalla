@@ -4,18 +4,20 @@ from __future__ import annotations
 
 import os
 import secrets
+import shutil
 import tempfile
 import time
 import tomllib
 from collections.abc import Iterator
 from concurrent.futures import ProcessPoolExecutor
+from contextlib import contextmanager
 from functools import partial
 from multiprocessing import get_context
 from pathlib import Path
 
 import duckdb
 
-from . import admins, manifest, points, records, roundabouts
+from . import admins, checkpoint, manifest, points, records, roundabouts
 from .graph import CLASSES, WGS84_A, WGS84_E2, Batch, Options, connect, flatten
 from .schema import REQUIRED, USED, columns, problem
 
@@ -475,7 +477,7 @@ def _export(con, work: Path, found: set[str]) -> int:
                      s.id IN (SELECT id FROM short_tons) AS short_tons, {_TILE} AS tile,
                      s.rowid // {PART} AS part
               FROM segments s LEFT JOIN placed USING (id))
-            TO {_quote(work / "segments.parquet")} (FORMAT parquet, ROW_GROUP_SIZE 10000)"""
+            TO {_quote(work / "segments.parquet")} (FORMAT parquet, COMPRESSION zstd, ROW_GROUP_SIZE 10000)"""
     )
     return parts
 
@@ -504,7 +506,10 @@ def _flatten_part(part: int, parts: int, work: Path, out: Path, options: Options
     first_way = part * (MAX_WAY_ID // parts) + 1
     first_node = CONNECTOR_NODES + part * 2**40 + 1
     rows = _rows(work / "segments.parquet", part)
-    return flatten(rows, out, part, first_way, first_node, options)
+    batch = flatten(rows, out, part, first_way, first_node, options)
+    if batch.counts["ways"] > MAX_WAY_ID // parts or first_way + batch.counts["ways"] > MAX_WAY_ID:
+        raise SchemaError(f"part {part} ran out of way IDs")
+    return batch
 
 
 def _connector_ids(con, batches: list[Batch]):
@@ -520,7 +525,26 @@ def _ranks(sources: list[dict], kind: str) -> list[int]:
     return [i for i, s in enumerate(sources) if s.get("type", "segment") == kind]
 
 
-def build(config_path: Path, out: Path) -> dict:
+@contextmanager
+def _staging(out: Path, scratch: Path | None):
+    """Keep results on the output filesystem and let DuckDB spill to separate local storage."""
+    out.parent.mkdir(parents=True, exist_ok=True)
+    if scratch is not None:
+        scratch.mkdir(parents=True, exist_ok=True)
+    parent = out if out.is_dir() else out.parent
+    with (
+        tempfile.TemporaryDirectory(prefix=".overture-", dir=parent) as stage,
+        tempfile.TemporaryDirectory(prefix=".overture-", dir=scratch or parent) as tmp,
+    ):
+        result, work = Path(stage) / "result", Path(tmp)
+        with duckdb.connect(work / "work.duckdb") as con:
+            yield con, work, result
+        _publish(result, out)
+
+
+def build(
+    config_path: Path, out: Path, *, save: Path | None = None, scratch: Path | None = None
+) -> dict:
     """Validate sources and write tile builder input to `out`. Returns a summary."""
     config = tomllib.loads(config_path.read_text())
     sources = config.get("source", [])
@@ -543,15 +567,44 @@ def build(config_path: Path, out: Path) -> dict:
         bool(config.get("infer_roundabouts", True)),
     )
 
-    out.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix=".overture-", dir=out.parent) as tmp:
-        return _build(config, sources, config_path, options, Path(tmp), out)
+    if save is not None and (
+        save.exists()
+        or save.resolve().is_relative_to(out.resolve())
+        or out.resolve().is_relative_to(save.resolve())
+    ):
+        raise SchemaError("choose a new checkpoint directory separate from the output")
+    if scratch and save and scratch.resolve().is_relative_to(save.resolve()):
+        raise SchemaError("choose scratch space outside the checkpoint")
+    with _staging(out, scratch) as (con, work, staged):
+        return _build(config, sources, config_path, options, work, staged, con, save)
 
 
-def _build(config, sources, config_path: Path, options: Options, work: Path, out: Path) -> dict:
+def _publish(staged: Path, out: Path):
+    """Only replace a previous transform once conversion succeeds. Install its manifest last."""
+    if not out.exists():
+        staged.rename(out)
+        return
+    (out / "manifest.json").unlink(missing_ok=True)
+    for old in out.glob("*.tsv"):
+        old.unlink()
+    for path in staged.iterdir():
+        if path.name != "manifest.json":
+            path.replace(out / path.name)
+    (staged / "manifest.json").replace(out / "manifest.json")
+
+
+def _build(
+    config,
+    sources,
+    config_path: Path,
+    options: Options,
+    work: Path,
+    out: Path,
+    con,
+    save: Path | None,
+) -> dict:
     base = config_path.parent
     lap = Laps()
-    con = duckdb.connect(work / "work.duckdb")  # on disk, so it may be larger than memory
     con.execute("INSTALL spatial; LOAD spatial; INSTALL httpfs; LOAD httpfs;")
     con.execute("SET s3_region = 'us-west-2'; SET enable_progress_bar = false")
     for statement in config.get("setup", []):  # e.g. attach a Postgres database
@@ -607,12 +660,7 @@ def _build(config, sources, config_path: Path, options: Options, work: Path, out
     kept = con.execute("SELECT count(*) FROM segments").fetchone()[0]
     changed = _overlay(con, sources)
     lap("combine the sources")
-    out.mkdir(parents=True, exist_ok=True)
-    (out / "manifest.json").unlink(missing_ok=True)
-    # The tile header is uint64. Keep the ID exactly representable in JSON clients.
-    build_id = (1 << 52) | secrets.randbits(52)
-    for old in out.glob("*.tsv"):
-        old.unlink()
+    out.mkdir()
     areas = admins.export(con, out, _ranks(sources, "division_area"), _ranks(sources, "division"),
                           options.drive_on_right)  # fmt: skip
     lap("countries and states")
@@ -628,9 +676,56 @@ def _build(config, sources, config_path: Path, options: Options, work: Path, out
     con.execute("DROP TABLE segments")
     lap("give connectors node ids and place points")
 
+    made = {k: v for s in sources for k, v in s.get("made", {}).items()}
+    stats = {
+        "replaced": total - kept,
+        "locations with tied infrastructure points": ties,
+        **made,
+        **changed,
+        "segments found to be roundabouts": len(found),
+        "countries and states": areas,
+    }
+    origin = manifest.provenance(config_path, sources, options)
+    if save is not None:
+        checkpoint.save(
+            save, con, work / "segments.parquet", out / "admins.tsv", parts, stats, origin
+        )
+        lap("save checkpoint")
+    return _finish(con, work, out, parts, stats, origin, lap)
+
+
+def resume(folder: Path, out: Path, *, scratch: Path | None = None) -> dict:
+    """Finish a prepared snapshot without rereading the original sources or executing setup SQL."""
+    lap = Laps()
+    if out.exists() or out.resolve().is_relative_to(folder.resolve()):
+        raise SchemaError("resume needs a new output directory outside the checkpoint")
+    try:
+        plan = checkpoint.read(folder)
+    except (ValueError, KeyError, OSError, TypeError) as exc:
+        raise SchemaError(f"cannot resume {folder}: {exc}") from exc
+    if scratch and any(scratch.resolve().is_relative_to(p.resolve()) for p in (folder, out)):
+        raise SchemaError("choose scratch space outside the checkpoint and new output")
+    with _staging(out, scratch) as (con, _, staged):
+        staged.mkdir()
+        if "admins.tsv" in plan["files"]:
+            shutil.copyfile(folder / "admins.tsv", staged / "admins.tsv")
+        con.execute("CREATE TABLE rail AS FROM read_parquet(?)", [str(folder / "rail.parquet")])
+        nodes = dict(
+            con.execute("FROM read_parquet(?)", [str(folder / "nodes.parquet")]).fetchall()
+        )
+        lap("load checkpoint")
+        return _finish(
+            con, folder, staged, plan["parts"], plan["stats"], plan["origin"], lap, nodes
+        )
+
+
+def _finish(con, work, out, parts, stats, origin, lap, nodes=None):
+    # The tile header is uint64. Keep the ID exactly representable in JSON clients.
+    build_id = (1 << 52) | secrets.randbits(52)
+    options = Options(**origin["options"])
     job = partial(_flatten_part, parts=parts, work=work, out=out, options=options)
-    if parts == 1:
-        batches = [job(0)]
+    if parts <= 1:
+        batches = [job(0)] if parts else []
     else:
         workers = min(parts, cores())
         # DuckDB has threads running, which a forked process would inherit in a broken state.
@@ -638,7 +733,8 @@ def _build(config, sources, config_path: Path, options: Options, work: Path, out
             batches = list(pool.map(job, range(parts)))
     counts = {k: sum(b.counts[k] for b in batches) for k in batches[0].counts} if batches else {}
     lap("make ways and nodes")
-    counts |= connect(batches, _connector_ids(con, batches), out)
+    lookup = _connector_ids(con, batches) if nodes is None else nodes.__getitem__
+    counts |= connect(batches, lookup, out)
     lap("turn restrictions and signs")
 
     # Read the planned parts only. The resolver contributes one additional skip file.
@@ -664,23 +760,13 @@ def _build(config, sources, config_path: Path, options: Options, work: Path, out
         f"""SELECT reason, count(DISTINCT segment_id) FROM {_quote(out / "skipped.parquet")}
             GROUP BY ALL ORDER BY 2 DESC, 1"""
     ).fetchall()
-    con.close()
     lap("way map and report")
-    made = {k: v for s in sources for k, v in s.get("made", {}).items()}
-    stats = {
-        "replaced": total - kept,
-        "locations with tied infrastructure points": ties,
-        **made,
-        **changed,
-        **counts,
-        "segments found to be roundabouts": len(found),
-        "countries and states": areas,
-    }
+    stats.update(counts)
     coverage = {
         "segments_by_source": dict(rows),
         "skipped_by_reason": dict(skipped),
         "counts": stats,
     }
-    manifest.write(out, build_id, config_path, sources, options, coverage)
+    manifest.write(out, build_id, origin, coverage)
     lap("build manifest")
     return {"rows": rows, "skipped": skipped, **stats, "seconds": lap.seconds}

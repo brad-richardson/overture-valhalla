@@ -83,10 +83,39 @@ docker compose -p ov-green run --rm -T --no-deps --pull never --entrypoint sh ti
 Repeat for `ov-blue` and set `TIMEZONES=1` for both projects below. The quickstart map uses
 online map styles and tiles. The saved closure demo works offline.
 
+## Restart after input preparation
+
+The ordinary `build` command keeps no checkpoint. For a large input, choose a **new** directory
+outside the output folder. These examples use the Luxembourg config from the quickstart.
+
+```bash
+uv run overture-valhalla build data/lu.toml --out build/first --checkpoint build/prepared
+uv run overture-valhalla resume build/prepared --out build/retry
+```
+
+The first command verifies and combines the sources, places points, identifies roundabouts and
+assigns connector node IDs. It saves that state, then continues through normal conversion.
+After the `complete` marker appears you can copy the entire checkpoint and run the second
+command with no config, original inputs or setup SQL. The snapshot includes road data and source
+names. Give it the same access controls as the source data. Only open trusted snapshots.
+
+The checkpoint is a private format. Use the same checkout and Python and package versions.
+Resume verifies the plan and file checksums, reruns **all** conversion parts and resolves
+turns and signs together. It uses a fresh build ID and requires a new output directory. Keep
+that output's map with the tiles built from it. Changes to source data or options need a new
+build. A checkpoint cannot resume a partially written native graph or skip individual workers.
+
+Both commands accept `--scratch DIR` for the main DuckDB database and preparation files. Keep
+it separate from the checkpoint. On resume, settings from the original setup SQL, including
+resource limits, are not replayed. Use process or container limits if needed.
+
 ## Plan memory and disk
 
 Start with [measured costs by area](large-areas.md). Allow space for inputs, both transforms,
-both graphs and temporary files. The transform writes scratch data next to its output and
+both graphs and temporary files. The transform stages a complete candidate on the output filesystem and by default keeps
+its work database there too. A failed conversion leaves existing files intact. Updating a
+populated directory then replaces files one by one with the manifest last. Keep separate
+directories when readers are active or a crash during replacement must be recoverable.
 Valhalla works in the tile volume. Check both filesystems, including Docker Desktop's disk limit.
 
 - In the TOML, put `setup = ["SET memory_limit = '8GB'", "SET threads = 4"]` before the first

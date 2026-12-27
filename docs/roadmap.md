@@ -15,9 +15,13 @@ for proposed work on data quality, compressed Parquet, recovery and scale.
 
 Keep a complete build easy to run on one machine with DuckDB, Python and the stock Valhalla
 service. A larger pipeline should be able to run the same conversion in parts, retry work and
-inspect the result before starting the native tile builder. These are proposals in delivery order.
+inspect the result before starting the native tile builder. The remaining work is listed in delivery order.
 
 ### 1. Make a result easy to explain and repeat
+
+Available now are [download selection checks and deterministic point ties](input.md#reusing-a-download)
+and a [record of rejected time rules](routing-evidence.md#find-the-original-segment-for-a-rejected-time)
+in the tile manifest.
 
 - Record which Overture release, area, source selections and options produced an extract. Detect
   a changed area or an incomplete cache before reusing it. Keep local files and SQL inputs useful.
@@ -31,6 +35,9 @@ A contributor should be able to reproduce a finding on a small fixture and see w
 changed the result. A successful workaround should leave the underlying finding visible.
 
 ### 2. Use compressed Parquet between stages
+
+Prepared segments, the sorted way map and the skip report now use Zstd Parquet. The map and
+skip report no longer pass through delimited text. The native writer still reads ordered TSVs.
 
 - Give each way node an explicit way ID and shape index. Write typed, Zstd-compressed Parquet
   for the conversion tables. Keep original IDs as strings and preserve the build ID in
@@ -46,8 +53,10 @@ retiring the old path. Compare time, memory and peak disk use as well as final s
 
 ### 3. Resume builds and move work between machines
 
-- Offer an optional work directory and a separate location for scratch space. Keep the existing
-  single-command build and avoid a persistent cache by default.
+The [optional checkpoint](runbook.md#restart-after-input-preparation) lets a second process
+restart from prepared inputs. Work files can use a separate scratch disk.
+
+- Add per-part retries while keeping the default single-command build free of persistent caches.
 - Save a plan with stable logical parts and ID ranges. Verify each completed part, then publish
   one manifest listing exactly the outputs to read. Keep the previous completed build usable.
 - Let a second process finish the conversion from those files. Combine turn sequences, junction

@@ -72,7 +72,11 @@ The other lost turn restrictions that named Overture's connector ids.
 
 ## Keeping tiles and segment IDs together
 
-Each `build` assigns a fresh ID, even if the inputs are unchanged. Keep the output folder
+The converter writes `way_map.parquet` and `skipped.parquet` directly from typed rows.
+Both use Zstd compression. The map is sorted by way ID with a target of 16,384 rows per
+group so lookups can skip ranges of unrelated IDs. Original segment IDs remain strings.
+
+Each `build` or [checkpoint restart](runbook.md#restart-after-input-preparation) assigns a fresh ID, even if the inputs are unchanged. Keep the output folder
 together until the tiles are built. To serve the tiles on another machine, you can keep just
 `way_map.parquet` on the machine where you run `route`.
 
