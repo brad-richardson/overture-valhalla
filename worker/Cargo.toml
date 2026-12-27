@@ -3,6 +3,12 @@ name = "ov-worker"
 version = "0.1.0"
 edition = "2021"
 publish = false
+license = "MIT"
+description = "Convert prepared Overture roads to Parquet inputs for Valhalla"
+
+[[bin]]
+name = "_ov-worker"
+path = "src/main.rs"
 
 [dependencies]
 arrow-array = "57"

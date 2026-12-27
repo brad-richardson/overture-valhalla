@@ -27,7 +27,7 @@ def _docker(*args: str | Path) -> str:
 
 
 def build_image() -> str:
-    """Use an explicitly selected local image, or build the writer from this checkout."""
+    """Use an explicitly selected local image, or build the packaged writer."""
     if VERSION not in SUPPORTED:
         raise ValhallaError(f"Unsupported Valhalla {VERSION}. Choose from {', '.join(SUPPORTED)}.")
     if PREBUILT:
@@ -38,9 +38,9 @@ def build_image() -> str:
                 f"{BUILDER} needs a tile writer for Valhalla {VERSION}, got {version!r}"
             )
         return BUILDER
-    context = Path(__file__).resolve().parents[2] / "docker"
+    context = Path(__file__).with_name("docker").resolve()
     if not (context / "Dockerfile").exists():
-        raise ValhallaError("Run this command from a source checkout with uv run.")
+        raise ValhallaError("The packaged tile writer is missing. Reinstall overture-valhalla.")
     _docker("build", "-q", "-t", BUILDER, "--build-arg", f"VALHALLA_VERSION={VERSION}", context)
     return BUILDER
 

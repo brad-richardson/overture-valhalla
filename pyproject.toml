@@ -7,9 +7,6 @@ license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = ["duckdb>=1.4", "overture-schema-theme-transportation>=2.1"]
 
-[project.scripts]
-overture-valhalla = "overture_valhalla.cli:main"
-
 [project.optional-dependencies]
 direct = [
     "valhalla-proto>=3.9.0",
@@ -19,8 +16,30 @@ direct = [
 dev = ["numpy>=2.4", "overture-schema-theme-base>=2.1", "pytest", "ruff"]
 
 [build-system]
-requires = ["hatchling"]
-build-backend = "hatchling.build"
+requires = ["maturin==1.17.1"]
+build-backend = "maturin"
+
+[tool.maturin]
+manifest-path = "worker/Cargo.toml"
+bindings = "bin"
+python-source = "src"
+python-packages = ["overture_valhalla"]
+locked = true
+profile = "release"
+# Bin bindings do not support [project.scripts]. Wheel installers rewrite
+# the #!python launcher to use the interpreter that installed the package.
+data = "worker/wheel-data"
+# Follow the link to the same Docker context used by Compose.
+include = [{ path = "src/overture_valhalla/docker/*", format = ["sdist", "wheel"] }]
+
+[tool.uv]
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "worker/Cargo.toml" },
+    { file = "worker/Cargo.lock" },
+    { file = "worker/src/**/*.rs" },
+    { file = "worker/wheel-data/scripts/*" },
+]
 
 [tool.ruff]
 line-length = 100
