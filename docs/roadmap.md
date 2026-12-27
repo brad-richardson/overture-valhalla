@@ -4,15 +4,15 @@ Build a routing graph on one machine, trace a trip back to its source roads and 
 what changed between two builds. Larger jobs should be able to run the same conversion
 on an existing cluster. Local builds need neither Spark nor a cloud account.
 
-**First, verify which roads a route used.** On a [London replay](routing-evidence.md#route-segment-attribution),
-the two methods we tested identified different source segments on 41 of 400 trips.
-We want to understand those differences before changing how we store or retrieve the IDs.
+**Keep source information with the conversion output.** We can now [compare a route
+with its retrace](routing-evidence.md#route-segment-attribution) before changing the
+format of the lookup tables.
 
 ## Milestone progress
 
 | Order | Milestone | Where we are | Next deliverable |
 |---|---|---|---|
-| 1 | [Route attribution](#1-verify-route-attribution) | Compared two ways to identify roads on Valhalla 3.9.3 | A repeatable comparison on the same tiles |
+| 1 | [Route attribution](#1-verify-route-attribution) | Complete · [comparison and results](routing-evidence.md#route-segment-attribution) | Keep the diagnostic opt-in |
 | 2 | [Parquet and provenance](#2-keep-source-information-with-each-way) | Tested source columns on the ways themselves | A versioned, private worker contract and compatibility tests |
 | 3 | [Portable conversion](#3-package-one-conversion-worker) | Measured a standalone Rust prototype | Packaged worker trials against the Python reference |
 | 4 | [Distributed assembly](#4-move-only-the-tables-each-stage-needs) | Local retries, object storage and a PySpark example work | Resolve turns and signs without copying all road geometry |
@@ -25,13 +25,13 @@ for the features available in the normal installation.
 
 - [x] Compare the segment sequences obtained from Protobuf way IDs and from retracing
   the same shape on [400 London trips](../checks/trips/london.csv).
-- [ ] Add a comparison command for one trip or a trip CSV. Verify the build ID for both
+- [x] Add a comparison command for one trip or a trip CSV. Verify the build ID for both
   paths, show the first differing edge and separate endpoint differences from those
   inside the route. Start with `london-auto-6` and `london-bicycle-47`.
-- [ ] Turn explained cases into small fixtures with known expected paths. Cover partial
+- [x] Turn explained cases into small fixtures with known expected paths. Cover partial
   edges, repeated roads and multiple legs. Distinguish a way's span on its source
   segment from the portion a trip actually traversed.
-- [ ] Test direct attribution on [each supported Valhalla version](runbook.md#valhalla-compatibility).
+- [x] Test direct attribution on [each supported Valhalla version](runbook.md#valhalla-compatibility).
   Compare accuracy, request count and latency before choosing a default. Keep JSON
   routing and directions without segment lookup available.
 

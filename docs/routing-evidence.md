@@ -31,23 +31,59 @@ gap numbers. They describe particular releases and examples.
 The CLI asks for a JSON route, then sends its shape to `trace_attributes` to recover
 numeric way IDs. Matching a shape to roads can introduce ambiguity. Valhalla 3.9.3
 can also return the original path in one [Protobuf response](https://github.com/valhalla/valhalla/blob/3.9.3/src/tyr/serializers.cc#L185-L238).
-This was a local experiment with the [Rust worker](large-areas.md#comparing-python-and-rust-workers).
-The CLI still uses JSON.
 
-On the London 2026-12-16.0 build we tested the [400 fixed trips](../checks/trips/london.csv)
-against the same running service. For each trip we sent a binary `/route` request
-with `format=pbf` and selected both `trip` and `directions` in `pbf_field_selector`.
-We took [way IDs from the trip edges](https://github.com/valhalla/valhalla/blob/3.9.3/proto/descriptors/trip.proto#L195)
-and separately from retracing the same leg's shape. Both paths checked `osm_changeset`
-against the map's build ID. We compared the resulting sequences of source segment IDs
-after collapsing consecutive repeats.
+The optional diagnostic takes the [comparison CSV](compare.md) and a matching service
+and map. Use a running London build for these examples. Omit `--trip` for all 400.
 
-All 400 shapes matched the JSON routes. Segment sequences agreed on 359 trips.
-On 35 the differences were confined to the ends, including an extra final segment
-from tracing on `london-auto-6`. Six had an interior difference, including
-`london-bicycle-47`. A repeated comparison gave the same differences. These counts
-describe agreement between methods. To judge a discrepancy, inspect the directed
-edges, how much of each was traversed and where the endpoints snapped.
+```sh
+uv run --extra direct overture-valhalla check-attribution checks/trips/london.csv \
+    --trip london-bicycle-47 --way-map build/way_map.parquet --url http://127.0.0.1:8190
+```
+
+Each comparison requests a Protobuf route, an independent JSON route to check the
+shape, and a retrace of the **Protobuf** shape. Both route requests suppress
+instructions. Every Protobuf leg and every trace chunk must match the map's build
+ID. The JSON route alone carries no build ID. Each CSV row has two endpoints.
+An unreachable route is reported as `no_route`, `direct_only` or `json_only`.
+A service failure or build mismatch stops the check.
+
+For different directed edge sequences, `index` gives the first mismatch, counting
+from zero. A missing side means that path ended. `way_on_segment` gives the full
+way's span on its original segment. `travel_on_edge` gives fractions along the
+directed graph edge, which can be just one part of that way. Comparing edge IDs
+ignores small differences in those fractions. For the segment comparison, collapse
+only adjacent visits with the same source and ID. An interior edit takes precedence
+over an endpoint edit. Paths with no shared segment count as interior differences.
+
+On London 2026-12-16.0 with Valhalla 3.9.3, all [400 trips](../checks/trips/london.csv)
+had matching JSON and Protobuf shapes. Two runs gave the same agreement counts.
+
+| Result | Trips |
+| --- | ---: |
+| Same directed edges | 343 |
+| Different edges, same segment sequence | 16 |
+| Only endpoint segment edits | 35 |
+| Interior segment edits | 6 |
+
+- On `london-auto-6` at edge 216, the route uses the final four metres of its last
+  segment. The trace instead reports the next road with start and end both at
+  zero. That adds a segment with no travel on it.
+- On `london-bicycle-47` at edge 3, the route takes a cycleway and the trace selects
+  a service road. The source geometries share both connectors, with different
+  intermediate coordinates. Removing zero-length visits would leave this discrepancy.
+
+The [known paths](../tests/test_attribution.py) include partial traversals and a
+return leg on each supported Valhalla version. Direct edges identify the route
+Valhalla selected. Shape matching can choose a different road. Neither checks the
+underlying map against conditions on the ground.
+
+On a shared Linux host with Python 3.14 and the 3.9.3 Python bindings, the median
+direct request including decoding took 63 ms. JSON plus retracing took 33 ms
+(median of per-trip sums). This was a serial loopback Docker run, excluding the
+shared Parquet lookup. The two approaches needed 400 and 800 requests respectively.
+Higher network latency could change the balance. Keep normal JSON routing and
+directions, including `--no-segments`, while the direct client remains an opt-in
+diagnostic for investigating attribution.
 
 ### Way boundaries
 

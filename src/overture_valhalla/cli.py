@@ -82,6 +82,13 @@ def main() -> int:
         action="store_true",
         help="exit successfully even when a threshold is crossed",
     )
+    check = sub.add_parser("check-attribution", help="compare route edges with shape matching")
+    check.add_argument("trips", type=Path, help="CSV of trips")
+    check.add_argument("--trip", metavar="ID", help="run a single trip")
+    check.add_argument("--url", default="http://127.0.0.1:8190")
+    check.add_argument(
+        "--way-map", default=Path("build/way_map.parquet"), help="local path or HTTP(S) URL"
+    )
     r = sub.add_parser("route", help="travel between points and show the original segment ids")
     r.add_argument("coords", type=float, nargs="+", metavar="LON LAT")
     r.add_argument("--mode", default="auto", help="auto, bicycle, pedestrian, truck, bus...")
@@ -104,6 +111,17 @@ def main() -> int:
             from .explore import run
 
             run([args.before, args.after] if args.after else [args.before], args.port)
+            return 0
+        if args.cmd == "check-attribution":
+            from .attribution import check
+            from .compare import read_trips
+
+            trips = read_trips(args.trips)
+            if args.trip is not None:
+                trips = [t for t in trips if t.id == args.trip]
+                if not trips:
+                    raise SchemaError(f"unknown trip ID {args.trip!r}")
+            print(json.dumps(check(http(args.url), args.way_map, trips), indent=2))
             return 0
         if args.cmd == "compare":
             from .validation import run
