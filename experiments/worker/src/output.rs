@@ -14,6 +14,16 @@ pub fn writer(path: &Path, schema: SchemaRef) -> Result<ArrowWriter<File>> {
     let props = WriterProperties::builder()
         .set_compression(Compression::ZSTD(ZstdLevel::try_new(3)?))
         .set_max_row_group_size(GROUP)
+        // Coordinates and source IDs rarely repeat. Monotone way IDs fit small deltas.
+        .set_column_dictionary_enabled("segment_id".into(), false)
+        .set_column_dictionary_enabled("way_id".into(), false)
+        .set_column_encoding(
+            "way_id".into(),
+            parquet::basic::Encoding::DELTA_BINARY_PACKED,
+        )
+        .set_column_dictionary_enabled("node_id".into(), false)
+        .set_column_dictionary_enabled("lon".into(), false)
+        .set_column_dictionary_enabled("lat".into(), false)
         .build();
     Ok(ArrowWriter::try_new(
         File::create_new(path)?,
