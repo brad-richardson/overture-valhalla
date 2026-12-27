@@ -58,6 +58,10 @@ which checks Linux compatibility and exercises each wheel on Python 3.11 and
 3.14. The workflow uploads artifacts to the run. The project does not publish
 these builds to PyPI.
 
+Prefer the wheel or a checkout for installation. If pip builds from a source
+archive, the CLI script can lose its executable bit. Use
+`python -m overture_valhalla` in that environment.
+
 ## Upgrading from the two-package trial
 
 Use a fresh environment or uninstall the separate `ov-worker` package. Remove

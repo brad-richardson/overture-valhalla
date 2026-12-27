@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 from collections import Counter
 from collections.abc import Iterable
 from itertools import count, groupby, pairwise
@@ -29,7 +28,6 @@ from .sql import literal
 MAX_VIAS = 31
 # Valhalla applies a turn restriction without a mode to these
 TURNING = CAR | MOPED | TAXI | BUS | BIKE | TRUCK | EMERGENCY | MOTORCYCLE
-WGS84_A, WGS84_E2 = 6378137.0, 0.00669437999014
 SHARP = 120  # degrees
 # Between the turns from one side and from the other, to tell whose exits they are.
 CLEAR = 20  # degrees
@@ -68,20 +66,6 @@ class Branch(NamedTuple):
 class Batch(NamedTuple):
     counts: dict[str, int]
     sources: Counter[str]
-
-
-def _metres(lon0: float, lat0: float, lon1: float, lat1: float) -> float:
-    """Length on the WGS84 ellipsoid, which Overture's `at` and `between` are fractions of.
-
-    With a sphere, a connector on a long road lands metres from its vertex, so a second node is
-    made beside it, and a gate or signal on the vertex is no longer at the junction.
-    """
-    sin2 = math.sin(math.radians((lat0 + lat1) / 2)) ** 2
-    w = 1 - WGS84_E2 * sin2
-    east = WGS84_A / math.sqrt(w)
-    north = east * (1 - WGS84_E2) / w
-    return math.hypot(math.radians(lon1 - lon0) * east * math.sqrt(1 - sin2),
-                      math.radians(lat1 - lat0) * north)  # fmt: skip
 
 
 def _text(value: str | None) -> str:

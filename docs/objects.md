@@ -170,11 +170,13 @@ uv run --with boto3 --with 'pyspark==3.5.10' spark-submit --master 'local[2]' \
   --prefix routing/example --out build/spark-local
 ```
 
-On London 2026-12-16.0, three conversion tasks on two local Spark slots produced
-the same coverage, schemas and rows as shared-file assembly across all 19 Parquet
-files with the sorted export off. The split path using `--resolve-only` followed
-by `materialize` on the host also matched. This exercise used an S3 emulator. It excludes
-network performance and provider-specific behavior.
+On Massachusetts 2026-11-18.0, the installed wheel converted 19 checkpoint
+parts on four local Spark slots. With `--resolve-only` followed by `materialize`,
+coverage, schemas and rows matched shared-file assembly across all 99 Parquet
+files with the sorted export off. The earlier three-part London 2026-12-16.0
+check on two slots matched all 19 files. Both runs used a local S3 emulator.
+They check the handoff and exclude network performance and provider-specific
+behavior.
 
 The example collects all references in memory. Spark can retry individual tasks within
 a job. Restarting the example submits every part again. Use the Python API above to

@@ -18,7 +18,7 @@ from pathlib import Path
 import duckdb
 
 from . import admins, checkpoint, manifest, records, roundabouts
-from .graph import WGS84_A, WGS84_E2, Batch, Options, connect
+from .graph import Batch, Options, connect
 from .rust import Rust
 from .schema import POINT_CLASSES, REQUIRED, ROAD_CLASSES, USED, columns, problem
 from .sql import literal, quote
@@ -207,6 +207,7 @@ def _load_divisions(con, rank: int, src: dict, base: Path) -> list[str]:
 
 
 # Keep distance calculations in sync with worker/src/geometry.rs.
+WGS84_A, WGS84_E2 = 6378137.0, 0.00669437999014
 _METRES = f"""CREATE OR REPLACE TEMP MACRO wgs84_w(lat0, lat1) AS
                 1 - {WGS84_E2} * sin(radians((lat0 + lat1) / 2)) ** 2;
               CREATE OR REPLACE TEMP MACRO metres(lon0, lat0, lon1, lat1) AS

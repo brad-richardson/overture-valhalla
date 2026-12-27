@@ -6,7 +6,7 @@ import pytest
 from conftest import deny, parquet, point, road, when
 
 from overture_valhalla import loader, lookup
-from overture_valhalla.graph import TURNING, _metres
+from overture_valhalla.graph import TURNING
 from overture_valhalla.loader import SchemaError, build
 from overture_valhalla.rules import (
     BIKE,
@@ -991,13 +991,20 @@ def test_made_connectors_join_an_earlier_source(project):
     assert summary["  touching an earlier source's road between its connectors"] == 1
 
 
-def test_sql_and_python_measure_alike():
-    con = duckdb.connect()
-    con.execute(loader._METRES)
-    for a, b in pairwise(BENT):
-        assert con.execute("SELECT metres(?, ?, ?, ?)", [*a, *b]).fetchone()[0] == pytest.approx(
-            _metres(*a, *b), rel=1e-9
-        )
+def test_sql_and_rust_measure_alike(project):
+    # The level change snaps to vertex 14. Check its actual fractional distance,
+    # including the extra precision that the rounded input does not provide.
+    levels = [{"value": -1, "between": [0.0, 0.600747682]}]
+    out = result(project, road("bent", BENT, ENDS, level_rules=levels))
+    left, right = parquet(out / "ways.0000.parquet")
+    with duckdb.connect() as con:
+        con.execute(loader._METRES)
+        steps = [
+            con.execute("SELECT metres(?, ?, ?, ?)", [*a, *b]).fetchone()[0]
+            for a, b in pairwise(BENT)
+        ]
+    assert left["to_frac"] == right["from_frac"]
+    assert left["to_frac"] == pytest.approx(sum(steps[:14]) / sum(steps), rel=1e-10)
 
 
 def test_make_connectors_must_be_true_or_false(project):

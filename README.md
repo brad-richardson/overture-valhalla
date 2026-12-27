@@ -24,7 +24,11 @@ the details, and [schema coverage](docs/coverage.md) lists every field.
 
 For the [prebuilt wheel](docs/worker-wheels.md), you need [uv](https://docs.astral.sh/uv/)
 and Docker. The wheel includes the CLI and Rust converter. You can try the demo
-without a checkout or compiler.
+without a checkout or compiler. After unzipping the wheel into `build/wheels/`, run
+
+```bash
+uvx --from build/wheels/*.whl overture-valhalla demo
+```
 
 For the examples below, use git, Docker with Compose and uv. Install a current
 stable Rust toolchain and C compiler for the first source build, or

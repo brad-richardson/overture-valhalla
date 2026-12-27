@@ -1,6 +1,6 @@
 [project]
 name = "overture-valhalla"
-version = "0.0.1"
+version = "0.1.0"
 description = "Build routing tiles for an unmodified Valhalla from data that follows the Overture schema"
 license = "MIT"
 license-files = ["LICENSE"]

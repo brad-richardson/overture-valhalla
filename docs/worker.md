@@ -59,7 +59,7 @@ Write Zstd Parquet files with the same numbered suffix, including typed empty fi
 types. Emit `ways` in increasing ID order with the original segment ID, source and
 start and end fractions. Preserve `shape_index` in `waynodes` and `rule_index` in
 `access` and `speeds`. Also return `points`, `pieces`, `branches`, `skipped` and
-`rules`. The last is the [projection of original turn and sign rows](../src/overture_valhalla/checkpoint.py)
+`rules`. The last is the [projection of original turn and sign rows](../worker/src/main.rs)
 with their nested types intact. Assembly resolves cross-part turns and signs, merges
 reports and optionally projects a sorted map from the ways.
 
