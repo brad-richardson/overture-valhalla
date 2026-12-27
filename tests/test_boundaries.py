@@ -38,11 +38,14 @@ def interchange():
     ]  # fmt: skip
 
 
-def check_routes(folder):
-    with runtime.serve(folder) as call:
+def check_routes(folder, *, tiles=None):
+    export = folder / "way_map.parquet"
+    with runtime.serve(folder, tiles=tiles) as call:
 
         def travel(mode, end, expected):
-            result = lookup.route(call, folder / "way_map.parquet", [(9.987, 1.01), end], mode)
+            result = lookup.route(
+                call, export if export.exists() else folder, [(9.987, 1.01), end], mode
+            )
             assert [s["id"] for s in result["segments"]] == expected
             return result["trip"]["legs"][0]
 

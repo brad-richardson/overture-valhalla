@@ -17,9 +17,15 @@ def main():
     parser.add_argument("--no-way-map", action="store_true", help="skip the sorted map export")
     parser.add_argument("--bucket", required=True)
     parser.add_argument("--prefix", required=True)
-    parser.add_argument("--out", type=Path, required=True)
+    target = parser.add_mutually_exclusive_group(required=True)
+    target.add_argument("--out", type=Path)
+    target.add_argument(
+        "--resolve-only", action="store_true", help="print a reference for a separate writer host"
+    )
     args = parser.parse_args()
-    if args.out.exists():
+    if args.resolve_only and args.no_way_map:
+        parser.error("choose the map export on the writer host")
+    if args.out and args.out.exists():
         parser.error("choose a new output directory")
 
     bucket, prefix = args.bucket, args.prefix
@@ -42,6 +48,9 @@ def main():
             receipts = jobs.map(convert).collect()
         finally:
             spark.stop()
+    if args.resolve_only:
+        print("Resolution", coordinator.resolve(plan_id, receipts))
+        return
     coordinator.assemble(plan_id, receipts, args.out, export_map=not args.no_way_map)
     print(args.out / "manifest.json")
 

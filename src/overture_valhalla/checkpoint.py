@@ -172,20 +172,54 @@ def select_parts(plan, receipts, locate):
     return ready
 
 
-def check_tables(con, out, batches):
+def save_resolution(folder, plan, ready):
+    """Pin the exact worker results used to resolve cross-part turns and signs."""
+    _seal(
+        folder,
+        {
+            "format": records.FORMAT,
+            "routing_rules": records.ROUTING_RULES,
+            "checkpoint": plan["digest"],
+            "receipts": [ready[i]["digest"] for i in range(plan["parts"])],
+            "files": _inventory(folder),
+        },
+    )
+    return read_resolution(folder)
+
+
+def read_resolution(folder):
+    data = _open(folder)
+    if not isinstance(data.get("receipts"), list) or not data.get("checkpoint"):
+        raise ValueError("invalid resolution reference")
+    index = len(data["receipts"])
+    expected = {f"{name}.{index:04}.parquet" for name in records.GLOBAL + records.REPORTS}
+    if not isinstance(data.get("files"), dict) or set(data["files"]) != expected:
+        raise ValueError("unexpected resolution inventory")
+    return data
+
+
+def check_schemas(con, out, tables, indices):
     """A valid digest alone cannot catch a worker emitting obsolete or reordered columns."""
-    if not batches:
-        return
-    for name in records.LOCAL + records.REPORTS + records.LINKS:
+    for name in tables:
         con.execute(f"CREATE OR REPLACE TEMP TABLE expected ({records.SCHEMAS[name]})")
         expected = con.execute("DESCRIBE expected").fetchall()
-        for part in range(len(batches)):
+        for part in indices:
             path = out / f"{name}.{part:04}.parquet"
             actual = con.execute(
                 "DESCRIBE FROM read_parquet(?, hive_partitioning=false)", [literal(path)]
             ).fetchall()
             if [row[:2] for row in actual] != [row[:2] for row in expected]:
                 raise ValueError(f"incompatible schema for {path.name}")
+
+
+def check_tables(con, out, batches, *, resolved=False):
+    parts = len(batches)
+    if resolved:
+        check_schemas(con, out, records.GLOBAL + records.REPORTS, [parts])
+    if not parts:
+        return
+    tables = records.LOCAL + records.REPORTS
+    check_schemas(con, out, tables if resolved else tables + records.LINKS, range(parts))
     # The optional map streams in file order and inline readers prune by these ranges.
     width = records.MAX_WAY_ID // len(batches)
     for part, batch in enumerate(batches):
