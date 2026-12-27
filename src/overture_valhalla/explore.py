@@ -11,6 +11,7 @@ import duckdb
 
 from .compare import BIT
 from .lookup import Call, NoRoute, ValhallaError, _decode, map_id, route, segments
+from .records import files
 from .rules import (
     MAX_AXLES,
     MAX_HEIGHT,
@@ -25,7 +26,7 @@ from .sql import literal
 
 # At low zoom show major roads first and tell the reader to zoom in for the rest.
 LIMIT = 2500
-READ = """read_csv(?, delim='\t', header=true, quote='', escape='', all_varchar=true, hive_partitioning=false)"""
+READ = "read_parquet(?, hive_partitioning=false)"
 
 
 class Network:
@@ -35,27 +36,21 @@ class Network:
         self.con, self.call = con, call
         self.mapping = folder / "way_map.parquet"
         self.build_id = map_id(self.mapping)
+        ways = files(folder, "ways")
+        if not ways:
+            raise ValhallaError(f"No roads to draw in {folder}")
 
-        def files(name):
-            return sorted(literal(f) for f in folder.glob(f"{name}.*.tsv"))
-
-        # Within each part, waynodes runs in the same order as ways. Each new way
-        # starts at shape_index 0. Preserve input order even on a parallel scan.
         con.execute(
             f"""CREATE TABLE roads AS
-                WITH vertices AS (
-                    SELECT sum((shape_index='0')::INT) OVER (ORDER BY ordinality) AS i,
-                           shape_index::INT AS k, lon::DOUBLE AS x, lat::DOUBLE AS y
-                    FROM {READ} WITH ORDINALITY),
-                lines AS (
-                    SELECT i, list([x, y] ORDER BY k) AS points, min(x) AS west, max(x) AS east,
-                           min(y) AS south, max(y) AS north FROM vertices GROUP BY i),
-                ways AS (SELECT * EXCLUDE (way_id), way_id::BIGINT AS way_id
-                         FROM {READ} WITH ORDINALITY)
-                SELECT lines.*, ways.*, m.segment_id, m.source, m.from_frac, m.to_frac
-                FROM ways JOIN lines ON i=ways.ordinality
-                JOIN read_parquet(?, hive_partitioning=false) m USING(way_id)""",
-            [files("waynodes"), files("ways"), literal(self.mapping)],
+                WITH lines AS (
+                    SELECT way_id, list([lon, lat] ORDER BY shape_index) AS points,
+                           min(lon) AS west, max(lon) AS east, min(lat) AS south, max(lat) AS north
+                    FROM {READ} GROUP BY way_id)
+                SELECT ways.*, lines.* EXCLUDE (way_id),
+                       m.segment_id, m.source, m.from_frac, m.to_frac
+                FROM {READ} ways JOIN lines USING (way_id)
+                JOIN {READ} m USING (way_id)""",
+            [files(folder, "waynodes"), ways, literal(self.mapping)],
         )
         self.bounds = con.execute(
             "SELECT min(west), min(south), max(east), max(north) FROM roads"
@@ -63,12 +58,12 @@ class Network:
         if self.bounds[0] is None:
             raise ValhallaError(f"No roads to draw in {folder}")
         for name in ("access", "speeds", "restrictions"):
-            con.execute(f"CREATE TABLE {name} AS FROM {READ}", [files(name)])
+            con.execute(f"CREATE TABLE {name} AS FROM {READ}", [files(folder, name)])
 
     def roads(self, bounds):
         west, south, east, north = bounds
         rows = self.con.execute(
-            """SELECT segment_id, coalesce(name, ref), road_class::INT, points FROM roads
+            """SELECT segment_id, coalesce(nullif(name, ''), ref), road_class, points FROM roads
                WHERE east >= ? AND north >= ? AND west <= ? AND south <= ?
                ORDER BY road_class, way_id LIMIT ?""",
             [west, south, east, north, LIMIT + 1],
@@ -100,38 +95,38 @@ class Network:
 
     def _part(self, road, mode):
         bit = BIT[mode]
-        way = [str(road["way_id"])]
-        access = [bool(int(road[f"modes_{d}"]) & bit) for d in ("forward", "backward")]
+        way = [road["way_id"]]
+        access = [bool(road[f"modes_{d}"] & bit) for d in ("forward", "backward")]
         direction = {(True, True): "Both directions", (False, False): "Closed",
                      (True, False): "Forward only", (False, True): "Backward only"}  # fmt: skip
         notes = [direction[tuple(access)]]
-        if road["destination_truck" if mode == "truck" else "destination"] == "1":
+        if road["destination_truck" if mode == "truck" else "destination"]:
             notes.append("Destination only")
         if mode in ("auto", "bus", "truck"):
-            if road["speed_forward"] == road["speed_backward"] == "0" and road["speed"] != "0":
+            if road["speed_forward"] == road["speed_backward"] == 0 and road["speed"]:
                 notes.append(f"Default road speed {road['speed']} km/h")
             for d in ("forward", "backward"):
-                if (speed := road[f"speed_{d}"]) != "0":
+                if speed := road[f"speed_{d}"]:
                     notes.append(f"Road speed {d} {speed} km/h")
-                if mode == "truck" and (speed := road[f"truck_{d}"]) != "0":
+                if mode == "truck" and (speed := road[f"truck_{d}"]):
                     notes.append(f"Truck speed {d} {speed} km/h")
             for speed, during in self.con.execute(
-                "SELECT kmh, during FROM speeds WHERE way_id=?", way
+                "SELECT kmh, during FROM speeds WHERE way_id=? ORDER BY rule_index", way
             ).fetchall():
                 notes.append(f"Road speed {speed} km/h during {during}")
         for kind, value, d, exempt, during in self.con.execute(
             """SELECT type, value, direction, except_destination, during FROM access
-               WHERE way_id=? AND modes::INT & ? > 0""",
+               WHERE way_id=? AND modes & ? > 0 ORDER BY rule_index""",
             [*way, bit],
         ).fetchall():
-            rule = _limit(int(kind), int(value), during)
-            if int(d):
-                rule += " forward" if d == "1" else " backward"
-            if exempt == "1":
+            rule = _limit(kind, value, during)
+            if d:
+                rule += " forward" if d == 1 else " backward"
+            if exempt:
                 rule += " except to reach a destination"
             notes.append(rule)
         turns = self.con.execute(
-            "SELECT count(*) FROM restrictions WHERE from_way=? AND modes::INT & ? > 0",
+            "SELECT count(*) FROM restrictions WHERE from_way=? AND modes & ? > 0",
             [*way, bit],
         ).fetchone()[0]
         if turns:

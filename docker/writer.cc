@@ -1,7 +1,7 @@
 // Write the files Valhalla's parseways/parserelations/parsenodes stages would have produced, so
 // that `valhalla_build_tiles -s constructedges` can build tiles with no OSM input.
 //
-// Reads the TSV files from src/overture_valhalla/graph.py. Uses Valhalla's own structs, which are
+// Reads the temporary TSV files from build_manifest.py. Uses Valhalla's own structs, which are
 // internal and change between versions, so it has to be compiled against the release that will build
 // the tiles, and refuses any release it has not been tested with.
 
@@ -273,33 +273,39 @@ void write(const std::string& in, const std::string& out, const char* rejected) 
   if (max_way_id > kMaxOSMWayId)
     throw std::runtime_error("more ways than Valhalla can number");
   {
-    // Nodes come in the same order as ways. Each way starts at shape index 0.
+    // The adapter sorts nodes by way and shape index. Check both keys as we go.
     sequence<OSMWay> ways(out + "ways.bin", false);
     sequence<OSMWayNode> way_nodes(out + "way_nodes.bin", true);
     std::unordered_set<uint64_t> intersections;
     int64_t way_index = -1;
     uint32_t count = 0;
+    uint64_t expected_way = 0;
     auto finish_way = [&] {
       if (way_index < 0)
         return;
       auto it = ways[way_index];
       OSMWay w = *it;
+      if (count < 2)
+        throw std::runtime_error("way needs at least two nodes");
       w.set_node_count(count);
       it = w;
     };
-    read_table(in, "waynodes", "shape_index node_id lon lat intersection", [&](const auto& c) {
-      const auto shape_index = number<uint32_t>(c[0]);
+    read_table(in, "waynodes", "way_id shape_index node_id lon lat intersection", [&](const auto& c) {
+      const auto shape_index = number<uint32_t>(c[1]);
       if (shape_index == 0) {
         finish_way();
         ++way_index;
+        if (way_index >= static_cast<int64_t>(osmdata.osm_way_count))
+          throw std::runtime_error("more shapes than ways");
+        expected_way = (*ways[way_index]).way_id();
         count = 0;
       }
-      if (shape_index != count++ || way_index >= static_cast<int64_t>(osmdata.osm_way_count))
+      if (way_index < 0 || shape_index != count++ || number<uint64_t>(c[0]) != expected_way)
         throw std::runtime_error("way nodes do not match the ways");
-      const auto node_id = number<uint64_t>(c[1]);
-      const bool intersection = c[4] == "1";
+      const auto node_id = number<uint64_t>(c[2]);
+      const bool intersection = c[5] == "1";
       OSMNode n{node_id};
-      n.set_latlng(std::stod(c[2]), std::stod(c[3]));
+      n.set_latlng(std::stod(c[3]), std::stod(c[4]));
       n.access_ = kAllAccess;
       n.intersection_ = intersection;
       describe(n);

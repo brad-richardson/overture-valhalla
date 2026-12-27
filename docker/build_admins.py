@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
-"""admins.tsv (from `overture-valhalla build`) -> the admin database Valhalla's tile build reads.
+"""admins.parquet -> the admin database Valhalla's tile build reads.
 
 The same tables valhalla_build_admins makes from OSM. admin_access, Valhalla's per-country access
 defaults, is left empty: access comes from the data.
 """
 
-import csv
+import glob
 import sqlite3
 import sys
 
-csv.field_size_limit(sys.maxsize)
+import duckdb
+
 source, target = sys.argv[1:]
 con = sqlite3.connect(target)
 con.enable_load_extension(True)
@@ -29,19 +30,24 @@ con.execute(
        motorroad INTEGER DEFAULT NULL)"""
 )
 rowid, parents = {}, {}
-with open(source, newline="") as f:
-    for row in csv.DictReader(f, delimiter="\t", quoting=csv.QUOTE_NONE):
+with duckdb.connect(config={"threads": 1}) as reader:
+    rows = reader.execute(
+        """SELECT key, parent, admin_level, iso_code, name, name_en, drive_on_right,
+                  allow_intersection_names, wkt
+           FROM read_parquet(?, hive_partitioning=false) ORDER BY admin_level, key""",
+        [glob.escape(source)],
+    )
+    while row := rows.fetchone():
+        key, parent, level, code, name, name_en, right, intersection_names, wkt = row
         cur = con.execute(
             """INSERT INTO admins (admin_level, iso_code, name, name_en, drive_on_right,
                allow_intersection_names, geom)
                VALUES (?, ?, ?, ?, ?, ?, CastToMultiPolygon(GeomFromText(?, 4326)))""",
-            (int(row["admin_level"]), row["iso_code"] or None, row["name"] or row["iso_code"],
-             row["name_en"] or None, int(row["drive_on_right"]),
-             int(row["allow_intersection_names"]), row["wkt"]),
-        )  # fmt: skip
-        rowid[row["key"]] = cur.lastrowid
-        if row["parent"]:
-            parents[cur.lastrowid] = row["parent"]
+            (level, code or None, name or code, name_en or None, right, intersection_names, wkt),
+        )
+        rowid[key] = cur.lastrowid
+        if parent:
+            parents[cur.lastrowid] = parent
 for child, parent in parents.items():
     con.execute("UPDATE admins SET parent_admin = ? WHERE rowid = ?", (rowid.get(parent), child))
 con.execute("SELECT CreateSpatialIndex('admins', 'geom')")

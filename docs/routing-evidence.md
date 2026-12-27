@@ -55,9 +55,8 @@ separators in the published data. The sample establishes where rejection happene
 not establish the validity of every expression or a fault in Valhalla.
 
 To repeat a check with a cached city under `build/check/<release>/<city>`, compare
-`segments.parquet` with `out/access.*.tsv` joined to `out/way_map.parquet` by `way_id`.
-Run the matching image's `overture-valhalla-writer` on the verified output in a fresh scratch
-directory. Inspect [the parser](../docker/writer.cc) and its standard error. Compare the
+`segments.parquet` with `out/access.*.parquet` joined to `out/way_map.parquet` by `way_id`.
+Run the matching tile image on the verified output in a fresh volume. Inspect [the parser](../docker/writer.cc) and its standard error. Compare the
 counts by expression, then by original segment ID.
 
 ## Converter and validation

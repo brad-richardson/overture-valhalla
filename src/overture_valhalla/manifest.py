@@ -47,9 +47,9 @@ def provenance(config: Path, sources: list[dict], options: Options) -> dict:
 
 
 def write(out: Path, build_id: int, origin: dict, coverage: dict):
-    outputs = [*sorted(out.glob("*.tsv")), out / "way_map.parquet", out / "skipped.parquet"]
+    outputs = sorted(out.glob("*.parquet"))
     data = {
-        "format": 1,
+        "format": 2,
         "build_id": build_id,
         **origin,
         "coverage": coverage,

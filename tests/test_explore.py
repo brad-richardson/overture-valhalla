@@ -6,6 +6,7 @@ import pytest
 from conftest import deny, road, when
 
 from overture_valhalla import cli, demo, explore
+from overture_valhalla.compare import Build
 from overture_valhalla.loader import build
 from overture_valhalla.lookup import NoRoute, ValhallaError
 
@@ -57,6 +58,58 @@ def test_segments_retain_piece_geometry_and_rules(project):
         assert "Forward only" in second["notes"]
         assert "Both directions" in n.inspect("east", "pedestrian")[1]["notes"]
         assert n.inspect("unrelated", "truck") == []
+
+
+def test_readers_handle_empty_road_selection(project, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).parents[1] / "checks"))
+    from make_trips import candidates
+
+    config, out = project(base=[road("train", POINTS, [], subtype="rail", cls="subway")])
+    build(config, out)
+    assert Build(out).segments({"train"}, "auto") == {}
+    assert not candidates(out, "auto", None)
+    with duckdb.connect() as con, pytest.raises(ValhallaError, match="No roads"):
+        explore.Network(con, out, None)
+
+
+def test_readers_join_interleaved_vertices_by_way_and_shape_index(project, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).parents[1] / "checks"))
+    from make_trips import candidates
+
+    config, out = project(
+        base=[
+            road(
+                "east",
+                [*POINTS, (0.002, 0)],
+                [("a", 0.0), ("b", 1.0)],
+                routes=[{"network": "US:I", "ref": "95"}],
+            ),
+            road("north", [(0, 0), (0, 0.004)], [("a", 0.0), ("c", 1.0)], cls="footway"),
+        ]
+    )
+    build(config, out)
+    before = Build(out)
+    expected = sorted(before.pieces({"east", "north"}))
+    assert len(expected) == 3
+    before.con.close()
+    with duckdb.connect() as con:
+        # Mix both ways together, last vertex first, and reverse the attributes separately.
+        for table, order in (("ways", "way_id DESC"), ("waynodes", "shape_index DESC, way_id")):
+            path = next(out.glob(f"{table}.*.parquet"))
+            temp = path.with_suffix(".tmp")
+            con.execute(
+                f"COPY (FROM read_parquet(?) ORDER BY {order}) TO ? (FORMAT parquet)",
+                [str(path), str(temp)],
+            )
+            temp.replace(path)
+        moved = out.parent / "way_id=42" / "copy[1]"
+        moved.parent.mkdir()
+        out = out.rename(moved)
+        network = explore.Network(con, out, None)
+        assert network.inspect("east", "auto")[0]["line"] == [*POINTS, [0.002, 0]]
+        assert network.roads(network.bounds)["roads"][0][1] == "I 95"
+    assert sorted(Build(out).pieces({"east", "north"})) == expected
+    assert candidates(out, "auto", None) == [(0.001, 0.0)]
 
 
 def test_roads_by_layer_and_trip_by_mode(tmp_path, monkeypatch):

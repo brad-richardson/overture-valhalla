@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import secrets
 import shutil
@@ -583,9 +584,41 @@ def build(
 
 def _publish(staged: Path, out: Path):
     """Only replace a previous transform once conversion succeeds. Install its manifest last."""
-    (out / "manifest.json").unlink(missing_ok=True)
-    for old in out.glob("*.tsv"):
-        old.unlink()
+    previous = out / "manifest.json"
+    owned = {}
+    if previous.exists():
+        try:
+            data = json.loads(previous.read_text())
+            if data["format"] not in (1, 2) or not isinstance(data["files"], dict):
+                raise ValueError
+            owned = data["files"]
+        except (ValueError, KeyError, TypeError) as exc:
+            raise SchemaError(f"unrecognized manifest in {out}, choose a new output") from exc
+
+    # Check every conflict before touching the old build. Never use a manifest key as a path.
+    old = []
+    for path in out.iterdir():
+        table, _, suffix = path.name.partition(".")
+        native = table in records.LOCAL + records.GLOBAL and "." in suffix
+        if not (
+            native
+            and path.suffix in (".tsv", ".parquet")
+            or path.name in ("admins.tsv", "admins.parquet", "way_map.parquet", "skipped.parquet")
+        ):
+            continue
+        if (
+            native
+            and not suffix.rsplit(".", 1)[0].isdigit()
+            or path.name not in owned
+            or not path.is_file()
+            or path.is_symlink()
+            or manifest.digest(path) != owned[path.name]
+        ):
+            raise SchemaError(f"unmanaged or modified file {path}, choose a new output")
+        old.append(path)
+    previous.unlink(missing_ok=True)
+    for path in old:
+        path.unlink()
     for path in staged.iterdir():
         if path.name != "manifest.json":
             path.replace(out / path.name)
@@ -687,7 +720,7 @@ def _build(
     origin = manifest.provenance(config_path, sources, options)
     if save is not None:
         checkpoint.save(
-            save, con, work / "segments.parquet", out / "admins.tsv", parts, stats, origin
+            save, con, work / "segments.parquet", out / "admins.parquet", parts, stats, origin
         )
         lap("save checkpoint")
     return _finish(con, work, out, parts, stats, origin, lap)
@@ -706,8 +739,8 @@ def resume(folder: Path, out: Path, *, scratch: Path | None = None) -> dict:
         raise SchemaError("choose scratch space outside the checkpoint and new output")
     with _staging(out, scratch, fresh=True) as (con, _, staged):
         staged.mkdir()
-        if "admins.tsv" in plan["files"]:
-            shutil.copyfile(folder / "admins.tsv", staged / "admins.tsv")
+        if "admins.parquet" in plan["files"]:
+            shutil.copyfile(folder / "admins.parquet", staged / "admins.parquet")
         con.execute(
             "CREATE TABLE rail AS FROM read_parquet(?, hive_partitioning=false)",
             [literal(folder / "rail.parquet")],

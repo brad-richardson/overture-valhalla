@@ -5,7 +5,7 @@ if [ "${EXPECTED_VALHALLA_VERSION:-$VALHALLA_VERSION}" != "$VALHALLA_VERSION" ];
   echo "Tile writer is for Valhalla $VALHALLA_VERSION, service expects $EXPECTED_VALHALLA_VERSION." >&2
   exit 1
 fi
-work=$(mktemp -d)
+work=$(mktemp -d /tiles/.writer.XXXXXXXX)
 trap 'rm -rf "$work"' EXIT
 
 # Rules that depend on the time of day need time zones, which Overture does not have. Valhalla's
@@ -21,7 +21,7 @@ fi
 # not to look for an admin database: if it does, it finds none and keeps left everywhere, instead of
 # taking the driving side from the data.
 admin= use_admin=False
-if [ -s /load/admins.tsv ]; then
+if [ -s /load/admins.parquet ]; then
   admin=/tiles/admin.sqlite use_admin=True
 fi
 
@@ -29,15 +29,16 @@ valhalla_build_config --mjolnir-tile-dir /tiles/graph --mjolnir-tile-extract '' 
   --mjolnir-traffic-extract '' --mjolnir-admin "$admin" --mjolnir-timezone "$zones" \
   --mjolnir-data-processing-use-admin-db "$use_admin" \
   --mjolnir-concurrency "${THREADS:-$(nproc)}" > "$work/valhalla.json"
-python3 /usr/local/bin/build_manifest.py /load "$work/valhalla.json" "$work/manifest.json"
+python3 /usr/local/bin/build_manifest.py /load "$work/valhalla.json" "$work/manifest.json" "$work/inputs"
 if [ -n "$admin" ]; then
   rm -f "$admin"
-  build_admins.py /load/admins.tsv "$admin"
+  build_admins.py /load/admins.parquet "$admin"
 fi
 rm -rf /tiles/graph
 mkdir -p /tiles/graph
 mv "$work/valhalla.json" /tiles/valhalla.json
-overture-valhalla-writer /load /tiles/graph "$work/rejected"
+overture-valhalla-writer "$work/inputs" /tiles/graph "$work/rejected"
+rm -r "$work/inputs"
 python3 /usr/local/bin/build_manifest.py --rejected "$work/rejected" "$work/manifest.json"
 valhalla_build_tiles -c /tiles/valhalla.json -s constructedges -e cleanup
 

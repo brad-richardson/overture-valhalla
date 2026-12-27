@@ -9,9 +9,12 @@ FROM ghcr.io/valhalla/valhalla:3.9.3@sha256:cf618ccafdead96829282acc81a70aa00947
 # Compile the writer against the exact release whose internal structs it uses.
 FROM valhalla-${VALHALLA_VERSION} AS compile
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-    g++ pkgconf libboost-dev libcurl4-openssl-dev libczmq-dev libgeos-dev libluajit-5.1-dev \
+    python3-pip g++ pkgconf libboost-dev libcurl4-openssl-dev libczmq-dev libgeos-dev libluajit-5.1-dev \
     liblz4-dev libprotobuf-dev libspatialite-dev libsqlite3-dev libzmq3-dev zlib1g-dev libssl-dev \
     libtiff-dev libexpat1-dev libbz2-dev
+COPY requirements.txt /src/
+RUN python3 -m pip install --no-cache-dir --only-binary=:all: --require-hashes \
+    --target /opt/parquet -r /src/requirements.txt
 COPY writer.cc edges.cc signs.cc /src/
 ARG VALHALLA_VERSION
 RUN for tool in writer edges signs; do \
@@ -21,8 +24,10 @@ RUN for tool in writer edges signs; do \
       -lpthread || exit 1; \
     done
 
-# The stock image plus three programs and four scripts.
+# Keep the compiler and pip out of the tile writer.
 FROM valhalla-${VALHALLA_VERSION}
+COPY --from=compile /opt/parquet /opt/parquet
+ENV PYTHONPATH=/opt/parquet
 COPY --from=compile /usr/local/bin/overture-valhalla-writer /usr/local/bin/overture-valhalla-edges \
     /usr/local/bin/overture-valhalla-signs /usr/local/bin/
 ARG VALHALLA_VERSION

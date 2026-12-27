@@ -49,7 +49,7 @@ def read(folder: Path) -> dict:
     if plan["format"] != 1 or any(plan["origin"][k] != v for k, v in manifest.runtime().items()):
         raise ValueError("checkpoint needs the same converter and package versions")
     required = {"segments.parquet", "nodes.parquet", "rail.parquet"}
-    if set(plan["files"]) not in (required, required | {"admins.tsv"}):
+    if set(plan["files"]) not in (required, required | {"admins.parquet"}):
         raise ValueError("unexpected checkpoint inventory")
     for name, expected in plan["files"].items():
         if manifest.digest(folder / name) != expected:

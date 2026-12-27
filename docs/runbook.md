@@ -116,7 +116,10 @@ both graphs and temporary files. The transform stages a complete candidate on th
 its work database there too. A failed conversion leaves existing files intact. Updating a
 populated directory then replaces files one by one with the manifest last. Keep separate
 directories when readers are active or a crash during replacement must be recoverable.
-Valhalla works in the tile volume. Check both filesystems, including Docker Desktop's disk limit.
+The writer image uses a pinned DuckDB wheel to read Parquet. Allow space on the tile volume
+for a temporary uncompressed text copy of the native road tables and sort spill. The image
+drops those files before Valhalla constructs edges. Check both filesystems, including Docker
+Desktop's disk limit.
 
 - In the TOML, put `setup = ["SET memory_limit = '8GB'", "SET threads = 4"]` before the first
   source to limit DuckDB. Python worker processes use additional memory. On Linux,

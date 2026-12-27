@@ -3,7 +3,7 @@ from itertools import pairwise
 
 import duckdb
 import pytest
-from conftest import deny, parquet, point, road, tsv, when
+from conftest import deny, parquet, point, road, when
 
 from overture_valhalla import loader, lookup
 from overture_valhalla.graph import TURNING, _metres
@@ -34,7 +34,11 @@ def result(project, *rows, **kw):
 
 def table(out, name):
     """Rows of every part of a table, in order."""
-    return [row for path in sorted(out.glob(f"{name}.*.tsv")) for row in tsv(path)]
+    return [
+        {key: f"{v:.7f}" if key in ("lon", "lat") else str(v) for key, v in row.items()}
+        for path in sorted(out.glob(f"{name}.*.parquet"))
+        for row in parquet(path)
+    ]
 
 
 def ways(out):
@@ -49,20 +53,18 @@ def modes(way):
 
 def ends(out):
     """way id -> (first node, last node)"""
-    found, rows = {}, iter(table(out, "ways"))
+    found = {}
     for n in table(out, "waynodes"):
-        if n["shape_index"] == "0":
-            nodes = found.setdefault(int(next(rows)["way_id"]), [])
-        nodes.append(n["node_id"])
+        found.setdefault(int(n["way_id"]), []).append(n["node_id"])
     return {w: (ids[0], ids[-1]) for w, ids in found.items()}
 
 
 def edges(out):
     """(way id, first node, last node) of each edge Valhalla makes: ways split at their nodes."""
-    found, rows, edge = [], iter(table(out, "ways")), None
+    found, edge = [], None
     for n in table(out, "waynodes"):
         if n["shape_index"] == "0":
-            way = int(next(rows)["way_id"])
+            way = int(n["way_id"])
         elif n["intersection"] == "1":
             found.append((way, edge, n["node_id"]))
         if n["intersection"] == "1":
@@ -627,7 +629,7 @@ def test_batches_in_parallel_give_the_same_network(project, monkeypatch):
     restrictions = len(table(whole, "restrictions"))
     monkeypatch.setattr("overture_valhalla.loader.PART", 2)
     split = result(project, *rows)
-    assert len(list(split.glob("ways.*.tsv"))) == 4
+    assert len(list(split.glob("ways.*.parquet"))) == 4
 
     def by_segment(out):  # a connector's node id is the same however the work is split
         return {w["segment_id"]: ends(out)[int(w["way_id"])] for w in ways(out)}
@@ -893,13 +895,10 @@ def test_signs_that_face_a_compass_direction_are_ignored():
 
 def _joins(out):
     """Pairs of segments that share a node in the output."""
-    ways = [w["way_id"] for w in tsv(out / "ways.0000.tsv")]
     segment = {str(r["way_id"]): r["segment_id"] for r in parquet(out / "way_map.parquet")}
     at: dict[str, set[str]] = {}
-    way = -1
-    for n in tsv(out / "waynodes.0000.tsv"):
-        way += n["shape_index"] == "0"
-        at.setdefault(n["node_id"], set()).add(segment[ways[way]])
+    for n in table(out, "waynodes"):
+        at.setdefault(n["node_id"], set()).add(segment[n["way_id"]])
     return {tuple(sorted(s)) for s in at.values() if len(s) > 1}
 
 

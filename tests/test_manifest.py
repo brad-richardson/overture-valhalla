@@ -139,3 +139,90 @@ def test_lookup_ignores_partition_names_when_a_map_is_moved(project, tmp_path):
 
     (segment,) = lookup.segments(call, moved, TRIP)
     assert (segment["id"], segment["source"]) == ("actual", "roads")
+
+
+def test_native_adapter_orders_shapes_by_explicit_keys(project, tmp_path):
+    from overture_valhalla import manifest, records
+
+    config, out = project(
+        roads=[
+            road("a", LINE, ENDS),
+            road("b", [(0.001, 0), (0.002, 0), (0.003, 0)], [("b", 0.0), ("c", 1.0)]),
+        ]
+    )
+    build(config, out)
+    assert not list(out.glob("*.tsv"))
+    plan = json.loads((out / "manifest.json").read_text())
+    assert plan["format"] == 2
+    for key in ("ways", "waynodes"):
+        path = out / f"{key}.0000.parquet"
+        temp = tmp_path / key
+        duckdb.execute(
+            "COPY (FROM read_parquet(?) ORDER BY ALL DESC) TO ? (FORMAT parquet)",
+            [str(path), str(temp)],
+        )
+        temp.replace(path)
+        plan["files"][path.name] = manifest.digest(path)
+    (out / "manifest.json").write_text(json.dumps(plan))
+    settings = tmp_path / "valhalla.json"
+    settings.write_text('{"mjolnir":{"timezone":"","concurrency":4}}')
+    target = tmp_path / "native"
+    script = Path(__file__).parents[1] / "docker/build_manifest.py"
+    subprocess.run(
+        [sys.executable, script, out, settings, tmp_path / "tiles.json", target],
+        env={**os.environ, "VALHALLA_VERSION": "3.9.3"},
+        check=True,
+    )
+    rows = (target / "waynodes.0000.tsv").read_text().splitlines()
+    assert [line.split("\t")[:2] for line in rows[1:]] == [
+        ["1", "0"],
+        ["1", "1"],
+        ["2", "0"],
+        ["2", "1"],
+        ["2", "2"],
+    ]
+    (out / "waynodes.0000.parquet").unlink()
+    with pytest.raises(OSError, match="incomplete waynodes"):
+        records.files(out, "waynodes")
+
+
+@pytest.mark.parametrize(
+    "filename",
+    [
+        "ways.2026.parquet",
+        "points.0.parquet",
+        "admins.parquet",
+        "way_map.parquet",
+        "ways.extra.parquet",
+    ],
+)
+def test_build_preserves_unmanaged_input_files(project, filename):
+    from overture_valhalla.loader import SchemaError
+
+    cfg, out = project(roads=[road("one", LINE, ENDS)])
+    out.mkdir()
+    (out / filename).write_bytes(b"source")
+    with pytest.raises(SchemaError, match="unmanaged"):
+        build(cfg, out)
+    assert list(out.iterdir()) == [out / filename]
+    assert (out / filename).read_bytes() == b"source"
+
+
+def test_rebuild_removes_only_managed_legacy_files(project):
+    from overture_valhalla.loader import SchemaError
+
+    cfg, out = project(roads=[road("one", LINE, ENDS)])
+    out.mkdir()
+    (out / "report.tsv").write_text("keep")
+    (out / "ways.0000.tsv").write_text("old")
+    legacy = {"format": 1, "files": {"ways.0000.tsv": hashlib.sha256(b"old").hexdigest()}}
+    (out / "manifest.json").write_text(json.dumps(legacy))
+    build(cfg, out)
+    assert (out / "report.tsv").read_text() == "keep"
+    assert not (out / "ways.0000.tsv").exists()
+    info = (out / "manifest.json").read_bytes()
+    (out / "ways.0000.parquet").write_bytes(b"changed")
+    with pytest.raises(SchemaError, match="modified"):
+        build(cfg, out)
+    assert (out / "manifest.json").read_bytes() == info
+    assert (out / "ways.0000.parquet").read_bytes() == b"changed"
