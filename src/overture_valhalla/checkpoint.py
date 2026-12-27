@@ -92,14 +92,14 @@ def write_rules(source: Path, target: Path):
         )
 
 
-def save_part(folder: Path, plan: dict, part: int, batch: Batch):
+def save_part(folder: Path, plan: dict, part: int, batch: Batch, *, producer=None):
     """Keep only the extra context needed for cross-part turns and signs."""
     _seal(
         folder,
         {
             "format": records.FORMAT,
             "routing_rules": records.ROUTING_RULES,
-            "producer": manifest.producer(plan["origin"]),
+            "producer": producer or manifest.producer(plan["origin"]),
             "checkpoint": plan["digest"],
             "part": part,
             "counts": batch.counts,
@@ -212,17 +212,19 @@ def check_schemas(con, out, tables, indices):
                 raise ValueError(f"incompatible schema for {path.name}")
 
 
-def check_tables(con, out, batches, *, resolved=False):
-    parts = len(batches)
+def check_tables(con, out, batches, *, resolved=False, first=0, parts=None):
+    parts = parts or len(batches)
     if resolved:
         check_schemas(con, out, records.GLOBAL + records.REPORTS, [parts])
-    if not parts:
+    if not batches:
         return
     tables = records.LOCAL + records.REPORTS
-    check_schemas(con, out, tables if resolved else tables + records.LINKS, range(parts))
+    check_schemas(
+        con, out, tables if resolved else tables + records.LINKS, range(first, first + len(batches))
+    )
     # The optional map streams in file order and inline readers prune by these ranges.
-    width = records.MAX_WAY_ID // len(batches)
-    for part, batch in enumerate(batches):
+    width = records.MAX_WAY_ID // parts
+    for part, batch in enumerate(batches, first):
         path = out / f"ways.{part:04}.parquet"
         count, wrong = con.execute(
             """SELECT count(*), count(*) FILTER (

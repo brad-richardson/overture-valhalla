@@ -1,0 +1,16 @@
+[package]
+name = "ov-worker"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+arrow-array = "57"
+arrow-schema = "57"
+arrow-select = "57"
+parquet = {version = "57", default-features = false, features = ["arrow", "zstd"]}
+regex = "1"
+serde_json = "1"
+
+[profile.release]
+opt-level = 3
