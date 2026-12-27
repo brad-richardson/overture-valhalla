@@ -298,10 +298,22 @@ def test_format_two_folder_remains_readable(project, tmp_path):
         assert mapping.build_id == plan["build_id"]
         assert mapping.read({1}, details=True) == [(1, "older", "roads", 0, 1)]
     assert "older" in compare.Build(out).segments({"older"}, "auto")
+    # Legacy native diagnostics must check the embedded map ID too.
+    script = Path(__file__).parents[1] / "docker/build_manifest.py"
+    rejected = tmp_path / "rejected"
+    rejected.write_text("access\t1\tsunset\n")
+    tiles = tmp_path / "tiles.json"
+    command = [sys.executable, script, "--rejected", rejected, tiles, out]
+    tiles.write_text(json.dumps({**plan, "tiles": {}}))
+    subprocess.run(command, check=True)
+    assert json.loads(tiles.read_text())["tiles"]["rejected_times"][0]["segment_id"] == "older"
     plan["build_id"] += 1
     (out / "manifest.json").write_text(json.dumps(plan))
     with pytest.raises(lookup.ValhallaError, match="does not match"):
         lookup.map_id(out)
+    tiles.write_text(json.dumps({**plan, "tiles": {}}))
+    failed = subprocess.run(command, check=False, capture_output=True)
+    assert failed.returncode and b"Way map does not match" in failed.stderr
 
 
 def test_omitting_export_replaces_old_map_and_keeps_attribution(project):

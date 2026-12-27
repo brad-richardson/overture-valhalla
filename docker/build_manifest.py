@@ -123,6 +123,11 @@ def record_rejections(rejected, manifest, folder):
                 path = [glob.escape(str(folder / f"ways.{i:04}.parquet")) for i in range(count)]
             else:
                 path = glob.escape(str(folder / "way_map.parquet"))
+                ids = con.execute(
+                    "SELECT value FROM parquet_kv_metadata(?) WHERE key = 'ov_build_id'", [path]
+                ).fetchall()
+                if len(ids) != 1 or int(ids[0][0]) != data["build_id"]:
+                    raise SystemExit("Way map does not match the tile build.")
             matches = con.execute(
                 """SELECT way_id, source, segment_id FROM read_parquet(?, hive_partitioning=false)
                    WHERE way_id IN (SELECT unnest(?::BIGINT[]))""",
