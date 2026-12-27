@@ -177,7 +177,9 @@ uv run --with boto3 --with 'pyspark==3.5.10' spark-submit --master 'local[2]' \
 
 On London 2026-12-16.0, three conversion tasks on two local Spark slots produced
 the same coverage, schemas and rows as shared-file assembly across all 19 Parquet
-files with the sorted export off. This exercise used an S3 emulator. It excludes
+files with the sorted export off. The same check passed with Python and Rust
+executors using `--resolve-only` followed by `materialize` on the host.
+This exercise used an S3 emulator. It excludes
 network performance and provider-specific behavior.
 
 The example collects all references in memory. Spark can retry individual tasks within

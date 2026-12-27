@@ -67,6 +67,11 @@ jobs:
               python worker/compare.py -q tests/test_build.py tests/test_signs.py tests/test_checkpoint.py
             )
           done
+      - name: Route across retried Rust parts with stock Valhalla
+        if: matrix.runner == 'ubuntu-24.04'
+        run: |
+          docker version
+          .venv/bin/python -m pytest -q tests/test_resolution.py -m docker -k rust
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ov-worker-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
