@@ -47,12 +47,19 @@ SCHEMAS = {
 GROUP = 16_384
 
 
+def compatible(data: dict) -> bool:
+    """Current transforms and the previous format with its separate map."""
+    return data.get("format") == 2 or (
+        data.get("format") == FORMAT and data.get("routing_rules") == ROUTING_RULES
+    )
+
+
 def files(folder: Path, name: str) -> list[str]:
     """Read exactly the named table parts, including an empty inventory for a rail-only area."""
     plan = json.loads((folder / "manifest.json").read_text())
     paths = sorted(folder.glob(f"{name}.*.parquet"))
     expected = {f for f in plan["files"] if f.startswith(name + ".")}
-    if plan.get("format") not in (2, FORMAT) or {p.name for p in paths} != expected:
+    if not compatible(plan) or {p.name for p in paths} != expected:
         raise OSError(f"Incompatible or incomplete {name} table in {folder}. Run build again.")
     return [literal(path) for path in paths]
 

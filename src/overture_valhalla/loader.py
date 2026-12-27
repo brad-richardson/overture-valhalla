@@ -870,7 +870,7 @@ def resume(
             )
             lap("load checkpoint")
             return _finish(con, folder, staged, plan, lap, cache=cache, export_map=export_map)
-    except (ValueError, KeyError, TypeError, FileNotFoundError) as exc:
+    except (ValueError, KeyError, TypeError, FileNotFoundError, duckdb.Error) as exc:
         raise SchemaError(f"cannot resume {folder}: {exc}") from exc
 
 
@@ -908,6 +908,7 @@ def _finish(con, work, out, plan, lap, *, export_map, cache=None):
                 workers.append(producer)
             batches.append(batch)
             verified.update(files)
+        checkpoint.check_tables(con, out, batches)
     else:
         job = partial(
             _flatten_part,

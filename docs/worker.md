@@ -61,5 +61,6 @@ versions, `producer`, `counts`, source totals in `sources` and the filename-to-S
 map in `files`. Both input and result use a `complete` marker containing the lowercase
 SHA-256 hex digest of the exact JSON bytes. Publish the marker last. Assembly checks
 the marker, format, rules, producer fields, plan digest, index, complete file inventory
-and file digests. A retry can reuse an intact result. Assemble one result per index in
+and file digests. It also checks the flat output schemas, way counts, ID order,
+ranges and presence of source fields. A retry can reuse an intact result. Assemble one result per index in
 numeric order, regardless of completion order.

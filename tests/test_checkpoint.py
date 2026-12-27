@@ -437,3 +437,32 @@ def test_part_versions_and_optional_export(project, tmp_path, monkeypatch):
         0,
         1,
     )
+
+
+@pytest.mark.parametrize(
+    "projection",
+    [
+        "* EXCLUDE (source)",
+        "* REPLACE (way_id + 1 AS way_id)",
+        "* REPLACE (2::DOUBLE AS from_frac)",
+    ],
+)
+def test_resume_rejects_valid_checksums_with_incompatible_ways(project, tmp_path, projection):
+    cfg, out = project(mine=[road("one", LINE, ENDS)])
+    plan, cache = tmp_path / "plan", tmp_path / "parts"
+    loader.build(cfg, plan, prepare_only=True)
+    loader.convert_part(plan, 0, cache)
+    part = cache / "0000"
+    ways = part / "ways.0000.parquet"
+    temp = tmp_path / "bad.parquet"
+    duckdb.execute(
+        f"COPY (SELECT {projection} FROM read_parquet(?)) TO ? (FORMAT parquet)",
+        [str(ways), str(temp)],
+    )
+    temp.replace(ways)
+    receipt = json.loads((part / "plan.json").read_text())
+    receipt["files"][ways.name] = manifest.digest(ways)
+    loader.checkpoint._seal(part, receipt)
+    with pytest.raises(loader.SchemaError, match="incompatible"):
+        loader.resume(plan, out, cache=cache)
+    assert not out.exists()

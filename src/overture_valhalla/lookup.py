@@ -86,12 +86,12 @@ def _build(folder: Path) -> dict:
         data = json.loads((folder / "manifest.json").read_text())
         if type(data["build_id"]) is not int or not isinstance(data["files"], dict):
             raise ValueError
+        if not records.compatible(data):
+            raise ValueError
         if data["format"] == records.FORMAT:
             ways = {k for k in data["files"] if k.startswith("ways.")}
             if ways != {f"ways.{i:04}.parquet" for i in range(len(ways))}:
                 raise ValueError
-        elif data["format"] != 2:
-            raise ValueError
         return data
     except (ValueError, OSError, KeyError, TypeError) as exc:
         raise ValhallaError(f"Invalid or incomplete build in {folder}") from exc

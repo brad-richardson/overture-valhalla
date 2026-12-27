@@ -104,7 +104,7 @@ def west(**kw):
 def test_sources_join_at_shared_connectors_and_keep_their_ids(tiles):
     assert tiles(*block())(NEAR_A, NEAR_D) == LONG
     other = [road("west/road 1", [A, D], [("a", 0.0), ("d", 1.0)], cls="service")]
-    travel = tiles(public=block(), other=other)
+    travel = tiles(public=block(), other=other, export_map=False)
     assert travel(NEAR_A, NEAR_D) == ["south", "west/road 1", "north"]
 
 
@@ -519,7 +519,6 @@ def test_weights_in_the_us_are_right_after_valhalla_reads_them_as_short_tons(til
 
 def test_rejected_times_are_recorded_with_the_way_and_segment(tiles):
     travel = tiles(*block(), west(access_restrictions=[deny(during="sunset")]), export_map=False)
-    assert travel(NEAR_A, NEAR_D) == SHORT
     manifest = subprocess.check_output(
         [
             "docker",

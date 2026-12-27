@@ -369,7 +369,7 @@ def compare(old_dir: Path, new_dir: Path, trips: list[Trip]) -> list[Change]:
     made = []
     for built in (old_dir, new_dir):
         with serve(built, timezones=any(t.depart for t in trips)) as call:
-            made.append(travel(call, built / "way_map.parquet", trips))
+            made.append(travel(call, built, trips))
     return explain(old_dir, new_dir, trips, *made)
 
 
