@@ -50,20 +50,24 @@ changing the adapter. Compare time, memory and peak disk use as well as final si
 
 ### 3. Resume builds and move work between machines
 
-The [optional checkpoint](runbook.md#restart-after-input-preparation) lets a second process
-restart from prepared inputs. Work files can use a separate scratch disk.
+[Prepare and retry individual parts](runbook.md#retry-individual-parts) on one machine or
+move parts between machines. Each checkpoint fixes the worker inputs and ID ranges. The
+coordinator verifies completed work, resolves turns and signs and publishes one manifest.
+A normal build still runs without a persistent cache.
 
-- Add per-part retries while keeping the default single-command build free of persistent caches.
-- Save a plan with stable logical parts and ID ranges. Verify each completed part, then publish
-  one manifest listing exactly the outputs to read. Keep the previous completed build usable.
-- Let a second process finish the conversion from those files. Combine turn sequences, junction
-  branches and sign labels before giving a complete graph to the native builder.
-
-Interrupt a build, retry one part, and finish from a different directory with the original inputs
-unavailable. Compare with an uninterrupted control. Reject changed plans and incomplete outputs.
-Test reading an immutable set of objects without depending on a directory listing or rename.
+- Test reading an immutable set of objects without depending on directory listings or rename.
+- Measure preparation cost as part count grows. Keep validation and recovery local to a
+  single part where possible.
+- Reduce the memory needed to resolve cross-part turns, branches and signs together.
 
 ### 4. Measure where more parallelism helps
+
+The [conversion benchmark](../.github/workflows/benchmark-parts.yml) compares one runner
+with three independent workers on the same London checkpoint. It runs on demand and on
+changes to the benchmark itself. Each run compares schemas, sorted rows including duplicates
+and coverage. See its job summary for preparation, worker times, assembly and elapsed time
+including transfers and queueing. The run uses public inputs and retains intermediate artifacts
+for one day. It builds no tiles.
 
 Use the [regional measurements](large-areas.md) as a baseline. Track worker memory, native
 memory, scratch space, bytes read and written, and the cost of a retry on a larger extract.

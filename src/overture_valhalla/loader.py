@@ -499,11 +499,13 @@ def _rows(path: Path, part: int) -> Iterator[dict]:
                 yield dict(zip(keys, row))
 
 
-def _flatten_part(part: int, parts: int, work: Path, out: Path, options: Options) -> Batch:
+def _flatten_part(
+    part: int, parts: int, work: Path, out: Path, options: Options, *, sharded=False
+) -> Batch:
     """Each part has its own range of way and node ids, so parts do not have to wait."""
     first_way = part * (MAX_WAY_ID // parts) + 1
     first_node = CONNECTOR_NODES + part * 2**40 + 1
-    rows = _rows(work / "segments.parquet", part)
+    rows = _rows(work / (checkpoint.shard(part) if sharded else "segments.parquet"), part)
     batch = flatten(rows, out, part, first_way, first_node, options)
     if batch.counts["ways"] > MAX_WAY_ID // parts or first_way + batch.counts["ways"] > MAX_WAY_ID:
         raise SchemaError(f"part {part} ran out of way IDs")
@@ -546,7 +548,12 @@ def _staging(out: Path, scratch: Path | None, *, fresh=False):
 
 
 def build(
-    config_path: Path, out: Path, *, save: Path | None = None, scratch: Path | None = None
+    config_path: Path,
+    out: Path,
+    *,
+    save: Path | None = None,
+    scratch: Path | None = None,
+    prepare_only: bool = False,
 ) -> dict:
     """Validate sources and write tile builder input to `out`. Returns a summary."""
     config = tomllib.loads(config_path.read_text())
@@ -570,6 +577,12 @@ def build(
         bool(config.get("infer_roundabouts", True)),
     )
 
+    if prepare_only and (
+        save is not None
+        or out.exists()
+        or (scratch and scratch.resolve().is_relative_to(out.resolve()))
+    ):
+        raise SchemaError("prepare needs a new output directory separate from scratch")
     if save is not None and (
         save.exists()
         or save.resolve().is_relative_to(out.resolve())
@@ -578,8 +591,17 @@ def build(
         raise SchemaError("choose a new checkpoint directory separate from the output")
     if scratch and save and scratch.resolve().is_relative_to(save.resolve()):
         raise SchemaError("choose scratch space outside the checkpoint")
-    with _staging(out, scratch) as (con, work, staged):
-        return _build(config, sources, config_path, options, work, staged, con, save)
+    with _staging(out, scratch, fresh=prepare_only) as (con, work, staged):
+        return _build(
+            config,
+            sources,
+            config_path,
+            options,
+            work,
+            staged,
+            con,
+            staged if prepare_only else save,
+        )
 
 
 def _publish(staged: Path, out: Path):
@@ -717,57 +739,135 @@ def _build(
         "segments found to be roundabouts": len(found),
         "countries and states": areas,
     }
-    origin = manifest.provenance(config_path, sources, options)
+    plan = {
+        "parts": parts,
+        "stats": stats,
+        "origin": manifest.provenance(config_path, sources, options),
+    }
     if save is not None:
-        checkpoint.save(
-            save, con, work / "segments.parquet", out / "admins.parquet", parts, stats, origin
-        )
+        checkpoint.save(save, con, work / "segments.parquet", out / "admins.parquet", plan)
         lap("save checkpoint")
-    return _finish(con, work, out, parts, stats, origin, lap)
+        if save == out:
+            return {"parts": parts, "seconds": lap.seconds}
+    return _finish(con, work, out, plan, lap)
 
 
-def resume(folder: Path, out: Path, *, scratch: Path | None = None) -> dict:
-    """Finish a prepared snapshot without rereading the original sources or executing setup SQL."""
+def _convert(folder, plan, cache, part):
+    target = cache / f"{part:04}"
+    if target.exists():
+        checkpoint.read_part(target, plan, part)
+        return
+    source = checkpoint.shard(part)
+    checkpoint.verify(folder, plan, source)
+    cache.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=f".part-{part}-", dir=cache) as tmp:
+        staged = Path(tmp) / "part"
+        staged.mkdir()
+        batch = _flatten_part(
+            part, plan["parts"], folder, staged, Options(**plan["origin"]["options"]), sharded=True
+        )
+        checkpoint.save_part(staged, plan, part, folder / source, batch)
+        # Two attempts can finish simultaneously. Keep the first complete result.
+        try:
+            staged.rename(target)
+        except OSError:
+            if not target.is_dir():
+                raise
+            checkpoint.read_part(target, plan, part)
+
+
+def _overlap(a, b):
+    a, b = a.resolve(), b.resolve()
+    return a.is_relative_to(b) or b.is_relative_to(a)
+
+
+def convert_part(folder: Path, part: int, cache: Path):
+    """Run one worker with only the plan, marker and selected input file available."""
+    if _overlap(cache, folder):
+        raise SchemaError("choose a parts directory separate from the checkpoint")
+    try:
+        plan = checkpoint.read(folder)
+        if not 0 <= part < plan["parts"]:
+            raise ValueError(f"part {part} outside plan of {plan['parts']} parts")
+        _convert(folder, plan, cache, part)
+    except (ValueError, KeyError, OSError, TypeError) as exc:
+        raise SchemaError(f"cannot convert part {part}: {exc}") from exc
+
+
+def resume(
+    folder: Path, out: Path, *, scratch: Path | None = None, cache: Path | None = None
+) -> dict:
+    """Resume locally or assemble verified results from independent workers."""
     lap = Laps()
     if out.exists() or out.resolve().is_relative_to(folder.resolve()):
         raise SchemaError("resume needs a new output directory outside the checkpoint")
+    if cache and (_overlap(cache, folder) or _overlap(cache, out)):
+        raise SchemaError("choose a parts directory separate from the checkpoint and output")
+    if scratch and any(
+        scratch.resolve().is_relative_to(p.resolve()) for p in (folder, out, cache) if p
+    ):
+        raise SchemaError("choose scratch space outside checkpoint, parts and output")
     try:
         plan = checkpoint.read(folder)
-    except (ValueError, KeyError, OSError, TypeError) as exc:
-        raise SchemaError(f"cannot resume {folder}: {exc}") from exc
-    if scratch and any(scratch.resolve().is_relative_to(p.resolve()) for p in (folder, out)):
-        raise SchemaError("choose scratch space outside the checkpoint and new output")
-    with _staging(out, scratch, fresh=True) as (con, _, staged):
-        staged.mkdir()
-        if "admins.parquet" in plan["files"]:
-            shutil.copyfile(folder / "admins.parquet", staged / "admins.parquet")
-        con.execute(
-            "CREATE TABLE rail AS FROM read_parquet(?, hive_partitioning=false)",
-            [literal(folder / "rail.parquet")],
-        )
-        nodes = dict(
+        for name in plan["files"]:
+            if not cache or not name.startswith("segments."):
+                checkpoint.verify(folder, plan, name)
+        with _staging(out, scratch, fresh=True) as (con, _, staged):
+            staged.mkdir()
+            if "admins.parquet" in plan["files"]:
+                shutil.copyfile(folder / "admins.parquet", staged / "admins.parquet")
             con.execute(
-                "FROM read_parquet(?, hive_partitioning=false)", [literal(folder / "nodes.parquet")]
-            ).fetchall()
-        )
-        lap("load checkpoint")
-        return _finish(
-            con, folder, staged, plan["parts"], plan["stats"], plan["origin"], lap, nodes
-        )
+                "CREATE TABLE rail AS FROM read_parquet(?, hive_partitioning=false)",
+                [literal(folder / "rail.parquet")],
+            )
+            nodes = dict(
+                con.execute(
+                    "FROM read_parquet(?, hive_partitioning=false)",
+                    [literal(folder / "nodes.parquet")],
+                ).fetchall()
+            )
+            lap("load checkpoint")
+            return _finish(con, folder, staged, plan, lap, nodes=nodes, cache=cache)
+    except (ValueError, KeyError, TypeError, FileNotFoundError) as exc:
+        raise SchemaError(f"cannot resume {folder}: {exc}") from exc
 
 
-def _finish(con, work, out, parts, stats, origin, lap, nodes=None):
+def _run(job, pending):
+    if len(pending) <= 1:
+        return [job(i) for i in pending]
+    # DuckDB has threads running, which a forked process would inherit in a broken state.
+    with ProcessPoolExecutor(min(len(pending), cores()), mp_context=get_context("spawn")) as pool:
+        return list(pool.map(job, pending))
+
+
+def _finish(con, work, out, plan, lap, *, nodes=None, cache=None):
     # The tile header is uint64. Keep the ID exactly representable in JSON clients.
     build_id = (1 << 52) | secrets.randbits(52)
-    options = Options(**origin["options"])
-    job = partial(_flatten_part, parts=parts, work=work, out=out, options=options)
-    if parts <= 1:
-        batches = [job(0)] if parts else []
+    parts, stats, origin = plan["parts"], plan["stats"], plan["origin"]
+    if cache:
+        # Reject a mixed or damaged cache before adding new results. Completion order
+        # must not affect the order of signs or pieces in a multi-way restriction.
+        ready = {}
+        for i in range(parts):
+            result = cache / f"{i:04}"
+            if result.exists():
+                ready[i] = checkpoint.read_part(result, plan, i, out)
+        pending = [i for i in range(parts) if i not in ready]
+        _run(partial(_convert, work, plan, cache), pending)
+        lap("reuse parts and convert missing ones")
+        for i in pending:
+            ready[i] = checkpoint.read_part(cache / f"{i:04}", plan, i, out)
+        batches = [ready[i] for i in range(parts)]
     else:
-        workers = min(parts, cores())
-        # DuckDB has threads running, which a forked process would inherit in a broken state.
-        with ProcessPoolExecutor(workers, mp_context=get_context("spawn")) as pool:
-            batches = list(pool.map(job, range(parts)))
+        job = partial(
+            _flatten_part,
+            parts=parts,
+            work=work,
+            out=out,
+            options=Options(**origin["options"]),
+            sharded=nodes is not None,
+        )
+        batches = _run(job, range(parts))
     counts = {k: sum(b.counts[k] for b in batches) for k in batches[0].counts} if batches else {}
     lap("make ways and nodes")
     lookup = _connector_ids(con, batches) if nodes is None else nodes.__getitem__

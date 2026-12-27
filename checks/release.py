@@ -74,7 +74,7 @@ def built(release: str, city: str) -> Path:
     return build_extract(folder, city)
 
 
-def build_extract(folder: Path, city: str) -> Path:
+def write_config(folder: Path, city: str) -> Path:
     config = folder / "build.toml"
     config.write_text(
         f"""driving_side = "{regions()[city]["driving_side"]}"
@@ -95,7 +95,11 @@ type = "division"
 path = "divisions.parquet"
 """
     )
-    build(config, folder / "out")
+    return config
+
+
+def build_extract(folder: Path, city: str) -> Path:
+    build(write_config(folder, city), folder / "out")
     return folder / "out"
 
 
