@@ -3,13 +3,14 @@
 import hashlib
 import json
 import shutil
+from collections import Counter
 from pathlib import Path
 
 import duckdb
 
 from . import manifest, records
 from .graph import Batch, Branch, Piece
-from .sql import literal
+from .sql import literal, quote
 
 
 def shard(part: int) -> str:
@@ -41,26 +42,18 @@ def verify(folder, plan, name):
         raise ValueError(f"damaged checkpoint file {folder / name}")
 
 
-def save(folder: Path, con, prepared: Path, admin: Path, plan: dict):
+def save(folder: Path, con, admin: Path, plan: dict):
     """One independently verifiable input per worker, plus global tables for the resolver."""
-    if folder != admin.parent:
-        folder.mkdir(parents=True)
-        if admin.is_file():
-            shutil.copyfile(admin, folder / admin.name)
-    for i in range(plan["parts"]):
-        con.execute(
-            """COPY (FROM read_parquet(?, hive_partitioning=false) WHERE part = ?)
-               TO ? (FORMAT parquet, COMPRESSION zstd)""",
-            [literal(prepared), i, str(folder / shard(i))],
-        )
+    if folder != admin.parent and admin.is_file():
+        shutil.copyfile(admin, folder / admin.name)
     con.execute("COPY rail TO ? (FORMAT parquet, COMPRESSION zstd)", [str(folder / "rail.parquet")])
     # Preserve numeric IDs, including any seed chosen after a collision.
     con.execute(
-        """COPY (WITH rules AS (SELECT unnest(prohibited_transitions) AS rule FROM read_parquet(?, hive_partitioning=false)),
+        """COPY (WITH rules AS (SELECT unnest(prohibited_transitions) AS rule FROM segments),
                       steps AS (SELECT unnest(rule.sequence).connector_id AS id FROM rules)
                  SELECT DISTINCT id, node_of(id) AS node FROM steps)
            TO ? (FORMAT parquet, COMPRESSION zstd)""",
-        [literal(prepared), str(folder / "nodes.parquet")],
+        [str(folder / "nodes.parquet")],
     )
     _seal(
         folder,
@@ -97,11 +90,11 @@ def save_part(folder: Path, plan: dict, part: int, source: Path, batch: Batch):
     # Project the original nested values without re-inferring a schema from Python objects.
     with duckdb.connect(config={"threads": 1}) as con:
         con.execute(
-            """COPY (SELECT id, source, tile, rank, prohibited_transitions, destinations
+            f"""COPY (SELECT id, source, tile, rank, prohibited_transitions, destinations
                 FROM read_parquet(?, hive_partitioning=false)
                 WHERE len(prohibited_transitions) > 0 OR len(destinations) > 0)
-                TO ? (FORMAT parquet, COMPRESSION zstd)""",
-            [literal(source), str(folder / RULES)],
+                TO {quote(folder / RULES)} (FORMAT parquet, COMPRESSION zstd)""",
+            [literal(source)],
         )
     _seal(
         folder,
@@ -109,6 +102,7 @@ def save_part(folder: Path, plan: dict, part: int, source: Path, batch: Batch):
             "checkpoint": plan["digest"],
             "part": part,
             "counts": batch.counts,
+            "sources": batch.sources,
             "files": _inventory(folder),
         },
     )
@@ -129,17 +123,23 @@ def part_metadata(folder: Path, plan: dict, part: int) -> dict:
 def read_part(folder, plan, part, out=None):
     """Verify an immutable part and optionally stage its files for final assembly."""
     meta = part_metadata(folder, plan, part)
-    tables = {f"{name}.{part:04}.parquet" for name in records.LOCAL + records.REPORTS}
+    local = {f"{name}.{part:04}.parquet" for name in records.LOCAL}
+    tables = local | {f"{name}.{part:04}.parquet" for name in records.REPORTS}
     for name in meta["files"]:
         if out and name in tables:
-            shutil.copyfile(folder / name, out / name)
-            verify(out, meta, name)
+            digest = hashlib.sha256()
+            with (folder / name).open("rb") as src, (out / name).open("xb") as dst:
+                while block := src.read(1024 * 1024):
+                    digest.update(block)
+                    dst.write(block)
+            if digest.hexdigest() != meta["files"][name]:
+                raise ValueError(f"damaged checkpoint file {folder / name}")
         else:
             verify(folder, meta, name)
     if out is None:
         return
 
-    batch = Batch(meta["counts"], {}, [], [], [])
+    batch = Batch(meta["counts"], {}, [], [], [], Counter(meta["sources"]))
     with duckdb.connect(config={"threads": 1}) as con:
 
         def rows(name, order):
@@ -157,4 +157,5 @@ def read_part(folder, plan, part, out=None):
         for seg, source, _, _, turns, signs in rows(RULES, "tile, rank, id"):
             batch.transitions.extend((seg, source, r) for r in turns or [])
             batch.destinations.extend((seg, source, r) for r in signs or [])
-    return batch
+    # Only local tables pass through staging unchanged. Reports are rewritten.
+    return batch, {name: meta["files"][name] for name in local}

@@ -294,3 +294,45 @@ def test_worker_rejects_invalid_paths_and_mismatched_inputs(project, tmp_path):
     with pytest.raises(loader.SchemaError, match="damaged"):
         loader.convert_part(plan, 0, cache)
     assert not cache.exists()
+
+
+def test_part_order_and_coverage_across_rail_gap(project, tmp_path, monkeypatch):
+    from test_build import limit
+
+    monkeypatch.setattr(loader, "PART", 1)
+    cfg, out = project(
+        mine=[
+            road("split", LINE, ENDS, speed_limits=[limit(30, between=[0.0, 0.5])]),
+            road("rail", LINE, [], subtype="rail", cls="subway"),
+            road("last", LINE, ENDS),
+        ],
+        options='setup = ["SET threads = 1"]',
+    )
+    plan, cache = tmp_path / "save", tmp_path / "cache"
+    assert loader.build(cfg, plan, prepare_only=True)["parts"] == 3
+    assert parquet(plan / "segments.0001.parquet") == []
+    for part in (2, 1, 0):
+        loader.convert_part(plan, part, cache)
+    assert loader.resume(plan, out, cache=cache)["rows"] == [("mine", 2)]
+    rows = parquet(out / "way_map.parquet")
+    assert [r["segment_id"] for r in rows] == ["split", "split", "last"]
+    assert [r["way_id"] for r in rows] == [1, 2, 2 * (loader.MAX_WAY_ID // 3) + 1]
+    files = json.loads((out / "manifest.json").read_text())["files"]
+    assert files == {p.name: manifest.digest(p) for p in out.glob("*.parquet")}
+    (cache / "0000/ways.0000.parquet").write_bytes(b"modified")
+    assert manifest.digest(out / "ways.0000.parquet") == files["ways.0000.parquet"]
+
+
+def test_repeated_vertex_keeps_one_matched_point_per_segment(project, tmp_path):
+    from conftest import point
+
+    cfg, _ = project(
+        mine=[road("loop", LINE + LINE[1:], ENDS), road("other", LINE, ENDS)],
+        points=[point("stop", LINE[1], direction="backward")],
+    )
+    plan = tmp_path / "plan"
+    loader.build(cfg, plan, prepare_only=True)
+    assert {r["id"]: len(r["points"]) for r in parquet(plan / "segments.0000.parquet")} == {
+        "loop": 1,
+        "other": 1,
+    }

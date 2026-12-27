@@ -52,3 +52,34 @@ took 23.15 seconds on one runner and 49.11 seconds across jobs. The writer and w
 parallelism have changed since that run. Neither sample establishes a general size threshold.
 Use [Benchmark conversion](https://github.com/brad-richardson/overture-valhalla/actions/workflows/benchmark-parts.yml)
 to repeat either area on the latest release.
+
+## Preparation and assembly
+
+This local comparison used the same cached Massachusetts extract from 2026-11-18.0 for
+both builds, with four CPUs, Python 3.14.6, DuckDB 2.0.1 and a 6 GB DuckDB memory limit
+during preparation. Scratch and output were on a memory-backed filesystem. Each row
+measures a fresh process. Assembly starts with all 19 parts already converted.
+
+| Stage | Elapsed | Peak process RSS | Logical reads | Logical writes |
+|---|---:|---:|---:|---:|
+| Prepare at [f35720b](https://github.com/brad-richardson/overture-valhalla/commit/f35720baa83af8c93bbe0c60aff2922fd3f7b6fa) | 22.26 s | 2.08 GiB | 2,576 MB | 1,050 MB |
+| Prepare directly into parts | 13.27 s | 1.67 GiB | 1,673 MB | 663 MB |
+| Assemble at f35720b | 2.11 s | 1.04 GiB | 1,186 MB | 409 MB |
+| Assemble in way ID order | 2.40 s | 0.26 GiB | 468 MB | 409 MB |
+
+Preparation now deduplicates only vertices matching infrastructure points. It writes
+the worker inputs in one partitioned pass, avoiding a second copy of the entire dataset.
+Assembly verifies worker files while copying them, sums per-source segment counts and
+streams the way map in part order. A single writer traded about 0.3 seconds for lower
+memory in this run. Cross-part turn and sign resolution still holds shared data in memory.
+
+To repeat the comparison, run [prepare and resume](runbook.md#retry-individual-parts)
+with an empty parts directory, then resume again into a fresh output with the completed
+parts. Time each command independently. Preparation plus the first resume took 61.08 s
+before and 53.25 s after. That first resume includes conversion and assembly. All 100
+output tables matched by schema and row content including duplicates. Coverage matched
+across 2,036,043 ways, 12,924 turn restrictions and 10,499 signs.
+
+These are individual runs. Linux process counters (`rchar` and `wchar` in
+`/proc/self/io`) include cached reads and writes. Physical storage traffic, filesystem
+memory, worker peaks and native tile construction are outside the table.

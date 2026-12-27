@@ -9,6 +9,7 @@ import shutil
 import tempfile
 import time
 import tomllib
+from collections import Counter
 from collections.abc import Iterator
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import contextmanager
@@ -450,33 +451,52 @@ def _export(con, work: Path, found: set[str]) -> int:
                         lambda p: list_transform(p.sequence, lambda s: s.segment_id)))) FROM segments
            UNION SELECT unnest(destinations).to_segment_id FROM segments"""
     )
-    # Points have no link to a segment, so find those on exactly the same spot as a vertex.
+    # Deduplicate matched points only. Repeated vertices must not duplicate a control,
+    # but keeping every unmatched vertex in a global hash table wastes memory.
     con.execute(
         """CREATE TABLE placed AS
            SELECT id, list({'kind': kind, 'x': x, 'y': y, 'tags': tags, 'name': name}
                            ORDER BY kind, x, y) AS points
-           FROM (SELECT DISTINCT id, round(ST_X(p.geom), 7) AS x, round(ST_Y(p.geom), 7) AS y
-                 FROM (SELECT id, unnest(ST_Dump(ST_Points(geometry))) AS p FROM segments))
-           JOIN points USING (x, y) GROUP BY id"""
+           FROM (SELECT DISTINCT id, kind, x, y, tags, name
+                 FROM (SELECT id, round(ST_X(p.geom), 7) AS x, round(ST_Y(p.geom), 7) AS y
+                       FROM (SELECT id, unnest(ST_Dump(ST_Points(geometry))) AS p FROM segments))
+                 JOIN points USING (x, y))
+           GROUP BY id"""
     )
-    # Valhalla builds its tiles one at a time, reading the ways of each from files far larger than
-    # memory, so ways that are near each other should be written near each other. Releases are in
-    # spatial order already, and the table keeps it, so each part is a run of rows. One file is
-    # written, as DuckDB took four times as long to write a file per part; a part is read back by
-    # the row groups' statistics, and sorted by Valhalla tile then.
+    # Each part owns a contiguous range of source rows and IDs even when deleting
+    # rail rows leaves a gap. Preserve that range when writing the worker inputs.
     last = con.execute("SELECT coalesce(max(rowid), -1) FROM segments").fetchone()[0]
     parts = -(-(last + 1) // PART)
-    con.execute(
-        f"""COPY (
+    query = f"""
               SELECT s.* EXCLUDE (geometry), ST_AsWKB(ST_Force2D(geometry))::BLOB AS wkb,
                      list_transform(connectors, lambda c: node_of(c.connector_id)) AS nodes, points,
                      s.id IN (SELECT id FROM referenced WHERE id IS NOT NULL) AS referenced,
                      s.id IN (SELECT id FROM roundabouts) AS roundabout,
                      s.id IN (SELECT id FROM short_tons) AS short_tons, {_TILE} AS tile,
                      s.rowid // {PART} AS part
-              FROM segments s LEFT JOIN placed USING (id))
-            TO {quote(work / "segments.parquet")} (FORMAT parquet, COMPRESSION zstd, ROW_GROUP_SIZE 10000)"""
-    )
+              FROM segments s LEFT JOIN placed USING (id)"""
+    # Partition in one pass. Flush around a row group instead of buffering many
+    # entire parts per thread. DuckDB may rotate files or omit a rail-only part.
+    con.execute("SET partitioned_write_flush_threshold = 10000")
+    with tempfile.TemporaryDirectory(dir=work) as tmp:
+        con.execute(
+            f"""COPY ({query}) TO {quote(tmp)} (FORMAT parquet, COMPRESSION zstd,
+                ROW_GROUP_SIZE 10000, PARTITION_BY (part), WRITE_PARTITION_COLUMNS true)"""
+        )
+        for part in range(parts):
+            paths = sorted((Path(tmp) / f"part={part}").glob("*.parquet"))
+            target = work / checkpoint.shard(part)
+            if len(paths) == 1:
+                paths[0].replace(target)
+            else:
+                source = (
+                    "FROM read_parquet(?, hive_partitioning=false)" if paths else query + " LIMIT 0"
+                )
+                con.execute(
+                    f"""COPY ({source}) TO {quote(target)}
+                        (FORMAT parquet, COMPRESSION zstd, ROW_GROUP_SIZE 10000)""",
+                    [[literal(path) for path in paths]] if paths else [],
+                )
     return parts
 
 
@@ -499,13 +519,11 @@ def _rows(path: Path, part: int) -> Iterator[dict]:
                 yield dict(zip(keys, row))
 
 
-def _flatten_part(
-    part: int, parts: int, work: Path, out: Path, options: Options, *, sharded=False
-) -> Batch:
+def _flatten_part(part: int, parts: int, work: Path, out: Path, options: Options) -> Batch:
     """Each part has its own range of way and node ids, so parts do not have to wait."""
     first_way = part * (MAX_WAY_ID // parts) + 1
     first_node = CONNECTOR_NODES + part * 2**40 + 1
-    rows = _rows(work / (checkpoint.shard(part) if sharded else "segments.parquet"), part)
+    rows = _rows(work / checkpoint.shard(part), part)
     batch = flatten(rows, out, part, first_way, first_node, options)
     if batch.counts["ways"] > MAX_WAY_ID // parts or first_way + batch.counts["ways"] > MAX_WAY_ID:
         raise SchemaError(f"part {part} ran out of way IDs")
@@ -726,8 +744,9 @@ def _build(
     con.execute("DELETE FROM segments WHERE subtype = 'rail'")
     found = roundabouts.find(con, options.drive_on_right) if options.roundabouts else set()
     lap("find roundabouts")
-    parts = _export(con, work, found)
-    con.execute("DROP TABLE segments")
+    if save and save != out:
+        save.mkdir(parents=True)
+    parts = _export(con, save or work, found)
     lap("give connectors node ids and place points")
 
     made = {k: v for s in sources for k, v in s.get("made", {}).items()}
@@ -745,11 +764,13 @@ def _build(
         "origin": manifest.provenance(config_path, sources, options),
     }
     if save is not None:
-        checkpoint.save(save, con, work / "segments.parquet", out / "admins.parquet", plan)
+        checkpoint.save(save, con, out / "admins.parquet", plan)
         lap("save checkpoint")
         if save == out:
             return {"parts": parts, "seconds": lap.seconds}
-    return _finish(con, work, out, plan, lap)
+    for table in ("segments", "placed", "points", "referenced", "roundabouts", "short_tons"):
+        con.execute(f"DROP TABLE {table}")
+    return _finish(con, save or work, out, plan, lap)
 
 
 def _convert(folder, plan, cache, part):
@@ -764,7 +785,7 @@ def _convert(folder, plan, cache, part):
         staged = Path(tmp) / "part"
         staged.mkdir()
         batch = _flatten_part(
-            part, plan["parts"], folder, staged, Options(**plan["origin"]["options"]), sharded=True
+            part, plan["parts"], folder, staged, Options(**plan["origin"]["options"])
         )
         checkpoint.save_part(staged, plan, part, folder / source, batch)
         # Two attempts can finish simultaneously. Keep the first complete result.
@@ -844,6 +865,7 @@ def _finish(con, work, out, plan, lap, *, nodes=None, cache=None):
     # The tile header is uint64. Keep the ID exactly representable in JSON clients.
     build_id = (1 << 52) | secrets.randbits(52)
     parts, stats, origin = plan["parts"], plan["stats"], plan["origin"]
+    verified = {}
     if cache:
         # Reject a mixed or damaged cache before adding new results. Completion order
         # must not affect the order of signs or pieces in a multi-way restriction.
@@ -857,7 +879,11 @@ def _finish(con, work, out, plan, lap, *, nodes=None, cache=None):
         lap("reuse parts and convert missing ones")
         for i in pending:
             ready[i] = checkpoint.read_part(cache / f"{i:04}", plan, i, out)
-        batches = [ready[i] for i in range(parts)]
+        batches = []
+        for i in range(parts):
+            batch, files = ready.pop(i)
+            batches.append(batch)
+            verified.update(files)
     else:
         job = partial(
             _flatten_part,
@@ -865,23 +891,32 @@ def _finish(con, work, out, plan, lap, *, nodes=None, cache=None):
             work=work,
             out=out,
             options=Options(**origin["options"]),
-            sharded=nodes is not None,
         )
         batches = _run(job, range(parts))
     counts = {k: sum(b.counts[k] for b in batches) for k in batches[0].counts} if batches else {}
+    # After source replacement each segment belongs to exactly one batch.
+    totals = Counter()
+    for batch in batches:
+        totals.update(batch.sources)
+    rows = sorted(totals.items())
     lap("make ways and nodes")
     lookup = _connector_ids(con, batches) if nodes is None else nodes.__getitem__
     counts |= connect(batches, lookup, out)
+    batches.clear()
     lap("turn restrictions and signs")
 
     # Internal files carry their own keys. Never infer columns from e.g. a part=1 folder.
     # Read the planned parts only. The resolver contributes one additional skip file.
+    # Workers emit increasing way IDs in disjoint ranges. Stream their files in
+    # numeric part order, even if a source setup disabled insertion order.
+    con.execute("SET preserve_insertion_order = true")
+    con.execute("SET threads = 1")
     for name, n in (("way_map", parts), ("skipped", parts + 1)):
         paths = [out / f"{name}.{i:04}.parquet" for i in range(n)]
         source = "FROM read_parquet(?, hive_partitioning=false)" if paths else f"FROM empty_{name}"
         if not paths:
             con.execute(f"CREATE TEMP TABLE empty_{name} ({records.SCHEMAS[name]})")
-        query = source + (" ORDER BY way_id" if name == "way_map" else " UNION ALL FROM rail")
+        query = source + (" UNION ALL FROM rail" if name == "skipped" else "")
         con.execute(
             f"""COPY ({query}) TO {quote(out / f"{name}.parquet")}
                 (FORMAT parquet, COMPRESSION zstd, ROW_GROUP_SIZE {records.GROUP},
@@ -890,10 +925,6 @@ def _finish(con, work, out, plan, lap, *, nodes=None, cache=None):
         )
         for path in paths:
             path.unlink()
-    rows = con.execute(
-        f"""SELECT source, count(DISTINCT segment_id) FROM read_parquet({quote(literal(out / "way_map.parquet"))}, hive_partitioning=false)
-            GROUP BY ALL ORDER BY ALL"""
-    ).fetchall()
     skipped = con.execute(
         f"""SELECT reason, count(DISTINCT segment_id) FROM read_parquet({quote(literal(out / "skipped.parquet"))}, hive_partitioning=false)
             GROUP BY ALL ORDER BY 2 DESC, 1"""
@@ -905,6 +936,6 @@ def _finish(con, work, out, plan, lap, *, nodes=None, cache=None):
         "skipped_by_reason": dict(skipped),
         "counts": stats,
     }
-    manifest.write(out, build_id, origin, coverage)
+    manifest.write(out, build_id, origin, coverage, verified)
     lap("build manifest")
     return {"rows": rows, "skipped": skipped, **stats, "seconds": lap.seconds}
