@@ -14,7 +14,7 @@ tile construction so we can see where distributing conversion pays off.
 |---|---|---|---|
 | 1 | [Route attribution](#1-verify-route-attribution) | Complete · [comparison and results](routing-evidence.md#route-segment-attribution) | Keep the diagnostic opt-in |
 | 2 | [Parquet and provenance](#2-keep-source-information-with-each-way) | Complete · [worker contract](worker.md) | Keep the sorted map optional |
-| 3 | [Portable conversion](#3-package-one-conversion-worker) | Trial complete · [Linux wheel results](large-areas.md#packaged-worker-trial) | Keep Python as the supported converter |
+| 3 | [Portable conversion](#3-package-one-conversion-worker) | [Rust worker](worker-wheels.md) available by request | Verify packaging and parity before switching defaults |
 | 4 | [Distributed assembly](#4-move-only-the-tables-each-stage-needs) | Complete · [storage trial](storage-trial.md) | Split assembly when the writer runs elsewhere |
 | 5 | [Larger builds](#5-measure-the-whole-build) | Regional benchmarks on one host and separate runners | Measure an existing cluster against one host, including transfers |
 
@@ -60,8 +60,11 @@ It needs no neighboring parts, scheduler or Valhalla installation.
   Check connector placement, repeated coordinates, close rule boundaries, Unicode route numbers and cross-part turns.
   Compare compressed bytes as well as speed and peak memory.
 - [x] Run an installed worker from the CLI and Python without Rust on the search path.
-  Keep a single supported implementation. Revisit a switch after validating retries,
-  Linux compatibility and route labels across Python versions.
+- [x] Offer Rust on the [CLI](runbook.md#choose-a-conversion-worker), in Python and on
+  Spark executors. Check mixed retries, compatible wheels and Unicode route labels.
+- [ ] Decide when to make Rust the default. Verify that a normal install can deliver
+  the matching worker on supported platforms and compare routes on a larger build.
+  Retire the second conversion implementation once those checks pass.
 
 ### 4. Move only the tables each stage needs
 

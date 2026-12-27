@@ -87,7 +87,9 @@ class Store:
         plan = checkpoint.read(folder)
         return self._publish(folder, plan), plan["parts"]
 
-    def convert(self, plan_id: str, index: int, *, scratch: Path | None = None) -> tuple[int, str]:
+    def convert(
+        self, plan_id: str, index: int, *, worker: str = "python", scratch: Path | None = None
+    ) -> tuple[int, str]:
         """Run one independent worker. The returned receipt fits in a task result."""
         with TemporaryDirectory(dir=scratch) as tmp:
             folder, cache = Path(tmp) / "plan", Path(tmp) / "parts"
@@ -96,7 +98,7 @@ class Store:
             if type(index) is not int or not 0 <= index < plan["parts"]:
                 raise ValueError("worker index outside plan")
             self._fetch(folder, plan, checkpoint.shard(index))
-            meta = loader.convert_part(folder, index, cache, plan_id=plan_id)
+            meta = loader.convert_part(folder, index, cache, plan_id=plan_id, worker=worker)
             result = cache / f"{index:04}"
             return index, self._publish(result, meta)
 

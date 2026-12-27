@@ -25,6 +25,11 @@ It checks all receipt metadata before copying worker tables, verifies each file 
 it arrives and publishes the transform only after resolution succeeds. It never
 starts a conversion. Use `export_map=False` to [omit the sorted map](input.md#keeping-tiles-and-segment-ids-together).
 
+Both `Local.convert` and `Store.convert` accept `worker="rust"` after
+[installing the wheel](worker-wheels.md) on the converting hosts. Python is
+the default. Only conversion needs the wheel. A coordinator can select and
+assemble compatible receipts from both workers.
+
 ### Shared filesystem
 
 Start with the [quickstart](../README.md#try-it) config and a new pair of directories
@@ -149,6 +154,9 @@ bucket. With Spark configured on the driver, run
 spark-submit examples/spark_parts.py build/plan --bucket "$OV_BUCKET" \
   --prefix routing/example --out build/spark-candidate
 ```
+
+To use Rust for the Spark tasks, install the wheel in each executor's Python
+environment and add `--worker rust` to the example command.
 
 To prepare directly from the driver's config, replace `build/plan` with
 `--config data/lu.toml`. Add `--no-way-map` to skip the sorted export.
