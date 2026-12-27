@@ -11,6 +11,10 @@ LOCAL = ("ways", "waynodes", "points", "access", "speeds")
 GLOBAL = ("restrictions", "signs")
 REPORTS = ("way_map", "skipped")
 SCHEMAS = {
+    "pieces": """segment_id VARCHAR, way_id BIGINT, start_connector VARCHAR, end_connector VARCHAR,
+        from_frac DOUBLE, to_frac DOUBLE, car_forward BOOLEAN, car_backward BOOLEAN""",
+    "branches": """node_id BIGINT, way_id BIGINT, leaves BOOLEAN, bearing DOUBLE, link BOOLEAN,
+         exit_left VARCHAR, exit_right VARCHAR""",
     "ways": """way_id BIGINT, name VARCHAR, name_left VARCHAR, name_right VARCHAR,
         official_name VARCHAR, alt_name VARCHAR, ref VARCHAR, road_class INTEGER, "use" INTEGER,
         link INTEGER, modes_forward INTEGER, modes_backward INTEGER, destination INTEGER,

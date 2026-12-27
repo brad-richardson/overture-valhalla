@@ -4,7 +4,7 @@ import sys
 import tomllib
 from pathlib import Path
 
-from .loader import SchemaError, build, resume
+from .loader import SchemaError, build, convert_part, resume
 from .lookup import ValhallaError, geojson, http, route
 
 # The background map comes from OpenFreeMap, which needs no key. Nothing is sent anywhere else. The map
@@ -58,10 +58,18 @@ def main() -> int:
     b.add_argument("config", type=Path)
     b.add_argument("--out", type=Path, default=Path("build"))
     b.add_argument("--checkpoint", type=Path, help="save prepared inputs in a new folder")
+    prepare = sub.add_parser("prepare", help="save a checkpoint without converting any parts")
+    prepare.add_argument("config", type=Path)
+    prepare.add_argument("--out", type=Path, required=True, help="new checkpoint directory")
+    worker = sub.add_parser("convert-part", help="convert one checkpoint part independently")
+    worker.add_argument("checkpoint", type=Path)
+    worker.add_argument("index", type=int, help="zero-based part number")
+    worker.add_argument("--parts", type=Path, required=True, help="directory for completed parts")
     again = sub.add_parser("resume", help="restart conversion from prepared local inputs")
     again.add_argument("checkpoint", type=Path)
     again.add_argument("--out", type=Path, required=True, help="new output directory")
-    for command in (b, again):
+    again.add_argument("--parts", type=Path, help="reuse verified parts and save missing ones here")
+    for command in (b, again, prepare):
         command.add_argument("--scratch", type=Path, help="parent directory for DuckDB work files")
     c = sub.add_parser("compare", help="compare trips on two build configurations")
     c.add_argument("before", type=Path, help="baseline TOML")
@@ -106,7 +114,11 @@ def main() -> int:
 
             run(args.out)
             return 0
-        return _build(args) if args.cmd in ("build", "resume") else _route(args, parser)
+        return (
+            _build(args)
+            if args.cmd in ("build", "resume", "prepare", "convert-part")
+            else _route(args, parser)
+        )
     except (OSError, SchemaError, ValhallaError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2 if args.cmd == "compare" else 1
@@ -114,8 +126,16 @@ def main() -> int:
 
 def _build(args) -> int:
     try:
+        if args.cmd == "prepare":
+            result = build(args.config, args.out, scratch=args.scratch, prepare_only=True)
+            print(f"checkpoint: {args.out} ({result['parts']} parts)")
+            return 0
+        if args.cmd == "convert-part":
+            convert_part(args.checkpoint, args.index, args.parts)
+            print(f"part: {args.parts / f'{args.index:04}'}")
+            return 0
         if args.cmd == "resume":
-            result = resume(args.checkpoint, args.out, scratch=args.scratch)
+            result = resume(args.checkpoint, args.out, scratch=args.scratch, cache=args.parts)
         else:
             result = build(args.config, args.out, save=args.checkpoint, scratch=args.scratch)
     except tomllib.TOMLDecodeError as exc:

@@ -93,7 +93,7 @@ def test_restart_after_conversion_failure_preserves_previous_build(project, tmp_
         loader.build(cfg, out, save=folder)
 
 
-@pytest.mark.parametrize("damage", ["complete", "segments.parquet", "plan.json", "version"])
+@pytest.mark.parametrize("damage", ["complete", "segments.0000.parquet", "plan.json", "version"])
 def test_damaged_or_incompatible_checkpoint_is_refused(project, tmp_path, damage, monkeypatch):
     cfg, out = project(mine=[road("1", LINE, ENDS)])
     folder = tmp_path / "save"
@@ -172,3 +172,125 @@ def test_checkpoint_reads_the_verified_directory_literally(project, tmp_path):
     again = tmp_path / "retry"
     loader.resume(folder, again)
     assert parquet(again / "way_map.parquet")[0]["segment_id"] == "verified"
+
+
+def test_portable_workers_and_retry_resolve_cross_part_rules(project, tmp_path, monkeypatch):
+    from conftest import point
+    from test_build import BACKWARD, _branch
+
+    monkeypatch.setattr(loader, "PART", 1)
+    sign = {
+        "labels": [{"value": "Boston", "type": "unknown"}],
+        "symbols": None,
+        "from_connector_id": "a",
+        "to_segment_id": "right",
+        "to_connector_id": "j",
+        "final_heading": "forward",
+    }
+    cfg, control = project(
+        mine=[
+            road(
+                "incoming",
+                [(0, 0), (0.002, 0)],
+                [("a", 0.0), ("j", 1.0)],
+                cls="motorway",
+                prohibited_transitions=[ban(("j", "right"))],
+                destinations=[sign],
+                access_restrictions=[BACKWARD],
+            ),
+            _branch("right", -0.0002),
+            _branch("left", 0.0002),
+        ],
+        points=[point("motorway_junction", (0.002, 0), ref__left="4", ref__right="5")],
+    )
+    loader.build(cfg, control)
+    plan, parts = tmp_path / "plan", tmp_path / "part=1" / "saved[1]"
+    monkeypatch.setattr(sys, "argv", ["ov", "prepare", str(cfg), "--out", str(plan)])
+    assert cli.main() == 0
+    assert json.loads((plan / "plan.json").read_text())["parts"] == 3
+    assert not list(plan.glob("ways.*"))
+    cfg.unlink()
+    for i in (2, 0):
+        worker = tmp_path / f"worker-{i}"
+        worker.mkdir()
+        for name in ("plan.json", "complete", f"segments.{i:04}.parquet"):
+            shutil.copyfile(plan / name, worker / name)
+        monkeypatch.setattr(
+            sys, "argv", ["ov", "convert-part", str(worker), str(i), "--parts", str(parts)]
+        )
+        assert cli.main() == 0
+        (plan / f"segments.{i:04}.parquet").unlink()
+    # Simulate a crash during the remaining worker. Only the two committed parts survive.
+    out = tmp_path / "assembled"
+    with monkeypatch.context() as m:
+
+        def interrupt(*args):
+            raise RuntimeError("interrupted")
+
+        m.setattr(loader.checkpoint, "save_part", interrupt)
+        with pytest.raises(RuntimeError, match="interrupted"):
+            loader.resume(plan, out, cache=parts)
+    assert not out.exists()
+    assert sorted(p.name for p in parts.iterdir()) == ["0000", "0002"]
+    before = (parts / "0000/complete").stat().st_mtime_ns
+    monkeypatch.setattr(
+        sys, "argv", ["ov", "resume", str(plan), "--out", str(out), "--parts", str(parts)]
+    )
+    assert cli.main() == 0
+    assert before == (parts / "0000/complete").stat().st_mtime_ns
+    original, assembled = [
+        json.loads((root / "manifest.json").read_text()) for root in (control, out)
+    ]
+    assert original["build_id"] != assembled["build_id"]
+    assert original["coverage"] == assembled["coverage"]
+    assert assembled["coverage"]["counts"]["turn restrictions"] == 1
+    assert assembled["coverage"]["counts"]["signs"] == 2
+    assert original["files"].keys() == assembled["files"].keys()
+    for name in original["files"]:
+        assert parquet(control / name) == parquet(out / name)
+    # Final assembly needs only the global inputs and verified parts.
+    (plan / "segments.0001.parquet").unlink()
+    assert loader.resume(plan, tmp_path / "again", cache=parts)["ways"] == 3
+
+
+@pytest.mark.parametrize("damage", ["other plan", "part number", "marker", "rules", "waynodes"])
+def test_resume_rejects_unverified_parts(project, tmp_path, damage):
+    cfg, out = project(mine=[road("one", LINE, ENDS)])
+    plan, cache = tmp_path / "save", tmp_path / "parts"
+    loader.build(cfg, plan, prepare_only=True)
+    loader.convert_part(plan, 0, cache)
+    part = cache / "0000"
+    if damage == "other plan":
+        cfg, out = project(mine=[road("two", LINE, ENDS)])
+        plan = tmp_path / "other"
+        loader.build(cfg, plan, prepare_only=True)
+    elif damage == "part number":
+        data = json.loads((part / "plan.json").read_text())
+        data["part"] = 1
+        loader.checkpoint._seal(part, data)
+    elif damage == "marker":
+        (part / "complete").unlink()
+    elif damage == "rules":
+        (part / "rules.parquet").unlink()
+    else:
+        (part / "waynodes.0000.parquet").write_bytes(b"broken")
+    with pytest.raises(loader.SchemaError, match="cannot resume"):
+        loader.resume(plan, out, cache=cache)
+    assert not out.exists()
+
+
+def test_worker_rejects_invalid_paths_and_mismatched_inputs(project, tmp_path):
+    cfg, out = project(mine=[road("one", LINE, ENDS)])
+    plan, cache = tmp_path / "save", tmp_path / "parts"
+    loader.build(cfg, plan, prepare_only=True)
+    for i in (-1, 1):
+        with pytest.raises(loader.SchemaError, match="outside plan"):
+            loader.convert_part(plan, i, cache)
+    with pytest.raises(loader.SchemaError, match="separate"):
+        loader.convert_part(plan, 0, plan / "parts")
+    with pytest.raises(loader.SchemaError, match="separate"):
+        loader.resume(plan, out, cache=out)
+    (plan / "segments.0000.parquet").write_bytes(b"tampered")
+    with pytest.raises(loader.SchemaError, match="damaged"):
+        loader.convert_part(plan, 0, cache)
+    assert not cache.exists()
