@@ -336,3 +336,21 @@ def test_repeated_vertex_keeps_one_matched_point_per_segment(project, tmp_path):
         "loop": 1,
         "other": 1,
     }
+
+
+def test_missing_prepared_part_is_not_a_rail_gap(project, tmp_path, monkeypatch):
+    from pathlib import Path
+
+    cfg, _ = project(mine=[road("road", LINE, ENDS)])
+    plan = tmp_path / "plan"
+    glob = Path.glob
+
+    def missing_partition(path, pattern):
+        if path.name == "part=0":
+            return iter(())
+        return glob(path, pattern)
+
+    monkeypatch.setattr(Path, "glob", missing_partition)
+    with pytest.raises(loader.SchemaError, match="prepared part 0"):
+        loader.build(cfg, plan, prepare_only=True)
+    assert not plan.exists()

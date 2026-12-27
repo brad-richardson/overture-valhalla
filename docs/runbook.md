@@ -105,9 +105,11 @@ turns and signs together. It uses a fresh build ID and requires a new output dir
 that output's map with the tiles built from it. Changes to source data or options need a new
 build. Recreate checkpoints after upgrades. Restart native construction from the complete transform.
 
-Both commands accept `--scratch DIR` for the main DuckDB database and preparation files. Keep
-it separate from the checkpoint. On resume, settings from the original setup SQL, including
-resource limits, are not replayed. Use process or container limits if needed.
+Use `--scratch DIR` for the main DuckDB database and its spill files. Keep it separate
+from the checkpoint. A build without a checkpoint also writes temporary worker inputs
+there. With `--checkpoint` or `prepare`, allow room on the checkpoint filesystem for
+the worker inputs and temporary partitions. On resume, settings from the original setup
+SQL, including resource limits, are not replayed. Use process or container limits if needed.
 
 ### Retry individual parts
 

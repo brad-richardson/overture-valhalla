@@ -465,8 +465,10 @@ def _export(con, work: Path, found: set[str]) -> int:
     )
     # Each part owns a contiguous range of source rows and IDs even when deleting
     # rail rows leaves a gap. Preserve that range when writing the worker inputs.
-    last = con.execute("SELECT coalesce(max(rowid), -1) FROM segments").fetchone()[0]
-    parts = -(-(last + 1) // PART)
+    occupied = {
+        part for (part,) in con.execute(f"SELECT DISTINCT rowid // {PART} FROM segments").fetchall()
+    }
+    parts = max(occupied, default=-1) + 1
     query = f"""
               SELECT s.* EXCLUDE (geometry), ST_AsWKB(ST_Force2D(geometry))::BLOB AS wkb,
                      list_transform(connectors, lambda c: node_of(c.connector_id)) AS nodes, points,
@@ -485,6 +487,8 @@ def _export(con, work: Path, found: set[str]) -> int:
         )
         for part in range(parts):
             paths = sorted((Path(tmp) / f"part={part}").glob("*.parquet"))
+            if bool(paths) != (part in occupied):
+                raise SchemaError(f"unexpected output for prepared part {part}")
             target = work / checkpoint.shard(part)
             if len(paths) == 1:
                 paths[0].replace(target)
