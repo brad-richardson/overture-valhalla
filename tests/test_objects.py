@@ -135,9 +135,10 @@ def test_receipt_set_and_inventory_are_verified_before_assembly(task, tmp_path):
     with pytest.raises(ValueError, match="unexpected inventory"):
         store.assemble(digest, [(0, wrong)], out)
     assert not (tmp_path / "unsafe").exists()
+    other = store.convert(digest, 1)
     client.data[store._key(original)] = b"damaged result"
     with pytest.raises(ValueError, match="damaged object"):
-        store.assemble(digest, [receipt], out)
+        store.assemble(digest, [receipt, other], out)
     assert not out.exists()
 
 
@@ -156,3 +157,14 @@ def test_mixed_checkpoints_and_local_damage(task, tmp_path, project):
     (plan / "nodes.parquet").write_bytes(b"changed")
     with pytest.raises(ValueError, match="invalid local file"):
         store.publish(plan)
+
+
+def test_missing_or_duplicate_receipts_cost_only_metadata(task, tmp_path):
+    store, plan, _ = task
+    plan_id, _ = store.publish(plan)
+    first = store.convert(plan_id, 0)
+    for results in ([first], [first, first]):
+        store.client.reads.clear()
+        with pytest.raises(ValueError, match="missing parts|duplicate"):
+            store.assemble(plan_id, results, tmp_path / "candidate")
+        assert store.client.reads == [store._key(plan_id), store._key(first[1])]
