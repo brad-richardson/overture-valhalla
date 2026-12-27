@@ -13,19 +13,22 @@ impl<'a> Cell<'a> {
     pub fn new(a: &'a dyn Array, i: usize) -> Self {
         Self((!a.is_null(i)).then_some((a, i)))
     }
+    // A map entry can be present with a null value.
+    pub fn map_entry(self, key: &str) -> Option<Self> {
+        let (a, i) = self.0?;
+        let map = a.as_any().downcast_ref::<MapArray>()?;
+        let o = map.value_offsets();
+        let keys = map.keys().as_any().downcast_ref::<StringArray>().unwrap();
+        (o[i] as usize..o[i + 1] as usize)
+            .find(|&j| keys.value(j) == key)
+            .map(|j| Self::new(map.values().as_ref(), j))
+    }
     pub fn get(self, key: &str) -> Self {
         let Some((a, i)) = self.0 else {
             return Self(None);
         };
-        if let Some(map) = a.as_any().downcast_ref::<MapArray>() {
-            let o = map.value_offsets();
-            let keys = map.keys().as_any().downcast_ref::<StringArray>().unwrap();
-            for j in o[i] as usize..o[i + 1] as usize {
-                if keys.value(j) == key {
-                    return Self::new(map.values().as_ref(), j);
-                }
-            }
-            return Self(None);
+        if a.as_any().is::<MapArray>() {
+            return self.map_entry(key).unwrap_or_default();
         }
         let s = a.as_any().downcast_ref::<StructArray>().unwrap();
         Self::new(

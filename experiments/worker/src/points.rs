@@ -78,7 +78,10 @@ pub fn read(point: Cell) -> Option<Point> {
         });
         let forward = matches!(facing, "forward" | "both");
         let backward = matches!(facing, "backward" | "reverse" | "both");
-        if control != 1 && !facing.is_empty() && !(forward || backward) && tags.get(kind).is_null()
+        if control != 1
+            && !facing.is_empty()
+            && !(forward || backward)
+            && tags.map_entry(kind).is_none()
         {
             return None;
         }

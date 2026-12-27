@@ -6,7 +6,7 @@ import subprocess
 import ov_worker
 import pytest
 from benchmark import check
-from conftest import parquet, road
+from conftest import parquet, point, road
 from test_boundaries import interchange
 from test_build import limit
 
@@ -77,3 +77,21 @@ def test_invalid_input(project, tmp_path, damage):
     with pytest.raises(subprocess.CalledProcessError):
         ov_worker.convert_part(plan, 100 if damage == "part" else 0, cache)
     assert not cache.exists()
+
+
+def test_null_control_tag_is_distinct_from_absent(project, tmp_path):
+    line = road("r", [(0, 0), (0.001, 0), (0.002, 0), (0.003, 0)], [("u", 0), ("v", 1)])
+    cfg, _ = project(
+        roads=[line],
+        controls=[
+            point("stop", (0.001, 0), direction="90", stop=None),
+            point("stop", (0.002, 0), direction="90"),
+        ],
+    )
+    plan, py, rs = (tmp_path / key for key in ("plan", "python", "rust"))
+    loader.build(cfg, plan, prepare_only=True)
+    loader.convert_part(plan, 0, py)
+    ov_worker.convert_part(plan, 0, rs)
+    assert check(py / "0000", rs / "0000")
+    (control,) = parquet(rs / "0000" / "points.0000.parquet")
+    assert control["control"] == 2
