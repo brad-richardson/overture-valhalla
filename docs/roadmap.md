@@ -4,9 +4,10 @@ Build a routing graph on one machine, trace a trip back to its source roads and 
 what changed between two builds. Larger jobs should be able to run the same conversion
 on an existing cluster. Local builds need neither Spark nor a cloud account.
 
-**Next, simplify distributed assembly.** Give local and distributed callers the same
-operations for preparing a plan, converting a part and assembling verified results.
-Then let the turn and sign resolver [read only the tables it needs](large-areas.md#inputs-to-the-resolver).
+**Next, reduce transfers during assembly.** The [Python stages](objects.md#use-the-same-stages-locally-and-on-workers)
+now work on shared files and object storage. Let the turn and sign resolver
+[read only the tables it needs](large-areas.md#inputs-to-the-resolver) and send verified
+road parts directly to the tile writer.
 
 ## Milestone progress
 
@@ -15,7 +16,7 @@ Then let the turn and sign resolver [read only the tables it needs](large-areas.
 | 1 | [Route attribution](#1-verify-route-attribution) | Complete · [comparison and results](routing-evidence.md#route-segment-attribution) | Keep the diagnostic opt-in |
 | 2 | [Parquet and provenance](#2-keep-source-information-with-each-way) | Complete · [worker contract](worker.md) | Keep the sorted map optional |
 | 3 | [Portable conversion](#3-package-one-conversion-worker) | Trial complete · [Linux wheel results](large-areas.md#packaged-worker-trial) | Keep Python as the supported converter |
-| 4 | [Distributed assembly](#4-move-only-the-tables-each-stage-needs) | Local retries, object storage and a PySpark example work | Share the Python operations for plans, parts and assembly |
+| 4 | [Distributed assembly](#4-move-only-the-tables-each-stage-needs) | Shared Python stages and a PySpark example work | Separate resolver inputs from road geometry |
 | 5 | [Larger builds](#5-measure-the-whole-build) | Regional benchmarks on one host and separate runners | Measure an existing cluster against one host, including transfers |
 
 Checked items below are completed work, including experiments. See [what works today](#what-works-today)
@@ -73,8 +74,9 @@ and native tile construction each run on a single host.
   [PySpark](objects.md#use-an-existing-spark-cluster).
 - [x] [Resolve cross-part turns and signs](large-areas.md#inputs-to-the-resolver)
   from a small subset of worker output in a local trial.
-- [ ] Give local and distributed callers the same Python operations for preparing a plan,
-  converting a part and assembling verified results. Let the scheduler handle retries.
+- [x] Give local and distributed callers the [same Python operations](objects.md#use-the-same-stages-locally-and-on-workers)
+  for preparing a plan, converting a part and assembling verified results. Let the scheduler
+  handle retries. Check receipts before fetching worker tables and stage each file once.
 - [ ] Let the resolver read only the required tables and let the native writer fetch
   verified road parts directly. Check coverage, diagnostics and routes against a local
   build, including a [retried part at a tile boundary](../tests/test_boundaries.py).

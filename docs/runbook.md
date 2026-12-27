@@ -180,8 +180,10 @@ The coordinator needs the original plan and marker, `nodes.parquet`, `rail.parqu
 `admins.parquet` if present, and the segment inputs for any missing workers. It verifies
 each part, combines the results and creates one transform with a new build ID.
 
-The worker publishes by renaming a local directory. For machines without shared storage,
-the [optional S3 adapter](objects.md) stages each part locally and returns its digest.
+The worker publishes by renaming a local directory. If a scheduler manages retries,
+use the [Python stages](objects.md#use-the-same-stages-locally-and-on-workers) on
+shared files or object storage. Their `assemble` operation rejects missing receipts
+even if the checkpoint still has enough data to run conversion.
 Checksums detect accidental changes. Run only trusted plans and code.
 
 ## Plan memory and disk

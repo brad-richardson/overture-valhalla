@@ -6,12 +6,15 @@ from pathlib import Path
 import boto3
 from pyspark.sql import SparkSession
 
-from overture_valhalla.objects import Store
+from overture_valhalla.pipeline import Store
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("checkpoint", type=Path)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("checkpoint", type=Path, nargs="?", help="existing local checkpoint")
+    source.add_argument("--config", type=Path, help="prepare and publish from a local TOML")
+    parser.add_argument("--no-way-map", action="store_true", help="skip the sorted map export")
     parser.add_argument("--bucket", required=True)
     parser.add_argument("--prefix", required=True)
     parser.add_argument("--out", type=Path, required=True)
@@ -21,7 +24,10 @@ def main():
 
     bucket, prefix = args.bucket, args.prefix
     coordinator = Store(boto3.client("s3"), bucket, prefix)
-    plan_id, count = coordinator.publish(args.checkpoint)
+    if args.config:
+        plan_id, count = coordinator.prepare(args.config)
+    else:
+        plan_id, count = coordinator.publish(args.checkpoint)
     print(f"Plan {plan_id} has {count} parts", flush=True)
 
     def convert(index):
@@ -36,7 +42,7 @@ def main():
             receipts = jobs.map(convert).collect()
         finally:
             spark.stop()
-    coordinator.assemble(plan_id, receipts, args.out)
+    coordinator.assemble(plan_id, receipts, args.out, export_map=not args.no_way_map)
     print(args.out / "manifest.json")
 
 
