@@ -10,7 +10,7 @@ Each item is something this prototype ran into with 3.9.3.
 | Gap | What we do today | Upstream change |
 |---|---|---|
 | Intermediate files are raw dumps of internal structs, which change between versions | Compile against each release, test it, and refuse any other | A documented, versioned input format at the `constructedges` stage |
-| Ids must be integers, and `/route` does not return way ids at all | Number the ways, make a second `trace_attributes` call, and join to `way_map.parquet` | String external ids, returned in routes |
+| The default JSON route omits numeric way IDs | Trace the shape and look up the IDs in `way_map.parquet`. We also [tested direct Protobuf attribution](routing-evidence.md#route-segment-attribution) | String external ids, returned in routes |
 | Places the admin database does not cover drive on the left ([valhalla#6460](https://github.com/valhalla/valhalla/issues/6460), closed as not planned). Without a database this is everywhere, unless `use_admin_db` is also turned off: `valhalla_build_config` leaves it on. Until 2026-12-16 our builds missed that, so they all kept left. | Make the database from Overture's divisions, kept for the area around the roads. Without divisions, turn `use_admin_db` off and take the side from the config | Fall back to the side given in the data |
 
 The first is the important one: it would remove `docker/writer.cc`'s dependency on internals.
