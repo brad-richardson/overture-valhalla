@@ -531,16 +531,8 @@ def _flatten_part(part: int, parts: int, work: Path, out: Path, options: Options
     batch = flatten(rows, out, part, first_way, first_node, options)
     if batch.counts["ways"] > MAX_WAY_ID // parts or first_way + batch.counts["ways"] > MAX_WAY_ID:
         raise SchemaError(f"part {part} ran out of way IDs")
+    checkpoint.write_rules(work / checkpoint.shard(part), out / f"rules.{part:04}.parquet")
     return batch
-
-
-def _connector_ids(con, batches: list[Batch]):
-    """A lookup from connector id to node id, for the connectors turn restrictions mention."""
-    wanted = {s["connector_id"] for b in batches for *_, t in b.transitions for s in t["sequence"]}
-    found = con.execute(
-        "SELECT c, node_of(c) FROM (SELECT unnest(?::VARCHAR[]) AS c)", [sorted(wanted)]
-    ).fetchall()
-    return dict(found).__getitem__
 
 
 def _ranks(sources: list[dict], kind: str) -> list[int]:
@@ -722,12 +714,18 @@ def _build(
                        NULL::VARCHAR AS point_id, -1 AS rank
                 {all_points}) WHERE kind IS NOT NULL)
             SELECT kind, x, y, tags, name,
-                   count(*) OVER (PARTITION BY x, y, rank, kind) AS tied
+                   count(*) OVER tied AS n,
+                   min(tags['access']) OVER tied <> max(tags['access']) OVER tied AS conflict,
+                   count(DISTINCT (list_sort(map_entries(tags)), name)) OVER tied AS variants
             FROM candidates
+            WINDOW tied AS (PARTITION BY x, y, rank, kind)
             QUALIFY row_number() OVER (PARTITION BY x, y ORDER BY rank DESC, kind,
                 tags['access'] IS NULL, point_id NULLS LAST, list_sort(map_entries(tags)), name) = 1"""
     )
-    ties = con.execute("SELECT count(*) FROM points WHERE tied > 1").fetchone()[0]
+    ties, conflicts, identical = con.execute(
+        """SELECT count(*), count(*) FILTER (conflict), count(*) FILTER (variants = 1)
+           FROM points WHERE n > 1"""
+    ).fetchone()
     total = con.execute(f"SELECT count(*) FROM ({union})").fetchone()[0]
     if len(ranks) == 1:  # nothing to replace, so no need to copy
         con.execute(f"ALTER TABLE src_{ranks[0]} RENAME TO segments")
@@ -757,6 +755,8 @@ def _build(
     stats = {
         "replaced": total - kept,
         "locations with tied infrastructure points": ties,
+        "tied locations with conflicting access tags": conflicts,
+        "tied locations with identical tags and name": identical,
         **made,
         **changed,
         "segments found to be roundabouts": len(found),
@@ -767,6 +767,13 @@ def _build(
         "stats": stats,
         "origin": manifest.provenance(config_path, sources, options),
     }
+    # Keep the collision-checked connector IDs when resolving turns on another host.
+    con.execute(
+        """CREATE TEMP TABLE turn_nodes AS
+           WITH rules AS (SELECT unnest(prohibited_transitions) AS rule FROM segments),
+                steps AS (SELECT unnest(rule.sequence).connector_id AS id FROM rules)
+           SELECT DISTINCT id, node_of(id) AS node FROM steps"""
+    )
     if save is not None:
         checkpoint.save(save, con, out / "admins.parquet", plan)
         lap("save checkpoint")
@@ -791,7 +798,7 @@ def _convert(folder, plan, cache, part):
         batch = _flatten_part(
             part, plan["parts"], folder, staged, Options(**plan["origin"]["options"])
         )
-        checkpoint.save_part(staged, plan, part, folder / source, batch)
+        checkpoint.save_part(staged, plan, part, batch)
         # Two attempts can finish simultaneously. Keep the first complete result.
         try:
             staged.rename(target)
@@ -839,20 +846,22 @@ def resume(
                 checkpoint.verify(folder, plan, name)
         with _staging(out, scratch, fresh=True) as (con, _, staged):
             staged.mkdir()
+            # Resume runs without the original setup SQL. Let the coordinator spill
+            # larger joins and sorts into its private scratch directory.
+            con.execute("SET memory_limit = '256MB'")
+            con.execute("SET threads = 1")
             if "admins.parquet" in plan["files"]:
                 shutil.copyfile(folder / "admins.parquet", staged / "admins.parquet")
             con.execute(
                 "CREATE TABLE rail AS FROM read_parquet(?, hive_partitioning=false)",
                 [literal(folder / "rail.parquet")],
             )
-            nodes = dict(
-                con.execute(
-                    "FROM read_parquet(?, hive_partitioning=false)",
-                    [literal(folder / "nodes.parquet")],
-                ).fetchall()
+            con.execute(
+                "CREATE TEMP TABLE turn_nodes AS FROM read_parquet(?, hive_partitioning=false)",
+                [literal(folder / "nodes.parquet")],
             )
             lap("load checkpoint")
-            return _finish(con, folder, staged, plan, lap, nodes=nodes, cache=cache)
+            return _finish(con, folder, staged, plan, lap, cache=cache)
     except (ValueError, KeyError, TypeError, FileNotFoundError) as exc:
         raise SchemaError(f"cannot resume {folder}: {exc}") from exc
 
@@ -865,7 +874,7 @@ def _run(job, pending):
         return list(pool.map(job, pending))
 
 
-def _finish(con, work, out, plan, lap, *, nodes=None, cache=None):
+def _finish(con, work, out, plan, lap, *, cache=None):
     # The tile header is uint64. Keep the ID exactly representable in JSON clients.
     build_id = (1 << 52) | secrets.randbits(52)
     parts, stats, origin = plan["parts"], plan["stats"], plan["origin"]
@@ -904,9 +913,8 @@ def _finish(con, work, out, plan, lap, *, nodes=None, cache=None):
         totals.update(batch.sources)
     rows = sorted(totals.items())
     lap("make ways and nodes")
-    lookup = _connector_ids(con, batches) if nodes is None else nodes.__getitem__
-    counts |= connect(batches, lookup, out)
-    batches.clear()
+    con.execute("SET threads = 1")
+    counts |= connect(con, parts, out)
     lap("turn restrictions and signs")
 
     # Internal files carry their own keys. Never infer columns from e.g. a part=1 folder.
@@ -914,7 +922,6 @@ def _finish(con, work, out, plan, lap, *, nodes=None, cache=None):
     # Workers emit increasing way IDs in disjoint ranges. Stream their files in
     # numeric part order, even if a source setup disabled insertion order.
     con.execute("SET preserve_insertion_order = true")
-    con.execute("SET threads = 1")
     for name, n in (("way_map", parts), ("skipped", parts + 1)):
         paths = [out / f"{name}.{i:04}.parquet" for i in range(n)]
         source = "FROM read_parquet(?, hive_partitioning=false)" if paths else f"FROM empty_{name}"

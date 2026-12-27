@@ -88,8 +88,10 @@ def test_extract_cache_pins_area_and_release_before_any_layer(tmp_path):
 
     box = [0, 1, 2, 3]
     select(tmp_path, "first", box=box)
+    assert "segments" in select(tmp_path, "first", box=box)
     (tmp_path / "segments.parquet").touch()
-    select(tmp_path, "first", box=box)
+    with pytest.raises(SystemExit, match="segments.parquet"):
+        select(tmp_path, "first", box=box)
     for release, area in [
         ("first", {"box": [0, 1, 2, 4]}),
         ("first", {"country": "LU"}),

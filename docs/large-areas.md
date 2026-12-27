@@ -71,7 +71,7 @@ Preparation now deduplicates only vertices matching infrastructure points. It wr
 the worker inputs in one partitioned pass, avoiding a second copy of the entire dataset.
 Assembly verifies worker files while copying them, sums per-source segment counts and
 streams the way map in part order. A single writer traded about 0.3 seconds for lower
-memory in this run. Cross-part turn and sign resolution still holds shared data in memory.
+memory in this run. The follow-up below measures changes to turn and sign resolution.
 
 To repeat the comparison, run [prepare and resume](runbook.md#retry-individual-parts)
 with an empty parts directory, then resume again into a fresh output with the completed
@@ -83,3 +83,45 @@ across 2,036,043 ways, 12,924 turn restrictions and 10,499 signs.
 These are individual runs. Linux process counters (`rchar` and `wchar` in
 `/proc/self/io`) include cached reads and writes. Physical storage traffic, filesystem
 memory, worker peaks and native tile construction are outside the table.
+
+## Resolving turns and signs
+
+Each worker writes the pieces of referenced roads, junction branches and original
+rules to compressed Parquet. The coordinator uses DuckDB to match rules to pieces
+from any part. It processes one turn, junction or sign at a time in Python. Labels
+that arrive from different parts keep their original order, including when a worker
+finishes late. The largest individual rule or junction can still affect memory use.
+
+On the same 19-part Massachusetts input as above, peak process memory for assembly
+from completed parts fell from 265 MiB at `4cfddec` to 206 MiB. Elapsed time was
+2.37 s before and 2.42 s after. All 100 output tables matched by schema and row
+content. The new [point diagnostics](input.md#tied-infrastructure-points) classified
+all 16 tied locations as identical by tags and name.
+
+A separate synthetic check used 25,000 turns and 25,000 signs per part, with a pair
+of one-way roads for each turn. With a 256 MB DuckDB budget, peak process memory
+was 346 MiB for 12 parts and 361 MiB for 48 parts. This exercises the resolver in
+isolation. Dense junctions, long restrictions and real-world label distributions
+can cost more. Leave room for scratch files as described in the [runbook](runbook.md#plan-memory-and-disk).
+
+## Streaming native input
+
+The writer image now pipes rows to the native writer in table and part order. The
+adapter verifies the transform first and sorts each part by its explicit keys.
+This removes the temporary text copy of the entire input. Large sorts can still
+spill to the tile volume.
+
+Using the same Massachusetts transform and DuckDB 2.0.1, the following local
+measurements isolate the Python adapter. They include manifest verification and
+exclude the native writer and graph construction. The streaming run used a pipe
+to a byte counter. Temporary files were sampled every 20 ms.
+
+| Adapter | Peak process RSS | Temporary files observed | Elapsed |
+|---|---:|---:|---:|
+| Materialize text files | 144 MiB | 1,145 MB | 7.92 s |
+| Stream with a 128 MB DuckDB budget | 132 MiB | 0 MB | 8.62 s |
+
+These are individual runs. In a separate test with ten million shape rows in
+reverse order in a single part, the adapter needed about 236 MB of spill space.
+The native writer and adapter run concurrently, and the writer still needs space
+for its own working files alongside any existing graph.

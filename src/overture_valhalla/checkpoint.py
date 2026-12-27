@@ -9,7 +9,7 @@ from pathlib import Path
 import duckdb
 
 from . import manifest, records
-from .graph import Batch, Branch, Piece
+from .graph import Batch
 from .sql import literal, quote
 
 
@@ -47,13 +47,8 @@ def save(folder: Path, con, admin: Path, plan: dict):
     if folder != admin.parent and admin.is_file():
         shutil.copyfile(admin, folder / admin.name)
     con.execute("COPY rail TO ? (FORMAT parquet, COMPRESSION zstd)", [str(folder / "rail.parquet")])
-    # Preserve numeric IDs, including any seed chosen after a collision.
     con.execute(
-        """COPY (WITH rules AS (SELECT unnest(prohibited_transitions) AS rule FROM segments),
-                      steps AS (SELECT unnest(rule.sequence).connector_id AS id FROM rules)
-                 SELECT DISTINCT id, node_of(id) AS node FROM steps)
-           TO ? (FORMAT parquet, COMPRESSION zstd)""",
-        [str(folder / "nodes.parquet")],
+        "COPY turn_nodes TO ? (FORMAT parquet, COMPRESSION zstd)", [str(folder / "nodes.parquet")]
     )
     _seal(
         folder,
@@ -75,27 +70,20 @@ def read(folder: Path) -> dict:
     return plan
 
 
-LINKS = ("pieces", "branches")
-RULES = "rules.parquet"
-
-
-def save_part(folder: Path, plan: dict, part: int, source: Path, batch: Batch):
-    """Keep only the extra context needed for cross-part turns and signs."""
-    with records.Records(folder, part, LINKS) as rows:
-        for segment, pieces in batch.pieces.items():
-            for piece in pieces:
-                rows.emit("pieces", segment, *piece[:-1], *piece.cars)
-        for branch in batch.branches:
-            rows.emit("branches", *branch)
+def write_rules(source: Path, target: Path):
     # Project the original nested values without re-inferring a schema from Python objects.
     with duckdb.connect(config={"threads": 1}) as con:
         con.execute(
-            f"""COPY (SELECT id, source, tile, rank, prohibited_transitions, destinations
+            f"""COPY (SELECT part, id, source, tile, rank, prohibited_transitions, destinations
                 FROM read_parquet(?, hive_partitioning=false)
                 WHERE len(prohibited_transitions) > 0 OR len(destinations) > 0)
-                TO {quote(folder / RULES)} (FORMAT parquet, COMPRESSION zstd)""",
+                TO {quote(target)} (FORMAT parquet, COMPRESSION zstd)""",
             [literal(source)],
         )
+
+
+def save_part(folder: Path, plan: dict, part: int, batch: Batch):
+    """Keep only the extra context needed for cross-part turns and signs."""
     _seal(
         folder,
         {
@@ -113,8 +101,8 @@ def part_metadata(folder: Path, plan: dict, part: int) -> dict:
     meta = _open(folder)
     if meta["checkpoint"] != plan["digest"] or meta["part"] != part:
         raise ValueError(f"part {part} does not match the checkpoint")
-    tables = {f"{name}.{part:04}.parquet" for name in records.LOCAL + records.REPORTS}
-    expected = tables | {RULES} | {f"{name}.{part:04}.parquet" for name in LINKS}
+    tables = records.LOCAL + records.REPORTS + records.LINKS + ("rules",)
+    expected = {f"{name}.{part:04}.parquet" for name in tables}
     if set(meta["files"]) != expected:
         raise ValueError(f"unexpected inventory for part {part}")
     return meta
@@ -124,9 +112,8 @@ def read_part(folder, plan, part, out=None):
     """Verify an immutable part and optionally stage its files for final assembly."""
     meta = part_metadata(folder, plan, part)
     local = {f"{name}.{part:04}.parquet" for name in records.LOCAL}
-    tables = local | {f"{name}.{part:04}.parquet" for name in records.REPORTS}
     for name in meta["files"]:
-        if out and name in tables:
+        if out:
             digest = hashlib.sha256()
             with (folder / name).open("rb") as src, (out / name).open("xb") as dst:
                 while block := src.read(1024 * 1024):
@@ -139,23 +126,6 @@ def read_part(folder, plan, part, out=None):
     if out is None:
         return
 
-    batch = Batch(meta["counts"], {}, [], [], [], Counter(meta["sources"]))
-    with duckdb.connect(config={"threads": 1}) as con:
-
-        def rows(name, order):
-            cur = con.execute(
-                f"FROM read_parquet(?, hive_partitioning=false) ORDER BY {order}",
-                [literal(folder / name)],
-            )
-            while chunk := cur.fetchmany(5000):
-                yield from chunk
-
-        for seg, way, start, end, lo, hi, fwd, rev in rows(f"pieces.{part:04}.parquet", "way_id"):
-            batch.pieces.setdefault(seg, []).append(Piece(way, start, end, lo, hi, (fwd, rev)))
-        for row in rows(f"branches.{part:04}.parquet", "way_id, node_id"):
-            batch.branches.append(Branch(*row))
-        for seg, source, _, _, turns, signs in rows(RULES, "tile, rank, id"):
-            batch.transitions.extend((seg, source, r) for r in turns or [])
-            batch.destinations.extend((seg, source, r) for r in signs or [])
+    batch = Batch(meta["counts"], Counter(meta["sources"]))
     # Only local tables pass through staging unchanged. Reports are rewritten.
     return batch, {name: meta["files"][name] for name in local}

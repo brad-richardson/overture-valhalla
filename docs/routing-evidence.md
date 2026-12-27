@@ -76,10 +76,16 @@ counts by expression, then by original segment ID.
 
 ## Find the original segment for a rejected time
 
-The tile manifest records `tiles.rejected_times` as an array of table, way ID and expression.
-For turns, the ID is the incoming way. An empty array means no parser call returned an
-empty result. Older manifests lack the field. For example, copy the manifest from the
-tile volume and run this query in DuckDB with the matching transform.
+In the tile volume, `graph/manifest.json` records each rejected rule in `tiles.rejected_times`.
+Read `source` and `segment_id` to find the original row, and `table`, `way_id` and `during`
+to identify the input to the native parser. A turn refers to its incoming way. Several rows
+can refer to the same segment. The writer checks the build ID of the verified way map and
+requires exactly one match for each rejected way.
+
+An empty array means no parser call returned an empty result. Older manifests may omit
+the field or give only the table, way ID and expression. For a manifest with rejections
+but no segment IDs, copy it from the tile volume and run this query in DuckDB with
+the matching transform.
 
 ```sql
 WITH rejected AS (

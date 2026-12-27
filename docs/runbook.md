@@ -108,8 +108,11 @@ build. Recreate checkpoints after upgrades. Restart native construction from the
 Use `--scratch DIR` for the main DuckDB database and its spill files. Keep it separate
 from the checkpoint. A build without a checkpoint also writes temporary worker inputs
 there. With `--checkpoint` or `prepare`, allow room on the checkpoint filesystem for
-the worker inputs and temporary partitions. On resume, settings from the original setup
-SQL, including resource limits, are not replayed. Use process or container limits if needed.
+the worker inputs and temporary partitions. The coordinator stages the resolver inputs
+on the output filesystem and uses the scratch database for larger joins and sorts.
+`resume` uses one DuckDB thread and a 256 MB DuckDB memory limit for the coordinator.
+It skips the original setup SQL. The memory limit excludes worker processes and some
+allocations within the coordinator. Use process or container limits if needed.
 
 ### Retry individual parts
 
@@ -155,10 +158,14 @@ both graphs and temporary files. The transform stages a complete candidate on th
 its work database there too. A failed conversion leaves existing files intact. Updating a
 populated directory then replaces files one by one with the manifest last. Keep separate
 directories when readers are active or a crash during replacement must be recoverable.
-The writer image uses a pinned DuckDB wheel to read Parquet. Allow space on the tile volume
-for a temporary uncompressed text copy of the native road tables and sort spill. The image
-drops those files before Valhalla constructs edges. Check both filesystems, including Docker
-Desktop's disk limit.
+
+The writer image uses a pinned DuckDB wheel to sort one Parquet part at a time and pipe
+its rows to the native writer. They run concurrently, so allow memory for both. DuckDB's
+128 MB sort and read budget leaves room for the writer. Process memory can exceed that
+budget. The tile volume needs space for sort spill and native working files. The writer stages
+those files alongside any existing graph until the stream and [time diagnostics](routing-evidence.md#find-the-original-segment-for-a-rejected-time)
+succeed. Use a separate volume for a candidate build since later tile construction can
+still fail. Check both filesystems, including Docker Desktop's disk limit.
 
 - In the TOML, put `setup = ["SET memory_limit = '8GB'", "SET threads = 4"]` before the first
   source to limit DuckDB. Python worker processes use additional memory. On Linux,

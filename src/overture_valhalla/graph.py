@@ -22,7 +22,7 @@ import sys
 from bisect import bisect_left, bisect_right
 from collections import Counter
 from collections.abc import Iterable
-from itertools import pairwise
+from itertools import count, groupby, pairwise
 from pathlib import Path
 from typing import NamedTuple
 
@@ -48,6 +48,7 @@ from .rules import (
     speeds,
     value_at,
 )  # fmt: skip
+from .sql import literal
 
 # Valhalla `use` values
 ROAD, TRACK, LIVING_STREET, SERVICE, CYCLEWAY, SIDEWALK, FOOTWAY, STEPS, PATH, PEDESTRIAN = (
@@ -134,10 +135,6 @@ class Branch(NamedTuple):
 
 class Batch(NamedTuple):
     counts: dict[str, int]
-    pieces: dict[str, list[Piece]]  # only for segments that rules refer to
-    transitions: list[tuple[str, str, dict]]
-    destinations: list[tuple[str, str, dict]]
-    branches: list[Branch]
     sources: Counter[str]
 
 
@@ -263,8 +260,8 @@ def flatten(rows: Iterable[dict], out: Path, part: int, first_way: int, first_no
             options: Options) -> Batch:  # fmt: skip
     """Write one batch. Way ids count up from first_way and new node ids from first_node."""
     way, node, restricted = first_way - 1, first_node - 1, 0
-    batch = Batch({}, {}, [], [], [], Counter())
-    with records.Records(out, part, records.LOCAL + records.REPORTS) as files:
+    batch = Batch({}, Counter())
+    with records.Records(out, part, records.LOCAL + records.REPORTS + records.LINKS) as files:
         emit = files.emit
         for seg in rows:
             reasons: set[str] = set()
@@ -336,19 +333,24 @@ def flatten(rows: Iterable[dict], out: Path, part: int, first_way: int, first_no
                     away = line.bearing(v, step)
                     for leaves, open_ in ((True, cars[step < 0]), (False, cars[step > 0])):
                         if open_:
-                            batch.branches.append(Branch(
+                            emit("branches",
                                 v.node, way, leaves, away if leaves else away + 180,
                                 bool(columns[LINK]), _text(point.exit_left),
-                                _text(point.exit_right)))  # fmt: skip
+                                _text(point.exit_right))  # fmt: skip
                 if seg["referenced"]:
-                    batch.pieces.setdefault(seg["id"], []).append(
-                        Piece(way, start.connector, end.connector, start.frac, end.frac, cars)
+                    emit(
+                        "pieces",
+                        seg["id"],
+                        way,
+                        start.connector,
+                        end.connector,
+                        start.frac,
+                        end.frac,
+                        *cars,
                     )
             if way > before:  # count the segment once even if split into multiple ways
                 batch.sources[seg["source"]] += 1
             key = seg["id"], seg["source"]
-            batch.transitions.extend((*key, x) for x in seg["prohibited_transitions"] or [])
-            batch.destinations.extend((*key, x) for x in seg["destinations"] or [])
             for reason in sorted(reasons):
                 emit("skipped", *key, reason)
     batch.counts.update({"ways": way - first_way + 1, "size and time limits": restricted})
@@ -604,32 +606,117 @@ def _way(seg: dict, t: float, options: Options, skip):
     return columns, restrictions, sorted(timed.pop()) if timed else [], cars
 
 
-def connect(batches: list[Batch], node_of, out: Path) -> dict[str, int]:
-    """Write turn restrictions and signs, which refer to ways from any batch."""
-    pieces = {k: v for b in batches for k, v in b.pieces.items()}
+def _rows(con, query, *paths):
+    """Fetch bounded rows even when a rule or junction crosses a fetch boundary."""
+    cur = con.execute(query, paths)
+    while chunk := cur.fetchmany(512):
+        yield from chunk
+
+
+def _rules(con, rules, pieces, column):
+    # The lookup is a left join so a wholly missing path still produces a diagnostic.
+    # A turn may visit a segment more than once. Join its pieces only once and let
+    # _restrictions walk the original sequence in order.
+    if column == "prohibited_transitions":
+        wanted = """unnest(list_distinct(list_prepend(id,
+                    list_transform(rule.sequence, lambda s: s.segment_id))))"""
+        node = "LEFT JOIN turn_nodes n ON n.id = r.rule.sequence[1].connector_id"
+        via = "n.node"
+    else:
+        wanted, node, via = "rule.to_segment_id", "", "NULL"
+    rows = _rows(
+        con,
+        f"""
+        WITH expanded AS (
+            SELECT part, tile, rank, id, source, unnest({column}) AS rule,
+                   generate_subscripts({column}, 1) AS idx
+            FROM read_parquet(?, hive_partitioning=false)
+        ), targets AS (SELECT *, {wanted} AS target FROM expanded)
+        SELECT r.id, r.idx, r.source, r.rule, {via}, p.*
+        FROM targets r {node}
+        LEFT JOIN read_parquet(?, hive_partitioning=false) p ON r.target = p.segment_id
+        ORDER BY r.part, r.tile, r.rank, r.id, r.idx, p.way_id
+    """,
+        rules,
+        pieces,
+    )
+    for (seg, _), group in groupby(rows, key=lambda row: row[:2]):
+        path = {}
+        for _, _, source, rule, node_id, target, way, start, end, lo, hi, fwd, rev in group:
+            if way is not None:
+                path.setdefault(target, []).append(Piece(way, start, end, lo, hi, (fwd, rev)))
+        yield seg, source, rule, node_id, path
+
+
+def connect(con, part: int, out: Path) -> dict[str, int]:
+    """Resolve one turn, junction or sign at a time. DuckDB can spill joins and sorts."""
     counts = {"turn restrictions": 0, "signs": 0}
-    signs: dict[int, dict[str, dict[str, None]]] = {}
-    part = len(batches)  # a part number of its own
-    with records.Records(out, part, (*records.GLOBAL, "skipped")) as files:
-        for seg_id, source, rule in (x for b in batches for x in b.transitions):
-            found = _restrictions(pieces, seg_id, rule)
+    inputs = []
+
+    def paths(table):
+        files = [out / f"{table}.{i:04}.parquet" for i in range(part)]
+        inputs.extend(files)
+        return [literal(path) for path in files]
+
+    with records.Records(
+        out, part, (*records.GLOBAL, "skipped"), db=con, scratch=("labels",)
+    ) as files:
+        if not part:
+            return counts
+        rules, pieces = paths("rules"), paths("pieces")
+        for seg_id, source, rule, node, path in _rules(
+            con, rules, pieces, "prohibited_transitions"
+        ):
+            found = _restrictions(path, seg_id, rule)
             if isinstance(found, str):
                 files.emit("skipped", seg_id, source, f"turn restriction: {found}")
                 continue
             for from_way, vias, to_way, modes, during in found:
-                via = 0 if vias else node_of(rule["sequence"][0]["connector_id"])
-                files.emit("restrictions", from_way, via, ",".join(map(str, vias)), to_way, modes,
-                           _text(during))  # fmt: skip
+                if not vias and node is None:
+                    raise ValueError(f"missing connector for turn from {seg_id}")
+                files.emit(
+                    "restrictions",
+                    from_way,
+                    0 if vias else node,
+                    ",".join(map(str, vias)),
+                    to_way,
+                    modes,
+                    _text(during),
+                )
                 counts["turn restrictions"] += 1
-        for seg_id, source, rule in (x for b in batches for x in b.destinations):
-            if reason := _sign(pieces, rule, signs):
+
+        # Multiple parts can contribute labels to one way. Keep the first occurrence
+        # of each label in the same order as a single pass through the source rules.
+        ordinal = count()
+
+        def label(way, field, text):
+            files.emit("labels", way, field, text, next(ordinal))
+
+        for seg_id, source, rule, _, path in _rules(con, rules, pieces, "destinations"):
+            if reason := _sign(path, rule, label):
                 files.emit("skipped", seg_id, source, f"sign: {reason}")
-        for way, number in _exit_numbers(x for b in batches for x in b.branches):
-            signs.setdefault(way, {})["number"] = {number: None}
-        for way, sign in sorted(signs.items()):
+        rows = _rows(
+            con,
+            "FROM read_parquet(?, hive_partitioning=false) ORDER BY node_id, way_id",
+            paths("branches"),
+        )
+        for way, number in _exit_numbers(Branch(*row) for row in rows):
+            label(way, "number", number)
+        files.flush("labels")
+        for way, group in groupby(
+            _rows(con, "FROM ov_resolution.labels ORDER BY way_id, ordinal"), key=lambda r: r[0]
+        ):
+            sign = {}
+            for _, field, text, _ in group:
+                if field == "number":
+                    sign[field] = {text: None}
+                else:
+                    sign.setdefault(field, {})[text] = None
             columns = ("number", "ref", "ref_to", "street", "forward", "backward")
             files.emit("signs", way, *(";".join(sign.get(c, ())) for c in columns))
             counts["signs"] += 1
+    for path in inputs:
+        path.unlink()
     return counts
 
 
@@ -639,10 +726,8 @@ def _exit_numbers(branches: Iterable[Branch]) -> Iterable[tuple[int, str]]:
     Other ways out of the point keep its plain exit number. So does a two-way ramp: Valhalla would
     show a number on it to traffic coming the other way too.
     """
-    nodes: dict[int, list[Branch]] = {}
-    for b in branches:
-        nodes.setdefault(b.node, []).append(b)
-    for at in nodes.values():
+    for _, group in groupby(branches, key=lambda b: b.node):
+        at = list(group)
         both_ways = {b.way for b in at if not b.leaves}
         # Traffic may arrive from more than one side, as on a two-way road, and what is left for one is
         # right for the other. The exits are for those who turn least to take them.
@@ -745,7 +830,7 @@ def _restrictions(pieces: dict[str, list[Piece]], seg_id: str, rule: dict) -> li
 SIGN_COLUMN = {"route_ref": "ref", "toward_route_ref": "ref_to", "street": "street"}
 
 
-def _sign(pieces: dict[str, list[Piece]], rule: dict, signs: dict) -> str | None:
+def _sign(pieces: dict[str, list[Piece]], rule: dict, emit) -> str | None:
     """Add a destination sign to the way it points at. Returns why not, if it cannot."""
     if rule["symbols"]:
         reason = "symbols"  # Valhalla has nowhere to put them
@@ -762,10 +847,9 @@ def _sign(pieces: dict[str, list[Piece]], rule: dict, signs: dict) -> str | None
         return "repeated where the turn it describes is impossible"
     for piece in (target[i] for i in found):
         heading = "forward" if piece.start == rule["to_connector_id"] else "backward"
-        sign = signs.setdefault(piece.way, {})
         for label in rule["labels"]:
             # Valhalla keeps only place names per direction. On a two-way road the rest would also
             # show to traffic coming the other way, so put everything with the place names.
             column = SIGN_COLUMN.get(label["type"], heading) if not all(piece.cars) else heading
-            sign.setdefault(column, {})[_name(label["value"])] = None
+            emit(piece.way, column, _name(label["value"]))
     return reason

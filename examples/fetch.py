@@ -5,8 +5,8 @@
     uv run python examples/fetch.py LU --release 2026-12-16.0
 
 Takes the newest release unless told otherwise. Gets roads, ferries, signals and borders. A country
-comes with a strip of land around it, so that routes can cross the border. Files that are
-already there are kept, so delete the folder to get a newer release.
+comes with a strip of land around it, so that routes can cross the border. Existing layers
+are verified before reuse. Move the folder aside to fetch a newer release.
 """
 
 import argparse
@@ -16,8 +16,9 @@ from pathlib import Path
 
 import duckdb
 
-from overture_valhalla.extract import LAYERS, select
+from overture_valhalla.extract import download, select
 from overture_valhalla.releases import BUCKET, NotOnline, pick
+from overture_valhalla.sql import literal, quote
 
 DATA = Path(__file__).parent.parent / "data"
 WRONG = {"UK": "GB", "EL": "GR"}
@@ -99,9 +100,8 @@ def main() -> None:
     if have and args.release and args.release != have:
         parser.error(f"{folder} has release {have}. Delete it to fetch {args.release}")
     area = {"box": args.box} if args.box else {"country": country}
-    if have:
-        select(folder, have, **area)
-    if have and config.exists() and all((folder / f"{f}.parquet").exists() for f in LAYERS):
+    missing = select(folder, have, **area) if have else None
+    if have and config.exists() and not missing:
         print(f"{folder} already has Overture {have}. Delete it to fetch it again")
         return
     try:
@@ -126,16 +126,19 @@ def main() -> None:
         if not con.execute("SELECT count(*) FROM part").fetchone()[0]:
             parser.error(f"Overture has no country with the code {country}")
         step, found = boxes(con)
-    select(folder, release, **area)
-    note.write_text(release)
+    if missing is None:
+        missing = select(folder, release, **area)
+        note.write_text(release)
 
     def save(name: str, query: str) -> None:
         path = folder / f"{name}.parquet"
-        if not path.exists():
-            part = path.with_suffix(".part")
-            con.cursor().execute(f"COPY ({query}) TO '{part}' (FORMAT parquet)")
-            part.rename(path)
-        rows = con.cursor().execute(f"SELECT count(*) FROM '{path}'").fetchone()[0]
+        if name in missing:
+            download(con.cursor(), folder, name, query)
+        rows = (
+            con.cursor()
+            .execute("SELECT count(*) FROM read_parquet(?)", [literal(path)])
+            .fetchone()[0]
+        )
         print(f"{name:<16}{rows:>12,}  {path.stat().st_size / 1e6:>8,.1f} MB", flush=True)
 
     def inside(files: str, columns: str, wanted: str) -> str:
@@ -170,11 +173,12 @@ def main() -> None:
         f"""SELECT * FROM read_parquet('{root}/theme=divisions/type=division_area/*')
         WHERE subtype IN ('country', 'dependency', 'region') AND ({around})""",
     )
+    areas = quote(literal(folder / "division_areas.parquet"))
     save(
         "divisions",
         f"""SELECT id, subtype, country, region, norms
         FROM read_parquet('{root}/theme=divisions/type=division/*')
-        WHERE id IN (SELECT division_id FROM '{folder / "division_areas.parquet"}')""",
+        WHERE id IN (SELECT division_id FROM read_parquet({areas}, hive_partitioning=false))""",
     )
     for done in waiting:
         done.result()
@@ -182,10 +186,10 @@ def main() -> None:
     where = f"country = '{country}'"
     if args.box:  # the country in the middle of it
         w, s, e, n = args.box
-        where = f"""id IN (SELECT division_id FROM '{folder / "division_areas.parquet"}'
+        where = f"""id IN (SELECT division_id FROM read_parquet({areas}, hive_partitioning=false)
             WHERE ST_Contains(geometry, ST_Point({(w + e) / 2}, {(s + n) / 2})))"""
     side = con.execute(f"""SELECT any_value(norms.driving_side)
-        FROM '{folder / "divisions.parquet"}'
+        FROM read_parquet({quote(literal(folder / "divisions.parquet"))}, hive_partitioning=false)
         WHERE {where} AND subtype IN ('country', 'dependency')""").fetchone()[0]
     if not side:
         print("Overture doesn't say which side traffic keeps to. The config says right: check it.")

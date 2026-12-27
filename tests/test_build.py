@@ -1069,3 +1069,63 @@ def test_lookup_and_skip_reports_preserve_strings_and_use_zstd(project):
         ).fetchall() == [("ZSTD",)]
         assert not list(out.glob(f"{name}.*.parquet"))
     assert lookup.map_id(out / "skipped.parquet") == lookup.map_id(out / "way_map.parquet")
+
+
+def test_tie_counts_and_access_survive_file_and_worker_changes(project, tmp_path, monkeypatch):
+    a, b, c = LINE
+    gates = [
+        point("gate", a, access="yes"),
+        point("gate", b, access="no", foot="yes"),
+        point("gate", c),
+        point("gate", a, access="no"),
+        point("gate", b, foot="yes", access="no"),
+        point("gate", c, access="destination"),
+    ]
+    cfg, out = project(mine=[road("one", LINE, ENDS), road("two", LINE, ENDS)], gates=gates)
+    first = build(cfg, out)
+    expected = sorted((p["access"], p["tagged_access"], p["private"]) for p in table(out, "points"))
+    # The same candidates in reverse order, split across two files in one source.
+    with duckdb.connect() as con:
+        con.execute("LOAD spatial")
+        for i in range(2):
+            con.execute(
+                f"""COPY (SELECT * EXCLUDE (file_row_number)
+                    FROM read_parquet(?, file_row_number=true)
+                    ORDER BY file_row_number DESC LIMIT 3 OFFSET {i * 3})
+                    TO '{tmp_path / f"part{i}.parquet"}'""",
+                [str(tmp_path / "gates.parquet")],
+            )
+    cfg.write_text(cfg.read_text().replace("gates.parquet", "part*.parquet"))
+    monkeypatch.setattr(loader, "PART", 1)
+    monkeypatch.setattr(loader, "cores", lambda: 2)
+    second = build(cfg, out)
+    for report in (first, second):
+        assert report["locations with tied infrastructure points"] == 3
+        assert report["tied locations with conflicting access tags"] == 1
+        assert report["tied locations with identical tags and name"] == 1
+    assert (
+        sorted((p["access"], p["tagged_access"], p["private"]) for p in table(out, "points"))
+        == expected
+    )
+
+
+def test_resolver_is_isolated_from_setup_tables(project):
+    sign = {
+        "labels": [{"value": "Downtown", "type": "street"}],
+        "from_connector_id": "a",
+        "to_segment_id": "exit",
+        "to_connector_id": "b",
+        "final_heading": "forward",
+    }
+    out = result(
+        project,
+        road("in", LINE, ENDS, destinations=[sign]),
+        road("exit", LINE, [("b", 0.0), ("c", 1.0)]),
+        options="""setup = [
+          "CREATE TEMP TABLE labels (way_id BIGINT, field VARCHAR, label VARCHAR, ordinal BIGINT)",
+          "CREATE TABLE signs (name VARCHAR)",
+          "CREATE TABLE restrictions (id VARCHAR)",
+          "CREATE TABLE skipped (code INTEGER)"
+        ]""",
+    )
+    assert [r["forward"] for r in table(out, "signs")] == ["Downtown"]

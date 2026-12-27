@@ -127,7 +127,7 @@ def test_receipt_set_and_inventory_are_verified_before_assembly(task, tmp_path):
         assert not out.exists()
     client = store.client
     meta = json.loads(client.data[store._key(receipt[1])])
-    original = meta["files"].pop("rules.parquet")
+    original = meta["files"].pop("rules.0000.parquet")
     meta["files"][str(tmp_path / "unsafe")] = original
     raw = json.dumps(meta).encode()
     wrong = hashlib.sha256(raw).hexdigest()

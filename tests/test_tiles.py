@@ -495,7 +495,7 @@ def test_weights_in_the_us_are_right_after_valhalla_reads_them_as_short_tons(til
     assert truck(9.2) == LONG
 
 
-def test_rejected_times_are_recorded_with_the_way(tiles):
+def test_rejected_times_are_recorded_with_the_way_and_segment(tiles):
     travel = tiles(*block(), west(access_restrictions=[deny(during="sunset")]))
     manifest = subprocess.check_output(
         [
@@ -511,4 +511,86 @@ def test_rejected_times_are_recorded_with_the_way(tiles):
         ]
     )
     (rejection,) = json.loads(manifest)["tiles"]["rejected_times"]
-    assert rejection == {"table": "access", "way_id": 4, "during": "sunset"}
+    assert rejection == {
+        "table": "access",
+        "way_id": 4,
+        "during": "sunset",
+        "source": "mine",
+        "segment_id": "west",
+    }
+
+
+def test_writer_rejects_incomplete_or_extra_stream_data(project, image, tmp_path, monkeypatch):
+    import os
+    import sys
+    from pathlib import Path
+
+    from overture_valhalla import loader
+
+    monkeypatch.setattr(loader, "PART", 1)
+    config, out = project(mine=block())
+    build(config, out)
+    script = Path(__file__).parents[1] / "docker/build_manifest.py"
+    settings = tmp_path / "valhalla.json"
+    settings.write_text('{"mjolnir":{"timezone":"","concurrency":4}}')
+    stream = subprocess.check_output(
+        [sys.executable, script, out, settings, tmp_path / "tiles.json", "--stream"],
+        env={**os.environ, "VALHALLA_VERSION": VERSION},
+    )
+
+    def write(data):
+        return subprocess.run(
+            [
+                "docker",
+                "run",
+                "--rm",
+                "-i",
+                "--entrypoint",
+                "overture-valhalla-writer",
+                image,
+                "/tmp/graph",
+            ],
+            input=data,
+            check=False,
+            capture_output=True,
+        )
+
+    write(stream).check_returncode()
+    truncated = write(stream[:-1])
+    assert truncated.returncode and b"incomplete part: restrictions" in truncated.stderr
+    extra = write(stream + b"extra\n")
+    assert extra.returncode and b"unexpected data" in extra.stderr
+
+
+def test_failed_native_stream_keeps_previous_graph(project, image, tmp_path):
+    from overture_valhalla.manifest import digest
+    from overture_valhalla.sql import literal, quote
+
+    config, out = project(mine=block())
+    build(config, out)
+    # A complete, checksummed transform can still fail the writer's shape checks.
+    nodes = out / "waynodes.0000.parquet"
+    wrong = tmp_path / "wrong.parquet"
+    duckdb.execute(
+        f"""COPY (SELECT * REPLACE (shape_index + 1 AS shape_index)
+                  FROM read_parquet(?)) TO {quote(wrong)} (FORMAT parquet)""",
+        [literal(nodes)],
+    )
+    wrong.replace(nodes)
+    manifest = out / "manifest.json"
+    plan = json.loads(manifest.read_text())
+    plan["files"][nodes.name] = digest(nodes)
+    manifest.write_text(json.dumps(plan))
+
+    tiles = tmp_path / "tiles"
+    previous = tiles / "graph" / "manifest.json"
+    previous.parent.mkdir(parents=True)
+    previous.write_text("previous")
+    failed = subprocess.run(
+        ["docker", "run", "--rm", "--network=none", "-e", "TIMEZONES=0",
+         "-v", f"{out}:/load:ro", "-v", f"{tiles}:/tiles", image],
+        check=False, capture_output=True, text=True,
+    )  # fmt: skip
+    assert failed.returncode and "way nodes do not match" in failed.stderr
+    assert previous.read_text() == "previous"
+    assert not list(tiles.glob(".writer.*"))

@@ -1,7 +1,7 @@
 // Write the files Valhalla's parseways/parserelations/parsenodes stages would have produced, so
 // that `valhalla_build_tiles -s constructedges` can build tiles with no OSM input.
 //
-// Reads the temporary TSV files from build_manifest.py. Uses Valhalla's own structs, which are
+// Reads a stream of TSV parts from build_manifest.py. Uses Valhalla's own structs, which are
 // internal and change between versions, so it has to be compiled against the release that will build
 // the tiles, and refuses any release it has not been tested with.
 
@@ -39,47 +39,6 @@ static_assert(std::string_view(VALHALLA_VERSION) == OV_EXPECTED_VERSION,
 
 namespace {
 
-// Calls row(fields) for each line, after checking the header is the one we expect.
-template <typename Row> void read_tsv(const std::string& path, const std::string& header, Row row) {
-  std::ifstream f(path);
-  std::string line;
-  if (!std::getline(f, line))
-    throw std::runtime_error("cannot read " + path);
-  std::replace(line.begin(), line.end(), '\t', ' ');
-  if (line != header)
-    throw std::runtime_error(path + ": unexpected columns: " + line);
-  const size_t width = std::count(header.begin(), header.end(), ' ') + 1;
-  std::vector<std::string> fields;
-  while (std::getline(f, line)) {
-    fields.clear();
-    for (size_t start = 0, tab = 0; tab != std::string::npos; start = tab + 1) {
-      tab = line.find('\t', start);
-      fields.push_back(line.substr(start, tab == std::string::npos ? tab : tab - start));
-    }
-    if (fields.size() != width)
-      throw std::runtime_error(path + ": bad row: " + line);
-    row(fields);
-  }
-  if (f.bad())
-    throw std::runtime_error("error reading " + path);
-}
-
-// All parts of a table: <table>.0000.tsv, <table>.0001.tsv, ... in order.
-template <typename Row>
-void read_table(const std::string& dir, const std::string& table, const std::string& header, Row row) {
-  std::vector<std::string> paths;
-  for (const auto& entry : std::filesystem::directory_iterator(dir)) {
-    const std::string name = entry.path().filename().string();
-    if (name.starts_with(table + ".") && name.ends_with(".tsv"))
-      paths.push_back(entry.path().string());
-  }
-  if (paths.empty())
-    throw std::runtime_error("no " + table + " files in " + dir);
-  std::sort(paths.begin(), paths.end());
-  for (const auto& path : paths)
-    read_tsv(path, header, row);
-}
-
 // Like std::stoul, without its overhead for the hundreds of millions of small numbers we read.
 template <typename Int> Int number(const std::string& s) {
   Int value = 0;
@@ -87,6 +46,41 @@ template <typename Int> Int number(const std::string& s) {
   if (error != std::errc() || end != s.data() + s.size())
     throw std::runtime_error("not a number: '" + s + "'");
   return value;
+}
+
+// Each table starts with its part count. Each part has a header, then rows with
+// at least one tab, then an empty line. EOF inside any part is a hard failure.
+template <typename Row>
+void read_table(std::istream& in, const std::string& table, const std::string& header, Row row) {
+  std::string line;
+  if (!std::getline(in, line))
+    throw std::runtime_error("missing table: " + table);
+  const auto parts = number<size_t>(line);
+  if (!parts)
+    throw std::runtime_error("no parts for table: " + table);
+  const size_t width = std::count(header.begin(), header.end(), ' ') + 1;
+  std::vector<std::string> fields;
+  for (size_t part = 0; part < parts; ++part) {
+    if (!std::getline(in, line))
+      throw std::runtime_error("missing header: " + table);
+    std::replace(line.begin(), line.end(), '\t', ' ');
+    if (line != header)
+      throw std::runtime_error(table + ": unexpected columns: " + line);
+    while (true) {
+      if (!std::getline(in, line))
+        throw std::runtime_error("incomplete part: " + table);
+      if (line.empty())
+        break;
+      fields.clear();
+      for (size_t start = 0, tab = 0; tab != std::string::npos; start = tab + 1) {
+        tab = line.find('\t', start);
+        fields.push_back(line.substr(start, tab == std::string::npos ? tab : tab - start));
+      }
+      if (fields.size() != width)
+        throw std::runtime_error(table + ": bad row: " + line);
+      row(fields);
+    }
+  }
 }
 
 constexpr float kMaxSpeed = kMaxAssumedSpeed;
@@ -177,7 +171,7 @@ struct Times {
   }
 };
 
-void write(const std::string& in, const std::string& out, const char* rejected) {
+void write(std::istream& in, const std::string& out, const char* rejected) {
   OSMData osmdata{};
   Times times;
   if (rejected) {
@@ -390,6 +384,9 @@ void write(const std::string& in, const std::string& out, const char* rejected) 
       ++complex_count;
     });
   }
+  if (in.peek() != std::istream::traits_type::eof() || in.bad())
+    throw std::runtime_error("unexpected data or error at end of input");
+
   // The builder looks these up with a binary search.
   for (const char* file : {"complex_from_restrictions.bin", "complex_to_restrictions.bin"}) {
     sequence<OSMRestriction> s(out + file, false);
@@ -419,13 +416,15 @@ void write(const std::string& in, const std::string& out, const char* rejected) 
 } // namespace
 
 int main(int argc, char** argv) {
-  if (argc != 3 && argc != 4) {
-    std::cerr << "usage: overture-valhalla-writer <input_dir> <tile_dir> [rejected_times]\n";
+  if (argc != 2 && argc != 3) {
+    std::cerr << "usage: overture-valhalla-writer <tile_dir> [rejected_times]\n";
     return 2;
   }
   try {
-    std::filesystem::create_directories(argv[2]);
-    write(std::string(argv[1]) + "/", std::string(argv[2]) + "/", argc == 4 ? argv[3] : nullptr);
+    std::ios::sync_with_stdio(false);
+    std::cin.tie(nullptr);
+    std::filesystem::create_directories(argv[1]);
+    write(std::cin, std::string(argv[1]) + "/", argc == 3 ? argv[2] : nullptr);
   } catch (const std::exception& e) {
     std::cerr << "error: " << e.what() << "\n";
     return 1;

@@ -8,8 +8,10 @@ import duckdb
 from release import HERE, WORK, build_extract, fetch, regions
 
 from overture_valhalla.compare import alarms, compare, read_trips
+from overture_valhalla.extract import select
 from overture_valhalla.releases import pick
 from overture_valhalla.runtime import build_image
+from overture_valhalla.sql import literal, quote
 from overture_valhalla.validation import metadata, save
 
 
@@ -18,24 +20,24 @@ def disconnect(source: Path, target: Path) -> int:
     with duckdb.connect() as con:
         con.execute("INSTALL spatial; LOAD spatial")
         con.execute(
-            """
+            f"""
             COPY (
                 SELECT * REPLACE (
                     list_transform(connectors, lambda c, i:
                         IF(md5_number_lower(id || '/' || i) % 100 = 0,
                            struct_update(c, connector_id := 'isolated/' || id || '/' || i), c)
                     ) AS connectors)
-                FROM read_parquet(?)
-            ) TO ? (FORMAT parquet)
+                FROM read_parquet(?, hive_partitioning=false)
+            ) TO {quote(target)} (FORMAT parquet)
         """,
-            [str(source), str(target)],
+            [literal(source)],
         )
         return con.execute(
             """
-            SELECT count(*) FROM (SELECT unnest(connectors) AS c FROM read_parquet(?))
+            SELECT count(*) FROM (SELECT unnest(connectors) AS c FROM read_parquet(?, hive_partitioning=false))
             WHERE starts_with(c.connector_id, 'isolated/')
         """,
-            [str(target)],
+            [literal(target)],
         ).fetchone()[0]
 
 
@@ -52,7 +54,11 @@ def main() -> int:
     if args.out.exists():
         parser.error("choose a new directory with --out")
     city = args.city
-    folder = args.extract or fetch(args.release or pick(), city)
+    if args.extract:
+        folder = args.extract
+        select(folder, None, box=regions()[city]["bbox"])
+    else:
+        folder = fetch(args.release or pick(), city)
     trips = read_trips(HERE / "trips" / f"{city}.csv")
     build_image()
     original, altered = args.out / "control", args.out / "disconnected"

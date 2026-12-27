@@ -271,7 +271,7 @@ def test_resume_rejects_unverified_parts(project, tmp_path, damage):
     elif damage == "marker":
         (part / "complete").unlink()
     elif damage == "rules":
-        (part / "rules.parquet").unlink()
+        (part / "rules.0000.parquet").unlink()
     else:
         (part / "waynodes.0000.parquet").write_bytes(b"broken")
     with pytest.raises(loader.SchemaError, match="cannot resume"):
@@ -354,3 +354,45 @@ def test_missing_prepared_part_is_not_a_rail_gap(project, tmp_path, monkeypatch)
     with pytest.raises(loader.SchemaError, match="prepared part 0"):
         loader.build(cfg, plan, prepare_only=True)
     assert not plan.exists()
+
+
+def test_resolver_preserves_rule_order_and_duplicates_across_parts(project, tmp_path, monkeypatch):
+    from overture_valhalla import records
+
+    def sign(label):
+        return {
+            "labels": [{"value": label, "type": "unknown"}],
+            "symbols": None,
+            "from_connector_id": "a",
+            "to_segment_id": "exit",
+            "to_connector_id": "b",
+            "final_heading": "forward",
+        }
+
+    monkeypatch.setattr(loader, "PART", 1)
+    monkeypatch.setattr(records, "GROUP", 2)
+    turns = [ban(("b", "exit"))] * 260
+    cfg, out = project(
+        mine=[
+            road(
+                "z",
+                LINE,
+                ENDS,
+                destinations=[sign("West"), sign("North")],
+                prohibited_transitions=turns,
+            ),
+            road("a", LINE, ENDS, destinations=[sign("West"), sign("East")]),
+            road("exit", [LINE[-1], (0.003, 0)], [("b", 0.0), ("c", 1.0)]),
+        ],
+    )
+    plan, parts = tmp_path / "plan", tmp_path / "parts"
+    loader.build(cfg, plan, prepare_only=True)
+    for part in (2, 1, 0):
+        loader.convert_part(plan, part, parts)
+    result = loader.resume(plan, out, cache=parts)
+    assert result["turn restrictions"] == len(turns)
+    assert len(parquet(out / "restrictions.0003.parquet")) == len(turns)
+    (row,) = parquet(out / "signs.0003.parquet")
+    assert row["forward"] == "West;North;East"
+    for name in ("pieces", "branches", "rules", "labels"):
+        assert not list(out.glob(f"{name}.*"))
