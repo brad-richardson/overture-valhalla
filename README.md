@@ -193,6 +193,7 @@ reports time expressions it cannot parse in its log and tile manifest. See [rout
 
 - [Input](docs/input.md): the config, your own data, and all settings
 - [Repeatable builds](docs/runbook.md) covers offline inputs, resource limits, testing a candidate and rollback.
+- [Try the Rust converter](docs/worker-wheels.md) with a prebuilt wheel and `--worker rust`.
 - [Retry conversion parts](docs/runbook.md#retry-individual-parts) locally or [move work between machines](docs/objects.md) with an existing object store.
 - [Large areas](docs/large-areas.md): time, memory and disk
 - [Findings](docs/findings.md): what we learned about the data and Valhalla

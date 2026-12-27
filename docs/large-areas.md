@@ -203,10 +203,9 @@ uses the same Unicode version as Python 3.14.
 
 ### Packaged worker trial
 
-**Keep Python as the supported converter.** The [experimental Linux wheel](https://github.com/brad-richardson/overture-valhalla/tree/23fa6821bd62b0a58701d75c64fc1b44da4d3955/experiments/worker)
-made conversion faster on every extract. Its retry behavior, packaging and route label
-handling still need work before it can replace Python. Keeping the trial separate
-lets us maintain one set of conversion rules.
+The [experimental Linux wheel](https://github.com/brad-richardson/overture-valhalla/tree/23fa6821bd62b0a58701d75c64fc1b44da4d3955/experiments/worker)
+made conversion faster on every extract. These measurements describe that trial.
+For the current opt-in converter, see [installing the Rust worker](worker-wheels.md).
 
 The CLI and Python entry point run the same binary. Each invocation reads one
 [format 3 part](worker.md), writes nine Zstd Parquet files and seals a receipt.
@@ -248,15 +247,15 @@ with matching source attribution. Reading the way parts directly also reproduced
 every [attribution result](routing-evidence.md#route-segment-attribution) from the
 earlier sorted-map run, including the first differing edges.
 
-The next adoption test needs three things.
+The [integrated worker](worker.md) addresses three issues from that trial.
 
-- Verify and reuse completed parts after a retry or simultaneous completion.
-  The trial requires an empty destination for each part.
-- Set a supported Linux compatibility baseline. The local x86-64 wheel contains
-  a dependency on glibc 2.34 that its platform tag cannot express.
-- Set a common rule for digit recognition across Python versions. For example,
-  Python 3.11 leaves a US route reference beginning with U+11F50 (Kawi digit
-  zero) unprefixed. Python 3.14 and this worker add `US`.
+- Both converters now share the same Python code for verification, staging,
+  simultaneous attempts and reuse of completed parts.
+- The Linux workflow builds against glibc 2.17 and checks the resulting wheel
+  for compatibility. The original local binary depended on glibc 2.34.
+- Route numbers follow the running Python interpreter. For example, Python 3.11
+  leaves a US reference beginning with U+11F50 (Kawi digit zero) unprefixed.
+  Python 3.14 adds `US`. The worker tests cover both versions.
 
 ## Source columns on ways
 

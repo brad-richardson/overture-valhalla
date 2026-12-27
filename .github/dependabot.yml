@@ -8,6 +8,14 @@ updates:
       python:
         patterns: ["*"]
 
+  - package-ecosystem: cargo
+    directory: /worker
+    schedule:
+      interval: monthly
+    groups:
+      worker:
+        patterns: ["*"]
+
   - package-ecosystem: github-actions
     directory: /
     schedule:

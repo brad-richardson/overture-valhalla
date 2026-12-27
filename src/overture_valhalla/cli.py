@@ -69,6 +69,13 @@ def main() -> int:
     again.add_argument("checkpoint", type=Path)
     again.add_argument("--out", type=Path, required=True, help="new output directory")
     again.add_argument("--parts", type=Path, help="reuse verified parts and save missing ones here")
+    for command in (b, again, worker):
+        command.add_argument(
+            "--worker",
+            choices=("python", "rust"),
+            default="python",
+            help="converter for new parts (default: python, rust needs the ov-worker wheel)",
+        )
     for command in (b, again):
         command.add_argument(
             "--no-way-map",
@@ -158,7 +165,7 @@ def _build(args) -> int:
             print(f"checkpoint: {args.out} ({result['parts']} parts)")
             return 0
         if args.cmd == "convert-part":
-            convert_part(args.checkpoint, args.index, args.parts)
+            convert_part(args.checkpoint, args.index, args.parts, worker=args.worker)
             print(f"part: {args.parts / f'{args.index:04}'}")
             return 0
         if args.cmd == "resume":
@@ -168,6 +175,7 @@ def _build(args) -> int:
                 scratch=args.scratch,
                 cache=args.parts,
                 export_map=args.export_map,
+                worker=args.worker,
             )
         else:
             result = build(
@@ -176,6 +184,7 @@ def _build(args) -> int:
                 save=args.checkpoint,
                 scratch=args.scratch,
                 export_map=args.export_map,
+                worker=args.worker,
             )
     except tomllib.TOMLDecodeError as exc:
         raise SchemaError(f"{args.config}: {exc}") from exc

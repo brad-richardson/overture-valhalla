@@ -19,6 +19,14 @@ use different implementations. The manifest records distinct producers in part o
 in `workers`. Only run trusted workers. Checksums detect damage but cannot establish
 that an implementation follows the routing rules.
 
+The [optional Rust worker](worker-wheels.md) records its package version and the
+executable's SHA-256. The Python adapter verifies the input and sends options,
+the part assignment and the running interpreter's digit sets to the binary.
+This keeps route numbering consistent across Python Unicode versions. The
+binary reads the prepared part, writes the same Parquet tables into private
+staging and returns counts. The adapter checks the protocol, versions and
+results before publishing. No Python road objects cross the process boundary.
+
 ## Input and IDs
 
 Preparation assigns parts by integer division of the combined table's row ID by

@@ -25,11 +25,13 @@ class Local:
         plan = checkpoint.read(self.plan)
         return plan["digest"], plan["parts"]
 
-    def convert(self, plan_id: str, index: int, *, scratch: Path | None = None) -> tuple[int, str]:
+    def convert(
+        self, plan_id: str, index: int, *, worker: str = "python", scratch: Path | None = None
+    ) -> tuple[int, str]:
         """Return a verified receipt. Local workers stage beside the result for atomic rename."""
         if not plan_id:
             raise ValueError("missing plan ID")
-        meta = loader.convert_part(self.plan, index, self.parts, plan_id=plan_id)
+        meta = loader.convert_part(self.plan, index, self.parts, plan_id=plan_id, worker=worker)
         return index, meta["digest"]
 
     def assemble(

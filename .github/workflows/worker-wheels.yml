@@ -1,0 +1,79 @@
+name: Conversion worker wheels
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - worker/**
+      - .github/workflows/worker-wheels.yml
+  pull_request:
+    paths:
+      - worker/**
+      - src/overture_valhalla/**
+      - tests/**
+      - examples/spark_parts.py
+      - uv.lock
+      - pyproject.toml
+      - .github/workflows/worker-wheels.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  wheel:
+    name: Wheel on ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.14"
+      - name: Build one wheel for both Python versions
+        shell: bash
+        run: |
+          rustc --version
+          cargo fmt --check --manifest-path worker/Cargo.toml
+          # Zig supplies the chosen glibc baseline. Fail if the wheel needs a newer host.
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            uvx --from maturin==1.17.1 --with ziglang==0.15.2 maturin build \
+              --zig --compatibility manylinux_2_17 --auditwheel check \
+              --release --locked --manifest-path worker/Cargo.toml -o build/wheels
+          else
+            uvx --from maturin==1.17.1 maturin build \
+              --release --locked --manifest-path worker/Cargo.toml -o build/wheels
+          fi
+      - name: Install and test the wheel without Rust on PATH
+        shell: bash
+        run: |
+          for version in 3.11 3.14; do
+            uv sync --locked --python "$version"
+            uv pip install --python .venv/bin/python --no-index build/wheels/*.whl
+            (
+              export PATH="$PWD/.venv/bin"
+              python -c 'import ov_worker; print(ov_worker.executable())'
+              python -m pytest -q tests/test_worker.py
+              python worker/compare.py -q tests/test_build.py tests/test_signs.py tests/test_checkpoint.py
+            )
+          done
+      - name: Route across retried Rust parts with stock Valhalla
+        if: matrix.runner == 'ubuntu-24.04'
+        run: |
+          docker version
+          .venv/bin/python -m pytest -q tests/test_resolution.py -m docker -k rust
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ov-worker-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+          path: build/wheels/*.whl
+          if-no-files-found: error

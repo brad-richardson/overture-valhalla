@@ -147,6 +147,22 @@ on the output filesystem and uses the scratch database for larger joins and sort
 It skips the original setup SQL. The memory limit excludes worker processes and some
 allocations within the coordinator. Use process or container limits if needed.
 
+### Choose a conversion worker
+
+Python is the default. To convert road parts in Rust, [install the worker wheel](worker-wheels.md)
+and add `--worker rust` to `build`, `convert-part` or `resume`. For example,
+
+```bash
+uv run --no-sync overture-valhalla resume build/prepared --out build/native --worker rust
+```
+
+This changes the conversion of new parts only. Preparation, verification, resolution
+and the Valhalla writer stay the same. A missing or incompatible wheel stops the job.
+To compare converters, start from the same checkpoint and give each a fresh parts
+directory or omit `--parts`. A retry reuses any valid cached part, including one
+from another compatible worker. Check `workers` in `manifest.json` to see which
+converters produced the build.
+
 ### Retry individual parts
 
 To stop after preparation, use `prepare`. To keep successful work across interruptions, pass
@@ -304,5 +320,5 @@ for using 3.8.3 to build tiles from Overture.
    supported releases in the README and [coverage notes](what-works.md), plus examples
    for the default. The published writer follows the default release.
 
-Dependabot groups monthly updates for Python dependencies and GitHub Actions. Each pinned
+Dependabot groups monthly updates for Python dependencies, Rust crates and GitHub Actions. Each pinned
 Valhalla stage is a separate supported release, so we review engine changes manually.
