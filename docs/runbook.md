@@ -100,14 +100,50 @@ command with no config, original inputs or setup SQL. The snapshot includes road
 names. Give it the same access controls as the source data. Only open trusted snapshots.
 
 The checkpoint is a private format. Use the same checkout and Python and package versions.
-Resume verifies the plan and file checksums, reruns **all** conversion parts and resolves
+By default, resume verifies the plan and files, converts all parts and resolves
 turns and signs together. It uses a fresh build ID and requires a new output directory. Keep
 that output's map with the tiles built from it. Changes to source data or options need a new
-build. A checkpoint cannot resume a partially written native graph or skip individual workers.
+build. Recreate checkpoints after upgrades. Restart native construction from the complete transform.
 
 Both commands accept `--scratch DIR` for the main DuckDB database and preparation files. Keep
 it separate from the checkpoint. On resume, settings from the original setup SQL, including
 resource limits, are not replayed. Use process or container limits if needed.
+
+### Retry individual parts
+
+To stop after preparation, use `prepare`. To keep successful work across interruptions, pass
+`--parts` to `resume`. Choose a separate directory per plan. These commands use ordinary
+files and the same worker code as the single-machine build.
+
+```bash
+uv run overture-valhalla prepare data/lu.toml --out build/plan
+uv run overture-valhalla resume build/plan --parts build/parts --out build/candidate
+```
+
+If a worker stops, run the second command again. Use a fresh output path if the candidate
+already exists. Existing parts are verified first. A missing part is built from its prepared
+input. A damaged or incompatible part stops assembly. Move its numbered directory aside,
+restore its original input if necessary, and retry. Leave all published files immutable.
+
+To run a worker separately, take its zero-based index from the range `0` through
+`parts - 1` in `plan.json`. For example, to run the first part on another machine, copy
+`plan.json`, `complete` and `segments.0000.parquet` into a directory named `build/plan`
+on that machine and run
+
+```bash
+uv run overture-valhalla convert-part build/plan 0 --parts build/parts
+```
+
+Copy the completed `build/parts/0000` directory back before running `resume` with
+`--parts`. Copy each part as a unit. The result includes its own checksums, the original
+plan digest, counts and the Parquet rows needed to resolve turns and signs across parts.
+IDs are assigned by part index within one plan. Completion order does not change them.
+The coordinator needs the original plan and marker, `nodes.parquet`, `rail.parquet`,
+`admins.parquet` if present, and the segment inputs for any missing workers. It verifies
+each part, combines the results and creates one transform with a new build ID.
+
+The worker publishes by renaming a local directory. Stage files locally when using an
+object store. Checksums detect accidental changes. Run only trusted plans and code.
 
 ## Plan memory and disk
 
