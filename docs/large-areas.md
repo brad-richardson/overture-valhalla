@@ -126,6 +126,33 @@ reverse order in a single part, the adapter needed about 236 MB of spill space.
 The native writer and adapter run concurrently, and the writer still needs space
 for its own working files alongside any existing graph.
 
+### Where the time goes in a London build
+
+These local measurements used the same 2026-12-16.0 extract as the
+[tile replay](routing-evidence.md#native-tile-replay), four CPUs on a shared host,
+memory-backed scratch space, Python 3.14, DuckDB 2.0.1 and Valhalla 3.9.3.
+There were 247,246 input segments and 322,926 output ways.
+
+| Stage | Seconds |
+|---|---:|
+| Prepare three parts from cached sources | 7.5 |
+| Make ways and nodes in parallel | 7.4 |
+| Resolve turns and signs, write the map and report | 0.2 |
+| Verify and stream the transform through the C++ writer | 1.75 |
+| Valhalla from edge construction through cleanup | 6.55 |
+
+The first three rows use the converter's stage timers. The last two use start
+and finish times inside the writer container. They exclude image startup,
+admin database creation and routing. Time zones and the optional sign pass
+were off. These are individual observations, with different stages measured
+in separate runs.
+
+The writer and converter can be measured independently. To try a faster
+converter, start with one prepared part and compare the typed output rows,
+including duplicates, against the original worker. Then measure the entire
+build and [replay the routes](runbook.md#check-tile-reproducibility).
+Keeping the Parquet handoff allows workers to run without Valhalla installed.
+
 ## Remote way map lookups
 
 Sorting by way ID helps most on individual routes. For a comparison covering much

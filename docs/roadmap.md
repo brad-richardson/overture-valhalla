@@ -16,7 +16,7 @@ resolution of turns and signs, and native tile construction each still run on a 
 
 | Milestone | Available today | Next check |
 |---|---|---|
-| 1. Reproducibility | Verified downloads and routing diagnostics | Complete for the current scope |
+| 1. Reproducibility | Verified downloads, tile replay and routing diagnostics | Complete for the current scope |
 | 2. Parquet | Typed tables, streamed native input and HTTP lookups | Complete for the current scope |
 | 3. Recovery | Local retries and disk-backed resolution | Measure transfers on a live object store |
 | 4. Scale | Regional benchmarks and a PySpark example | Compare a larger job on one host and an existing cluster |
@@ -32,6 +32,10 @@ Checked items have shipped. Open items include experiments whose outcomes will g
 - [x] Separate [Overture observations, converter decisions and Valhalla behavior](routing-evidence.md).
 - [x] Verify each cached layer against the checksum recorded at download.
 - [x] Include original source and segment IDs in the [report of rejected time rules](routing-evidence.md#find-the-original-segment-for-a-rejected-time).
+- [x] [Replay native tile construction](runbook.md#check-tile-reproducibility) on a frozen transform
+  and compare tile bytes and routes across worker counts.
+- [x] Check the [OSM comparison for timed turns](routing-evidence.md#timed-turns-through-an-intermediate-road)
+  and test overlapping restrictions, conditional speed windows and signs near tile boundaries.
 
 ### 2. Use compressed Parquet between stages
 
@@ -70,8 +74,10 @@ turns, signs and segment lookups even when workers finish in a different order.
 - [ ] Compare one host with an existing cluster on a larger extract, including startup and transfers.
   Track preparation as part count grows, uneven worker times, native memory, scratch space,
   bytes transferred and retry cost.
-- [ ] Check connectivity across part boundaries and budget for native construction before a
-  worldwide trial. Independent regional graphs remain useful for validation.
+- [x] [Check connectivity across part boundaries](../tests/test_boundaries.py) with the same
+  signed exit and truck restriction in one part and four parts after a retry.
+- [ ] Budget for native construction before a worldwide trial. Independent regional graphs
+  remain useful for validation.
 
 ## What works today
 
