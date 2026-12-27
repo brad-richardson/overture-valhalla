@@ -209,8 +209,8 @@ counts by expression, then by original segment ID.
 In the tile volume, `graph/manifest.json` records each rejected rule in `tiles.rejected_times`.
 Read `source` and `segment_id` to find the original row, and `table`, `way_id` and `during`
 to identify the input to the native parser. A turn refers to its incoming way. Several rows
-can refer to the same segment. The writer checks the build ID of the verified way map and
-requires exactly one match for each rejected way.
+can refer to the same segment. The writer checks the input manifest and requires exactly one
+match per rejected way. Format 3 reads these fields directly from the verified ways.
 
 An empty array means no parser call returned an empty result. Older manifests may omit
 the field or give only the table, way ID and expression. For a manifest with rejections

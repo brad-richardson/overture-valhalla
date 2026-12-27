@@ -11,7 +11,7 @@ import duckdb
 
 from .compare import BIT
 from .lookup import Call, NoRoute, ValhallaError, _decode, map_id, route, segments
-from .records import files
+from .records import files, ways_view
 from .rules import (
     MAX_AXLES,
     MAX_HEIGHT,
@@ -22,7 +22,6 @@ from .rules import (
     TIMED_DESTINATION,
 )
 from .runtime import build_image, serve
-from .sql import literal
 
 # At low zoom show major roads first and tell the reader to zoom in for the rest.
 LIMIT = 2500
@@ -34,10 +33,10 @@ class Network:
 
     def __init__(self, con, folder: Path, call: Call):
         self.con, self.call = con, call
-        self.mapping = folder / "way_map.parquet"
+        self.mapping = folder
         self.build_id = map_id(self.mapping)
-        ways = files(folder, "ways")
-        if not ways:
+        ways_view(con, folder)
+        if not (nodes := files(folder, "waynodes")):
             raise ValhallaError(f"No roads to draw in {folder}")
 
         con.execute(
@@ -46,11 +45,8 @@ class Network:
                     SELECT way_id, list([lon, lat] ORDER BY shape_index) AS points,
                            min(lon) AS west, max(lon) AS east, min(lat) AS south, max(lat) AS north
                     FROM {READ} GROUP BY way_id)
-                SELECT ways.*, lines.* EXCLUDE (way_id),
-                       m.segment_id, m.source, m.from_frac, m.to_frac
-                FROM {READ} ways JOIN lines USING (way_id)
-                JOIN {READ} m USING (way_id)""",
-            [files(folder, "waynodes"), ways, literal(self.mapping)],
+                SELECT * FROM ways JOIN lines USING (way_id)""",
+            [nodes],
         )
         self.bounds = con.execute(
             "SELECT min(west), min(south), max(east), max(north) FROM roads"
@@ -253,7 +249,7 @@ def server(networks, port):
 
 def run(folders: list[Path], port: int):
     for folder in folders:
-        map_id(folder / "way_map.parquet")
+        map_id(folder)
     if not 0 <= port <= 65535:
         raise ValhallaError("Choose a port between 0 and 65535.")
     print("Preparing the tile builder...", flush=True)

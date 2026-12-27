@@ -36,13 +36,13 @@ def tiles(project, image, zones, tmp_path):
     """Build tiles from roads. Returns a function that travels between points."""
     volume = f"overture-valhalla-test-{tmp_path.name}"
 
-    def start(*roads, options="", make=(), side="right", **sources):
+    def start(*roads, options="", make=(), side="right", export_map=True, **sources):
         cfg, out = project(side=side, options=options, **(sources or {"mine": list(roads)}))
         text = cfg.read_text()
         for name in make:
             text = text.replace(f'name = "{name}"\n', f'name = "{name}"\nmake_connectors = true\n')
         cfg.write_text(text)
-        build(cfg, out)
+        build(cfg, out, export_map=export_map)
         subprocess.run(
             ["docker", "run", "--rm", "-v", f"{out}:/load:ro", "-v", f"{volume}:/tiles",
              "-v", f"{zones}:/tiles/timezones.sqlite:ro", BUILDER],
@@ -67,7 +67,7 @@ def tiles(project, image, zones, tmp_path):
         def travel(*points, mode="auto", full=False, service=STOCK, **request):
             result = route(
                 partial(call, service=service),
-                out / "way_map.parquet",
+                out / "way_map.parquet" if export_map else out,
                 list(points),
                 mode,
                 **request,
@@ -518,7 +518,8 @@ def test_weights_in_the_us_are_right_after_valhalla_reads_them_as_short_tons(til
 
 
 def test_rejected_times_are_recorded_with_the_way_and_segment(tiles):
-    travel = tiles(*block(), west(access_restrictions=[deny(during="sunset")]))
+    travel = tiles(*block(), west(access_restrictions=[deny(during="sunset")]), export_map=False)
+    assert travel(NEAR_A, NEAR_D) == SHORT
     manifest = subprocess.check_output(
         [
             "docker",

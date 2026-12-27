@@ -85,7 +85,8 @@ for other routes. Any Valhalla client works on `http://127.0.0.1:8190`.
 Each build has its own numeric way IDs. `route` checks that the tiles and `way_map.parquet`
 belong together before showing segment IDs. **Upgrading an existing build?** Rerun `build`, then
 run `docker compose down` and `docker compose up -d --build` once to update the tile builder.
-Pass a local path or an [HTTP(S) URL](docs/input.md#reading-a-remote-way-map)
+Pass a [build folder](docs/input.md#keeping-tiles-and-segment-ids-together), local map path
+or an [HTTP(S) URL](docs/input.md#reading-a-remote-way-map)
 to `--way-map` to use a map stored elsewhere. Use `route --no-segments` for directions
 or a map without segment lookup.
 
@@ -179,7 +180,7 @@ look at OSM again. We write those intermediate files and let Valhalla do everyth
    while keeping junctions. Workers process up to 100,000 segments at a time.
 3. **Write** (`docker/writer.cc`). Store the ways using Valhalla's own structs, then run
    `valhalla_build_tiles` from the `constructedges` stage.
-4. **Look up** (`lookup.py`). Turn a route's way ids back into segment ids with `way_map.parquet`.
+4. **Look up** (`lookup.py`). Turn a route's way ids back into segment ids with the build folder or its sorted `way_map.parquet` export.
 
 The transform lists skipped segments and rules in `build/skipped.parquet`. The native writer
 reports time expressions it cannot parse in its log and tile manifest. See [routing evidence](docs/routing-evidence.md).

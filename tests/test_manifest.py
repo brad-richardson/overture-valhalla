@@ -154,7 +154,7 @@ def test_native_adapter_orders_shapes_by_explicit_keys(project, tmp_path):
     build(config, out)
     assert not list(out.glob("*.tsv"))
     plan = json.loads((out / "manifest.json").read_text())
-    assert plan["format"] == 2
+    assert plan["format"] == 3
     for key in ("ways", "waynodes"):
         path = out / f"{key}.0000.parquet"
         temp = tmp_path / key
@@ -175,6 +175,7 @@ def test_native_adapter_orders_shapes_by_explicit_keys(project, tmp_path):
     *parts, end = result.stdout.split("\n\n")
     assert len(parts) == 7 and end == ""
     assert all(part.startswith("1\n") for part in parts)
+    assert parts[2].splitlines()[1].endswith("\tdrive_on_right")
     rows = parts[3].splitlines()[1:]
     assert rows[0] == "way_id\tshape_index\tnode_id\tlon\tlat\tintersection"
     assert [line.split("\t")[:2] for line in rows[1:]] == [
@@ -196,11 +197,14 @@ def test_native_adapter_orders_shapes_by_explicit_keys(project, tmp_path):
         records.files(out, "waynodes")
 
 
-def test_rejected_times_preserve_duplicates_and_require_the_matching_map(project, tmp_path):
+@pytest.mark.parametrize("export_map", [False, True])
+def test_rejected_times_preserve_duplicates_and_require_the_matching_build(
+    project, tmp_path, export_map
+):
     script = Path(__file__).parents[1] / "docker/build_manifest.py"
     config, _ = project(roads=[road("01\tvia\nβ", LINE, ENDS)])
     out = tmp_path / "a[1]" / "source=wrong"
-    build(config, out)
+    build(config, out, export_map=export_map)
     other = tmp_path / "other"
     build(config, other)
     settings = tmp_path / "valhalla.json"
@@ -215,10 +219,10 @@ def test_rejected_times_preserve_duplicates_and_require_the_matching_map(project
     command = [sys.executable, script, "--rejected", rejected, target]
     rejected.write_text("access\t1\tsunset\n" * 2 + "restrictions\t1\tdusk\n")
     before = target.read_bytes()
-    result = subprocess.run([*command, other / "way_map.parquet"], check=False, capture_output=True)
+    result = subprocess.run([*command, other], check=False, capture_output=True)
     assert result.returncode and b"does not match" in result.stderr
     assert target.read_bytes() == before
-    subprocess.run([*command, out / "way_map.parquet"], check=True)
+    subprocess.run([*command, out], check=True)
     key = {"way_id": 1, "source": "roads", "segment_id": "01\tvia\nβ"}
     assert json.loads(target.read_text())["tiles"]["rejected_times"] == [
         {**key, "table": "access", "during": "sunset"},
@@ -226,7 +230,7 @@ def test_rejected_times_preserve_duplicates_and_require_the_matching_map(project
         {**key, "table": "restrictions", "during": "dusk"},
     ]
     rejected.write_text("speeds\t42\tsunset\n")
-    result = subprocess.run([*command, out / "way_map.parquet"], check=False, capture_output=True)
+    result = subprocess.run([*command, out], check=False, capture_output=True)
     assert result.returncode and b"one segment per rejected way" in result.stderr
 
 
@@ -270,3 +274,43 @@ def test_rebuild_removes_only_managed_legacy_files(project):
         build(cfg, out)
     assert (out / "manifest.json").read_bytes() == info
     assert (out / "ways.0000.parquet").read_bytes() == b"changed"
+
+
+def test_format_two_folder_remains_readable(project, tmp_path):
+    from overture_valhalla import compare, manifest
+
+    config, out = project(roads=[road("older", LINE, ENDS)])
+    build(config, out)
+    plan = json.loads((out / "manifest.json").read_text())
+    way = out / "ways.0000.parquet"
+    temp = tmp_path / "legacy"
+    duckdb.execute(
+        f"""COPY (SELECT * EXCLUDE (source, segment_id, from_frac, to_frac)
+               FROM read_parquet(?)) TO {quote(temp)} (FORMAT parquet)""",
+        [literal(way)],
+    )
+    temp.replace(way)
+    plan["format"] = 2
+    del plan["workers"], plan["routing_rules"]
+    plan["files"][way.name] = manifest.digest(way)
+    (out / "manifest.json").write_text(json.dumps(plan))
+    with lookup.open_map(out) as mapping:
+        assert mapping.build_id == plan["build_id"]
+        assert mapping.read({1}, details=True) == [(1, "older", "roads", 0, 1)]
+    assert "older" in compare.Build(out).segments({"older"}, "auto")
+    plan["build_id"] += 1
+    (out / "manifest.json").write_text(json.dumps(plan))
+    with pytest.raises(lookup.ValhallaError, match="does not match"):
+        lookup.map_id(out)
+
+
+def test_omitting_export_replaces_old_map_and_keeps_attribution(project):
+    from overture_valhalla import compare
+
+    config, out = project(roads=[road("west", LINE, ENDS)])
+    build(config, out)
+    build(config, out, export_map=False)
+    assert not (out / "way_map.parquet").exists()
+    with lookup.open_map(out) as mapping:
+        assert mapping.read({1}, details=True) == [(1, "west", "roads", 0, 1)]
+    assert "west" in compare.Build(out).segments({"west"}, "auto")

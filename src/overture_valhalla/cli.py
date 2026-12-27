@@ -111,7 +111,10 @@ def main() -> int:
     attribution.add_argument(
         "--way-map", help="build folder, manifest.json, local Parquet path or HTTP(S) URL"
     )
-    r.set_defaults(way_map=Path("build/way_map.parquet"))
+    default = Path("build/way_map.parquet")
+    if not default.exists() and default.with_name("manifest.json").exists():
+        default = default.parent
+    r.set_defaults(way_map=default)
     r.add_argument("--json", action="store_true", help="print the full response")
     r.add_argument("--map", type=Path, metavar="FILE.html", help="also draw the route on a map")
     args = parser.parse_args()

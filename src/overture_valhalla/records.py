@@ -57,6 +57,19 @@ def files(folder: Path, name: str) -> list[str]:
     return [literal(path) for path in paths]
 
 
+def ways_view(con, folder: Path) -> None:
+    """Expose the same attributed ways to the explorer and comparison on both formats."""
+    paths = files(folder, "ways")
+    if not paths:
+        con.execute(f"CREATE TABLE ways ({SCHEMAS['ways']})")
+        return
+    ways = con.read_parquet(paths, hive_partitioning=False)
+    if "segment_id" not in ways.columns:  # Format 2 kept attribution in a separate file.
+        mapping = con.read_parquet(literal(folder / "way_map.parquet"), hive_partitioning=False)
+        ways = ways.join(mapping, "way_id")
+    ways.create_view("ways")
+
+
 class Records:
     """Insert bounded batches into a private DuckDB, then write one file per table and part."""
 

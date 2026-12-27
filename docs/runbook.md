@@ -132,10 +132,10 @@ After the `complete` marker appears you can copy the entire checkpoint and run t
 command with no config, original inputs or setup SQL. The snapshot includes road data and source
 names. Give it the same access controls as the source data. Only open trusted snapshots.
 
-The checkpoint is a private format. Use the same checkout and Python and package versions.
+The checkpoint uses a [private worker format](worker.md). Use the same checkout and Python and package versions.
 By default, resume verifies the plan and files, converts all parts and resolves
 turns and signs together. It uses a fresh build ID and requires a new output directory. Keep
-that output's map with the tiles built from it. Changes to source data or options need a new
+the matching output folder or exported map with its tiles. Changes to source data or options need a new
 build. Recreate checkpoints after upgrades. Restart native construction from the complete transform.
 
 Use `--scratch DIR` for the main DuckDB database and its spill files. Keep it separate

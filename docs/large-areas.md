@@ -224,9 +224,10 @@ ID ranges, two for the first trip and all 19 for the batch. Times are medians of
 seven warm queries with two DuckDB threads. They exclude routing, build ID checks
 and network access. The test covers worker output and local queries only.
 
-The current build still requires [the matching map](input.md#keeping-tiles-and-segment-ids-together).
-A sorted export may remain useful for repeated or remote lookups even if source
-information moves into the way rows.
+Format 3 now stores source information on ways. Local lookups also check the selected
+files against the build manifest, which adds reads beyond those measured here.
+The [sorted export](input.md#keeping-tiles-and-segment-ids-together) remains enabled
+by default for repeated or remote lookups.
 
 ## Remote way map lookups
 

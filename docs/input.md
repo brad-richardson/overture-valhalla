@@ -72,15 +72,24 @@ The other lost turn restrictions that named Overture's connector ids.
 
 ## Keeping tiles and segment IDs together
 
-The private transform format (manifest version 2) stores all tables as Zstd Parquet.
-Rebuild old transforms and their writer image together. Existing matched routing tiles and
-lookup maps still work for routes. Use `way_id` to join `ways.*.parquet` to
+The [private transform format](worker.md) (manifest version 3) stores all tables as
+Zstd Parquet. Update the writer image when upgrading. Existing format 2 builds and
+matched lookup maps remain readable. Use `way_id` to join `ways.*.parquet` to
 `waynodes.*.parquet` and order by `shape_index` within a way. Access and speed rules
 have a `rule_index` within each way. The physical row order carries no shape information.
 
-The converter writes `way_map.parquet` and `skipped.parquet` directly from typed rows.
-Both use Zstd compression. The map is sorted by way ID with a target of 16,384 rows per
-group so lookups can skip ranges of unrelated IDs. Original segment IDs remain strings.
+Each way carries its original `segment_id` and `source` as strings and its `from_frac`
+and `to_frac` as doubles. By default assembly also exports these fields with `way_id`
+to `way_map.parquet`, sorted by way ID with a target of 16,384 rows per group.
+Keep this compact file for repeated lookups or HTTP access.
+
+To skip the export, use `build --no-way-map` or `resume --no-way-map`, or pass
+`export_map=False` to Python's `build`, `resume` or `Store.assemble`. For local lookups
+pass the build folder or its `manifest.json` to `route --way-map`, Python's `route` or
+`compare.travel`. These read the way parts covering the requested IDs and verify
+each selected file against the manifest. Keep the folder immutable while reading.
+The CLI defaults to `build/way_map.parquet` and uses `build/` if only the inline data
+is available. The explorer and tile builder work with either option.
 
 Each `build` or [checkpoint restart](runbook.md#restart-after-input-preparation) assigns a fresh ID, even if the inputs are unchanged. Keep the output folder
 together until the tiles are built. To serve the tiles on another machine, you can keep just
@@ -94,7 +103,7 @@ together until the tiles are built. To serve the tiles on another machine, you c
 - The tile builder checks the generated files against the manifest before replacing the graph.
   It copies the manifest to `/tiles/graph/manifest.json` with the Valhalla version, thread
   count and settings for time zones and signs. Hashing adds a sequential read of the files.
-- The ID lives in the Parquet metadata and Valhalla's `dataset_id` tile header. Valhalla returns
+- The ID lives in the manifest, exported map metadata and Valhalla's `dataset_id` tile header. Valhalla returns
   that header as `osm_changeset` in `trace_attributes`. On these tiles the value identifies
   the transform. It has no connection to an OpenStreetMap edit. Two tile builds from the
   same transform can use different tile settings and still share the same lookup file.
