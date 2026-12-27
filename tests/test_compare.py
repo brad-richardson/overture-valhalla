@@ -345,3 +345,29 @@ def test_one_way_change_on_an_equivalent_line(builds):
     after = {"t": made(3)._replace(segments=("one-way",))}
     (change,) = explain(old, new, [TRIP], before, after)
     assert "auto access differs" in str(change.causes)
+
+
+def test_compare_builds_without_a_sorted_export(project, tmp_path, monkeypatch):
+    from contextlib import contextmanager
+
+    config, _ = project(mine=block())
+    old, new = tmp_path / "old", tmp_path / "new"
+    build(config, old)
+    build(config, new, export_map=False)
+
+    @contextmanager
+    def server(folder, *, timezones):
+        def call(action, body):
+            if action == "route":
+                return {
+                    "trip": {
+                        "summary": {"time": 15, "length": 2},
+                        "legs": [{"shape": _encode([A, B])}],
+                    }
+                }
+            return {"osm_changeset": lookup.map_id(folder), "edges": [{"way_id": 1}]}
+
+        yield call
+
+    monkeypatch.setattr("overture_valhalla.compare.serve", server)
+    assert compare(old, new, [TRIP])[0].kind == WITHIN

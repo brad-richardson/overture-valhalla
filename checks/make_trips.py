@@ -81,7 +81,7 @@ def main(release: str, cities: list[str]) -> None:
                     trips.append(Trip(f"{city}-{mode}-{picked}", mode, a, b))
                     picked += 1
         with serve(out) as call:
-            made = travel(call, out / "way_map.parquet", trips)
+            made = travel(call, out, trips)
         kept = []
         for mode, (n, *_) in wanted.items():
             possible = [t for t in trips if t.mode == mode and made[t.id]]

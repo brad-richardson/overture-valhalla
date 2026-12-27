@@ -32,7 +32,7 @@ valhalla_build_config --mjolnir-tile-dir /tiles/graph --mjolnir-tile-extract '' 
 # Stage the native files until both ends of the pipe and the diagnostics have succeeded.
 python3 /usr/local/bin/build_manifest.py /load "$work/valhalla.json" "$work/manifest.json" --stream |
   overture-valhalla-writer "$work/graph" "$work/rejected"
-python3 /usr/local/bin/build_manifest.py --rejected "$work/rejected" "$work/manifest.json" /load/way_map.parquet
+python3 /usr/local/bin/build_manifest.py --rejected "$work/rejected" "$work/manifest.json" /load
 if [ -n "$admin" ]; then
   build_admins.py /load/admins.parquet "$work/admin.sqlite"
   mv "$work/admin.sqlite" "$admin"

@@ -77,3 +77,43 @@ def test_remote_failures_do_not_echo_query_strings(remote):
         lookup.map_id(url.replace("way_map", "missing"))
     for error in (mismatch, missing, unreadable):
         assert "private" not in str(error.value)
+
+
+def test_export_matches_inline_for_routes_and_comparisons(project, tmp_path, monkeypatch):
+    from conftest import road
+    from test_build import limit
+
+    from overture_valhalla import loader
+
+    monkeypatch.syspath_prepend(str(Path(__file__).parents[1] / "checks"))
+    import benchmark_lookup
+
+    monkeypatch.setattr(loader, "PART", 1)
+    config, _ = project(
+        streets=[
+            road(
+                "east",
+                [(0, 0), (0.002, 0)],
+                [("a", 0.0), ("b", 1.0)],
+                speed_limits=[limit(30, between=[0, 0.5])],
+            ),
+            road("west", [(0.002, 0), (0.003, 0)], [("b", 0.0), ("c", 1.0)]),
+        ]
+    )
+    out = tmp_path / "a[1]" / "source=wrong"
+    loader.build(config, out)
+    path = out / "way_map.parquet"
+    manifest = out / "manifest.json"
+    last = loader.MAX_WAY_ID // 2 + 1
+    call = service([last, 2, 1, last], lookup.map_id(path))
+    trips = [compare.Trip("one", "auto", (0, 0), (1, 1))]
+    with benchmark_lookup.serve(path) as (url, _):
+        for source in (out, str(manifest), url):
+            assert lookup.segments(call, source, ROUTE) == lookup.segments(call, path, ROUTE)
+            assert compare.travel(call, source, trips) == compare.travel(call, path, trips)
+    # A short route only needs the corresponding way shard. Never substitute the sorted export
+    # for an explicitly selected but damaged build.
+    (out / "ways.0001.parquet").write_bytes(b"damaged")
+    assert lookup.segments(service([1], lookup.map_id(path)), out, ROUTE)[0]["id"] == "east"
+    with pytest.raises(lookup.ValhallaError, match="does not match"):
+        lookup.segments(call, manifest, ROUTE)

@@ -316,8 +316,16 @@ def flatten(rows: Iterable[dict], out: Path, part: int, first_way: int, first_no
                 columns, restrictions, timed_speeds, cars = made
                 start, end = vertices[0], vertices[-1]
                 way += 1
-                emit("ways", way, *columns, int(options.drive_on_right))
-                emit("way_map", way, seg["id"], seg["source"], start.frac, end.frac)
+                emit(
+                    "ways",
+                    way,
+                    *columns,
+                    int(options.drive_on_right),
+                    seg["id"],
+                    seg["source"],
+                    start.frac,
+                    end.frac,
+                )
                 for k, v in enumerate(vertices):
                     emit("waynodes", way, k, v.node, round(v.lon, 7), round(v.lat, 7),
                          int(v is start or v is end or v.stop))  # fmt: skip

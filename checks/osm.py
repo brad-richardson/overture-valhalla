@@ -48,6 +48,7 @@ from overture_valhalla.compare import (
     read_trips,
     trace_trips,
 )
+from overture_valhalla.records import ways_view
 from overture_valhalla.releases import pick
 from overture_valhalla.runtime import build_image, serve, serve_osm
 from overture_valhalla.sql import literal, quote
@@ -77,9 +78,10 @@ def overture_ways(folder: Path):
               FROM read_parquet({quote(literal(folder.parent / "segments.parquet"))}, hive_partitioning=false))
         WHERE s.dataset = 'OpenStreetMap' AND s.record_id LIKE 'w%'
           AND coalesce(s.property, '') = ''""")  # fmt: skip
+    ways_view(con, folder)
     of: dict[int, list[int]] = {}
     for valhalla, way in con.execute(
-        f"""SELECT m.way_id, o.way FROM read_parquet({quote(literal(folder / "way_map.parquet"))}, hive_partitioning=false) m
+        """SELECT m.way_id, o.way FROM ways m
             JOIN osm o ON o.id = m.segment_id AND o.lo < m.to_frac AND o.hi > m.from_frac
             ORDER BY m.way_id, o.lo"""
     ).fetchall():
@@ -154,7 +156,7 @@ def main() -> int:
     trips = read_trips(HERE / "trips" / f"{args.city}.csv")
     timed = any(t.depart for t in trips)
     with serve(folder, timezones=timed) as call:
-        ours = trace_trips(call, trips, folder / "way_map.parquet")
+        ours = trace_trips(call, trips, folder)
     with serve_osm(pbf, timezones=timed) as call:
         theirs = trace_trips(call, trips)
 

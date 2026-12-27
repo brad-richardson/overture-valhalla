@@ -30,7 +30,15 @@ def _open(folder):
     digest = hashlib.sha256(raw).hexdigest()
     if (folder / "complete").read_text() != digest:
         raise ValueError(f"incomplete checkpoint or changed plan in {folder}")
-    return {**json.loads(raw), "digest": digest}
+    data = json.loads(raw)
+    if (
+        not isinstance(data, dict)
+        or data.get("format") != records.FORMAT
+        or type(data.get("routing_rules")) is not int
+        or data["routing_rules"] != records.ROUTING_RULES
+    ):
+        raise ValueError(f"incompatible checkpoint format or routing rules in {folder}")
+    return {**data, "digest": digest}
 
 
 def _inventory(folder):
@@ -53,7 +61,8 @@ def save(folder: Path, con, admin: Path, plan: dict):
     _seal(
         folder,
         {
-            "format": 2,
+            "format": records.FORMAT,
+            "routing_rules": records.ROUTING_RULES,
             **plan,
             "files": _inventory(folder),
         },
@@ -62,7 +71,7 @@ def save(folder: Path, con, admin: Path, plan: dict):
 
 def read(folder: Path) -> dict:
     plan = _open(folder)
-    if plan["format"] != 2 or any(plan["origin"][k] != v for k, v in manifest.runtime().items()):
+    if any(plan["origin"][k] != v for k, v in manifest.runtime().items()):
         raise ValueError("checkpoint needs the same converter and package versions")
     required = {"nodes.parquet", "rail.parquet", *(shard(i) for i in range(plan["parts"]))}
     if set(plan["files"]) not in (required, required | {"admins.parquet"}):
@@ -87,6 +96,9 @@ def save_part(folder: Path, plan: dict, part: int, batch: Batch):
     _seal(
         folder,
         {
+            "format": records.FORMAT,
+            "routing_rules": records.ROUTING_RULES,
+            "producer": manifest.producer(plan["origin"]),
             "checkpoint": plan["digest"],
             "part": part,
             "counts": batch.counts,
@@ -99,8 +111,19 @@ def save_part(folder: Path, plan: dict, part: int, batch: Batch):
 def part_metadata(folder: Path, plan: dict, part: int) -> dict:
     """Validate the handoff before using any filenames in it."""
     meta = _open(folder)
-    if meta["checkpoint"] != plan["digest"] or meta["part"] != part:
+    if (
+        meta["checkpoint"] != plan["digest"]
+        or type(meta["part"]) is not int
+        or meta["part"] != part
+    ):
         raise ValueError(f"part {part} does not match the checkpoint")
+    producer = meta.get("producer")
+    if (
+        not isinstance(producer, dict)
+        or set(producer) != {"name", "version"}
+        or not all(isinstance(v, str) and v.strip() for v in producer.values())
+    ):
+        raise ValueError(f"invalid producer for part {part}")
     tables = records.LOCAL + records.REPORTS + records.LINKS + ("rules",)
     expected = {f"{name}.{part:04}.parquet" for name in tables}
     if set(meta["files"]) != expected:
@@ -128,4 +151,35 @@ def read_part(folder, plan, part, out=None):
 
     batch = Batch(meta["counts"], Counter(meta["sources"]))
     # Only local tables pass through staging unchanged. Reports are rewritten.
-    return batch, {name: meta["files"][name] for name in local}
+    return batch, {name: meta["files"][name] for name in local}, meta["producer"]
+
+
+def check_tables(con, out, batches):
+    """A valid digest alone cannot catch a worker emitting obsolete or reordered columns."""
+    if not batches:
+        return
+    for name in records.LOCAL + records.REPORTS + records.LINKS:
+        con.execute(f"CREATE OR REPLACE TEMP TABLE expected ({records.SCHEMAS[name]})")
+        expected = con.execute("DESCRIBE expected").fetchall()
+        for part in range(len(batches)):
+            path = out / f"{name}.{part:04}.parquet"
+            actual = con.execute(
+                "DESCRIBE FROM read_parquet(?, hive_partitioning=false)", [literal(path)]
+            ).fetchall()
+            if [row[:2] for row in actual] != [row[:2] for row in expected]:
+                raise ValueError(f"incompatible schema for {path.name}")
+    # The optional map streams in file order and inline readers prune by these ranges.
+    width = records.MAX_WAY_ID // len(batches)
+    for part, batch in enumerate(batches):
+        path = out / f"ways.{part:04}.parquet"
+        count, wrong = con.execute(
+            """SELECT count(*), count(*) FILTER (
+                   way_id IS DISTINCT FROM ? + file_row_number OR way_id >= ?
+                   OR coalesce(segment_id, '') = '' OR coalesce(source, '') = ''
+                   OR from_frac IS NULL OR to_frac IS NULL OR from_frac NOT BETWEEN 0 AND 1
+                   OR to_frac NOT BETWEEN from_frac AND 1)
+               FROM read_parquet(?, hive_partitioning=false, file_row_number=true)""",
+            [1 + part * width, records.MAX_WAY_ID, literal(path)],
+        ).fetchone()
+        if wrong or count > width or count != batch.counts["ways"]:
+            raise ValueError(f"incompatible way IDs or attribution for {path.name}")

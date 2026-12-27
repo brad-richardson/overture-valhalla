@@ -84,8 +84,7 @@ def differences(reference, candidate):
 
 
 def benchmark(built, trips, workers, strict):
-    way_map = built / "way_map.parquet"
-    print(f"## Valhalla {runtime.VERSION}, transform {lookup.map_id(way_map)}", flush=True)
+    print(f"## Valhalla {runtime.VERSION}, transform {lookup.map_id(built)}", flush=True)
     runtime.build_image()
     failed = False
     with tempfile.TemporaryDirectory() as tmp:
@@ -93,7 +92,7 @@ def benchmark(built, trips, workers, strict):
 
         def replay(folder, threads):
             with runtime.serve(built, threads=threads, tiles=folder) as call:
-                return compare.trace_trips(call, trips, way_map)
+                return compare.trace_trips(call, trips, built)
 
         baseline = replay(reference, workers[0])
         routed = sum(t is not None for t in baseline.values())

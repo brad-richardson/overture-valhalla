@@ -12,7 +12,9 @@ from overture_valhalla.lookup import ValhallaError, _decode, http, map_id, route
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("url", help="candidate Valhalla URL")
-    parser.add_argument("build", type=Path, help="folder containing its way_map.parquet")
+    parser.add_argument(
+        "build", type=Path, help="build folder or folder containing its way_map.parquet"
+    )
     parser.add_argument("points", type=float, nargs=4, metavar="N", help="lon1 lat1 lon2 lat2")
     parser.add_argument("--mode", default="auto")
     parser.add_argument("--max-km", type=float, required=True, help="longest acceptable route")
@@ -25,6 +27,8 @@ def main() -> int:
     if not (0 < args.max_km < math.inf and 0 <= args.max_snap_m < math.inf):
         parser.error("use a positive distance limit and a nonnegative snap limit")
     way_map = args.build / "way_map.parquet"
+    if not way_map.exists() and (args.build / "manifest.json").exists():
+        way_map = args.build
     try:
         result = route(http(args.url), way_map, points, args.mode)
         if not result["segments"]:

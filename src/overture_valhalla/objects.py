@@ -101,6 +101,7 @@ class Store:
         out: Path,
         *,
         scratch: Path | None = None,
+        export_map: bool = True,
     ) -> dict:
         """Verify one result per index and resolve the graph into a new local transform."""
         if out.exists():
@@ -125,4 +126,6 @@ class Store:
             for name in plan["files"]:
                 if not name.startswith("segments."):
                     self._fetch(folder, plan, name)
-            return loader.resume(folder, out, cache=cache, scratch=Path(tmp) / "work")
+            return loader.resume(
+                folder, out, cache=cache, scratch=Path(tmp) / "work", export_map=export_map
+            )

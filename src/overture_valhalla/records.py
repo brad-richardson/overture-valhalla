@@ -7,10 +7,14 @@ import duckdb
 
 from .sql import literal
 
+FORMAT = 3
+ROUTING_RULES = 1
+MAX_WAY_ID = 2**32
 LINKS = ("pieces", "branches")
 LOCAL = ("ways", "waynodes", "points", "access", "speeds")
 GLOBAL = ("restrictions", "signs")
-REPORTS = ("way_map", "skipped")
+REPORTS = ("skipped",)
+MAPPING = "way_id, segment_id, source, from_frac, to_frac"
 SCHEMAS = {
     "labels": "way_id BIGINT, field VARCHAR, label VARCHAR, ordinal BIGINT",
     "pieces": """segment_id VARCHAR, way_id BIGINT, start_connector VARCHAR, end_connector VARCHAR,
@@ -23,7 +27,8 @@ SCHEMAS = {
         destination_truck INTEGER, truck_route INTEGER, speed INTEGER, speed_forward INTEGER,
         speed_backward INTEGER, speed_limit INTEGER, truck_forward INTEGER, truck_backward INTEGER,
         surface INTEGER, tunnel INTEGER, bridge INTEGER, indoor INTEGER, layer INTEGER,
-        cycle_lane INTEGER, ferry INTEGER, roundabout INTEGER, drive_on_right INTEGER""",
+        cycle_lane INTEGER, ferry INTEGER, roundabout INTEGER, drive_on_right INTEGER,
+        segment_id VARCHAR, source VARCHAR, from_frac DOUBLE, to_frac DOUBLE""",
     "waynodes": """way_id BIGINT, shape_index INTEGER, node_id BIGINT, lon DOUBLE, lat DOUBLE,
         intersection INTEGER""",
     "points": """node_id BIGINT, control INTEGER, forward INTEGER, backward INTEGER, minor INTEGER,
@@ -42,14 +47,34 @@ SCHEMAS = {
 GROUP = 16_384
 
 
+def compatible(data: dict) -> bool:
+    """Current transforms and the previous format with its separate map."""
+    return data.get("format") == 2 or (
+        data.get("format") == FORMAT and data.get("routing_rules") == ROUTING_RULES
+    )
+
+
 def files(folder: Path, name: str) -> list[str]:
     """Read exactly the named table parts, including an empty inventory for a rail-only area."""
     plan = json.loads((folder / "manifest.json").read_text())
     paths = sorted(folder.glob(f"{name}.*.parquet"))
     expected = {f for f in plan["files"] if f.startswith(name + ".")}
-    if plan.get("format") != 2 or {p.name for p in paths} != expected:
+    if not compatible(plan) or {p.name for p in paths} != expected:
         raise OSError(f"Incompatible or incomplete {name} table in {folder}. Run build again.")
     return [literal(path) for path in paths]
+
+
+def ways_view(con, folder: Path) -> None:
+    """Expose the same attributed ways to the explorer and comparison on both formats."""
+    paths = files(folder, "ways")
+    if not paths:
+        con.execute(f"CREATE TABLE ways ({SCHEMAS['ways']})")
+        return
+    ways = con.read_parquet(paths, hive_partitioning=False)
+    if "segment_id" not in ways.columns:  # Format 2 kept attribution in a separate file.
+        mapping = con.read_parquet(literal(folder / "way_map.parquet"), hive_partitioning=False)
+        ways = ways.join(mapping, "way_id")
+    ways.create_view("ways")
 
 
 class Records:

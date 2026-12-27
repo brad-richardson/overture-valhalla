@@ -18,7 +18,11 @@ def verify(folder):
     if not path.is_file():
         raise SystemExit("Missing manifest.json. Run overture-valhalla build again.")
     data = json.loads(path.read_text())
-    if data.get("format") != 2 or not isinstance(data.get("build_id"), int):
+    if (
+        data.get("format") not in (2, 3)
+        or (data["format"] == 3 and data.get("routing_rules") != 1)
+        or not isinstance(data.get("build_id"), int)
+    ):
         raise SystemExit("Unsupported build manifest. Run overture-valhalla build again.")
     files = {
         p.name
@@ -29,6 +33,8 @@ def verify(folder):
     }
     parts = sum(name.startswith("ways.") for name in files)
     expected = REPORTS | {f"{name}.{i:04}.parquet" for i in range(parts) for name in PART_TABLES}
+    if data["format"] == 3 and "way_map.parquet" not in files:
+        expected.remove("way_map.parquet")
     expected.update(f"{name}.{parts:04}.parquet" for name in RESOLVED)
     if "admins.parquet" in files:
         expected.add("admins.parquet")
@@ -53,7 +59,7 @@ def verify(folder):
     return data
 
 
-def adapt(folder, spill, files):
+def adapt(folder, spill, data):
     """Stream the verified parts in the order writer.cc consumes them."""
     import duckdb
 
@@ -76,10 +82,13 @@ def adapt(folder, spill, files):
         con.execute("SET enable_progress_bar = false")
         for table, keys in order.items():
             names = sorted(
-                (name for name in files if name.startswith(table + ".")),
+                (name for name in data["files"] if name.startswith(table + ".")),
                 key=lambda name: int(name.split(".")[1]),
             )
             columns = "* EXCLUDE (rule_index)" if table in ("access", "speeds") else "*"
+            if table == "ways" and data["format"] == 3:
+                # Attribution stays in Parquet. The native writer receives routing fields only.
+                columns = "* EXCLUDE (segment_id, source, from_frac, to_frac)"
             print(len(names), flush=True)
             for name in names:
                 con.execute(
@@ -92,7 +101,7 @@ def adapt(folder, spill, files):
                 print(flush=True)
 
 
-def record_rejections(rejected, manifest, way_map):
+def record_rejections(rejected, manifest, folder):
     """Keep one row per native rejection and identify its original segment."""
     import duckdb
 
@@ -105,12 +114,20 @@ def record_rejections(rejected, manifest, way_map):
     if rows:
         wanted = {row["way_id"] for row in rows}
         with duckdb.connect(config={"threads": 1}) as con:
-            path = glob.escape(str(way_map))
-            ids = con.execute(
-                "SELECT value FROM parquet_kv_metadata(?) WHERE key = 'ov_build_id'", [path]
-            ).fetchall()
-            if len(ids) != 1 or int(ids[0][0]) != data["build_id"]:
-                raise SystemExit("Way map does not match the tile build.")
+            # Use the verified input directory, including when the optional export was omitted.
+            current = json.loads((folder / "manifest.json").read_text())
+            if current["build_id"] != data["build_id"] or current["files"] != data["files"]:
+                raise SystemExit("Build folder does not match the tile build.")
+            if data["format"] == 3:
+                count = sum(k.startswith("ways.") for k in data["files"])
+                path = [glob.escape(str(folder / f"ways.{i:04}.parquet")) for i in range(count)]
+            else:
+                path = glob.escape(str(folder / "way_map.parquet"))
+                ids = con.execute(
+                    "SELECT value FROM parquet_kv_metadata(?) WHERE key = 'ov_build_id'", [path]
+                ).fetchall()
+                if len(ids) != 1 or int(ids[0][0]) != data["build_id"]:
+                    raise SystemExit("Way map does not match the tile build.")
             matches = con.execute(
                 """SELECT way_id, source, segment_id FROM read_parquet(?, hive_partitioning=false)
                    WHERE way_id IN (SELECT unnest(?::BIGINT[]))""",
@@ -132,7 +149,7 @@ if __name__ == "__main__":
     folder, config, output = map(Path, sys.argv[1:4])
     data = verify(folder)
     if sys.argv[4:] == ["--stream"]:
-        adapt(folder, output.parent / "spill", data["files"])
+        adapt(folder, output.parent / "spill", data)
     elif sys.argv[4:]:
         raise SystemExit("Expected --stream.")
     settings = json.loads(config.read_text())

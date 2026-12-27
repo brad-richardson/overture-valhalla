@@ -1,7 +1,7 @@
 """Get the original segment ids back for a Valhalla route.
 
-Valhalla's JSON route response has no way ids, so this asks `trace_attributes` about the route's own
-shape and joins the way ids to way_map.parquet.
+Valhalla's JSON route response has no way IDs, so this asks `trace_attributes` about the route's own
+shape and joins the way IDs to a build or its sorted way_map.parquet export.
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ from pathlib import Path
 
 import duckdb
 
+from . import manifest, records
 from .sql import literal
 
 Call = Callable[[str, dict | bytes], dict | bytes]
@@ -80,11 +81,42 @@ def http(url: str) -> Call:
 BULK_IDS = 4096
 
 
+def _build(folder: Path) -> dict:
+    try:
+        data = json.loads((folder / "manifest.json").read_text())
+        if type(data["build_id"]) is not int or not isinstance(data["files"], dict):
+            raise ValueError
+        if not records.compatible(data):
+            raise ValueError
+        if data["format"] == records.FORMAT:
+            ways = {k for k in data["files"] if k.startswith("ways.")}
+            if ways != {f"ways.{i:04}.parquet" for i in range(len(ways))}:
+                raise ValueError
+        return data
+    except (ValueError, OSError, KeyError, TypeError) as exc:
+        raise ValhallaError(f"Invalid or incomplete build in {folder}") from exc
+
+
 class WayMap:
     """One connection for the build ID check and the subsequent attribution query."""
 
-    def __init__(self, con, path: str, description: str):
-        self.con, self.path, self.description = con, path, description
+    def __init__(self, con, path: Path | str, description: str):
+        self.con, self.description = con, description
+        self.folder = None
+        expected = None
+        if isinstance(path, Path):
+            if path.is_dir() or path.name == "manifest.json":
+                folder = path if path.is_dir() else path.parent
+                data = _build(folder)
+                if data["format"] == records.FORMAT:
+                    self.build_id = data["build_id"]
+                    self.folder = folder
+                    self.files = {k: v for k, v in data["files"].items() if k.startswith("ways.")}
+                    return
+                expected = data["build_id"]
+                path = folder / "way_map.parquet"
+            path = literal(path)
+        self.path = path
         rows = con.execute(
             "SELECT value FROM parquet_kv_metadata(?) WHERE key = 'ov_build_id'", [path]
         ).fetchall()
@@ -96,6 +128,24 @@ class WayMap:
             self.build_id = int(rows[0][0])
         except (ValueError, TypeError) as exc:
             raise ValhallaError(f"Invalid build ID in {description}") from exc
+        if expected is not None and self.build_id != expected:
+            raise ValhallaError(f"Way map does not match {description}")
+
+    def _parts(self, ids: list[int]) -> list[str]:
+        """Read only the disjoint ID ranges needed. Immutable worker files predate the build ID."""
+        n = len(self.files)
+        if not n:
+            return []
+        parts = {(way - 1) // (records.MAX_WAY_ID // n) for way in ids}
+        paths = []
+        for index in sorted(parts):
+            if not 0 <= index < n:
+                continue
+            path = self.folder / f"ways.{index:04}.parquet"
+            if not path.is_file() or manifest.digest(path) != self.files[path.name]:
+                raise ValhallaError(f"{path} does not match the build manifest")
+            paths.append(literal(path))
+        return paths
 
     def _can_skip(self, ids: list[int]) -> bool:
         """Does any way ID range in the footer contain none of the sorted IDs?"""
@@ -115,15 +165,18 @@ class WayMap:
         if not wanted:
             return []
         ids = sorted(wanted)
-        columns = "way_id, segment_id" + (", source, from_frac, to_frac" if details else "")
+        paths = self._parts(ids) if self.folder else self.path
+        if not paths:
+            return []
+        columns = records.MAPPING if details else "way_id, segment_id"
         # DuckDB can push an exact list into the Parquet scan. A semi join is
         # faster for dense batches but its min/max filter can fetch unrelated groups.
         lookup = "WHERE list_contains(?::BIGINT[], way_id)"
-        if len(ids) >= BULK_IDS and not self._can_skip(ids):
+        if len(ids) >= BULK_IDS and (self.folder or not self._can_skip(ids)):
             lookup = "SEMI JOIN (SELECT unnest(?::BIGINT[]) AS way_id) USING (way_id)"
         return self.con.execute(
             f"SELECT {columns} FROM read_parquet(?, hive_partitioning=false) {lookup}",
-            [self.path, ids],
+            [paths, ids],
         ).fetchall()
 
 
@@ -140,7 +193,7 @@ def open_map(way_map: Path | str):
                 yield WayMap(con, way_map, description)
         else:
             with duckdb.cursor() as con:
-                yield WayMap(con, literal(Path(way_map)), description)
+                yield WayMap(con, Path(way_map), description)
     except duckdb.Error as exc:
         if remote:
             raise ValhallaError(
