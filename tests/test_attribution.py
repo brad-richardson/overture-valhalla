@@ -19,13 +19,16 @@ ROWS = {1: ("a", "roads", 0.25, 0.5), 2: ("b", "roads", 0, 1), 3: ("c", "roads",
 
 def test_first_extra_edge_at_destination():
     # london-auto-6 ends at a junction. The retrace continues onto another road.
-    diff = difference([FIRST], [FIRST, SECOND], ROWS)
+    extra = SECOND._replace(start=0, end=0)
+    diff = difference([FIRST, RETURN], [FIRST, extra], ROWS)
     assert diff["kind"] == "endpoint" and diff["index"] == 1
-    assert diff["direct"] is None and diff["trace"]["way_id"] == 2
+    assert diff["direct"]["way_id"] == 1 and diff["trace"]["way_id"] == 2
+    assert diff["trace"]["travel_on_edge"] == [0, 0]
 
 
 def test_interior_replacement_with_repeated_visits():
     # As in london-bicycle-47, the endpoints agree but one internal segment changes.
+    # The cycleway and the service road share both connectors.
     other = Edge(104, 3, 0, 1)
     diff = difference([FIRST, SECOND, RETURN], [FIRST, other, RETURN], ROWS)
     assert diff["kind"] == "interior" and diff["index"] == 1
@@ -149,3 +152,50 @@ def test_known_path_partial_edges_and_return_leg(image, project):
         report = attribution.check(call, way_map, [Trip("out", "auto", A, B)])
         assert report["counts"] == {"same_edges": 1}
         assert report["trips"]["out"]["same_json_shape"]
+
+
+def test_binary_no_route_labeled_as_json(monkeypatch):
+    import io
+    import urllib.error
+
+    v = pytest.importorskip("valhalla_proto.valhalla")
+    error = v.Api(info=v.Info(errors=[v.CodedDescription(code=442, description="No path")]))
+
+    def fail(req, timeout):
+        raise urllib.error.HTTPError(
+            req.full_url,
+            400,
+            "Bad Request",
+            {"Content-Type": "application/json"},
+            io.BytesIO(error.SerializeToString()),
+        )
+
+    monkeypatch.setattr("urllib.request.urlopen", fail)
+    with pytest.raises(lookup.NoRoute, match="No path"):
+        attribution.direct(lookup.http("http://example.org"), [A, B], "auto", 8)
+
+
+def test_route_availability_is_compared_even_if_one_request_fails(project):
+    v = pytest.importorskip("valhalla_proto.valhalla")
+    config, out = project(roads=[road("a", [A, B], [("u", 0), ("v", 1)])])
+    loader.build(config, out)
+    way_map = out / "way_map.parquet"
+
+    def missing():
+        raise lookup.NoRoute("No path")
+
+    answers = iter(
+        [
+            missing,
+            missing,
+            missing,
+            dict,
+            lambda: _reply(v, [lookup.map_id(way_map)]),
+            missing,
+        ]
+    )
+    report = attribution.check(
+        lambda *_: next(answers)(), way_map, [Trip(i, "auto", A, B) for i in "abc"]
+    )
+    assert report["counts"] == {"no_route": 1, "direct_only": 1, "json_only": 1}
+    assert report["requests"] == {"direct": 3, "json": 3}

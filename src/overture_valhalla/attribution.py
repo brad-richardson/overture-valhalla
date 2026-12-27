@@ -129,8 +129,9 @@ def check(call, way_map, trips):
     """Check CSV trips on one service, sharing a single Parquet lookup."""
     _bindings()  # Exclude the one-time import from the timings.
     pairs = {}
+    results = {}
     counts = Counter()
-    timings = {"direct": [], "json": [], "trace": []}
+    timings = {"direct": [], "json": [], "trace": [], "json_plus_trace": []}
     with lookup.open_map(way_map) as mapping:
         for t in trips:
             points = [t.start, t.end]
@@ -139,30 +140,40 @@ def check(call, way_map, trips):
             try:
                 [(shape, path)] = direct(call, points, t.mode, mapping.build_id, t.depart)
             except NoRoute:
-                pairs[t.id] = None
-                continue
-            timings["direct"].append(perf_counter() - before)
+                path = None
+            direct_time = perf_counter() - before
             options = {"date_time": {"type": 1, "value": t.depart}} if t.depart else {}
-            before = perf_counter()
-            route = lookup.route(call, None, points, t.mode, directions_type="none", **options)
-            timings["json"].append(perf_counter() - before)
             counts["json"] += 1
             before = perf_counter()
+            try:
+                route = lookup.route(call, None, points, t.mode, directions_type="none", **options)
+            except NoRoute:
+                results[t.id] = {"kind": "direct_only" if path else "no_route"}
+                continue
+            json_time = perf_counter() - before
+            if not path:
+                results[t.id] = {"kind": "json_only"}
+                continue
+            before = perf_counter()
             traced, pieces = retrace(call, shape, t.mode, mapping.build_id)
-            timings["trace"].append(perf_counter() - before)
+            trace_time = perf_counter() - before
+            timings["direct"].append(direct_time)
+            timings["json"].append(json_time)
+            timings["trace"].append(trace_time)
+            timings["json_plus_trace"].append(json_time + trace_time)
             counts["trace"] += pieces
             pairs[t.id] = (path, traced, route["trip"]["legs"][0]["shape"] == shape)
-        wanted = {e.way_id for pair in pairs.values() if pair for edges in pair[:2] for e in edges}
+        wanted = {
+            e.way_id
+            for path, traced, _ in pairs.values()
+            for edges in (path, traced)
+            for e in edges
+        }
         by_way = {r[0]: r[1:] for r in mapping.read(wanted, details=True)}
         if missing := wanted - by_way.keys():
             raise ValhallaError(f"{len(missing)} way id(s) are not in {mapping.description}")
-    results = {}
-    for key, pair in pairs.items():
-        if pair is None:
-            results[key] = {"kind": "no_route"}
-        else:
-            path, traced, same = pair
-            results[key] = {**difference(path, traced, by_way), "same_json_shape": same}
+    for key, (path, traced, same) in pairs.items():
+        results[key] = {**difference(path, traced, by_way), "same_json_shape": same}
     return {
         "build_id": mapping.build_id,
         "counts": dict(Counter(r["kind"] for r in results.values())),

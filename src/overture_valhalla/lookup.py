@@ -56,13 +56,14 @@ def http(url: str) -> Call:
                 return resp.read() if binary else json.load(resp)
         except urllib.error.HTTPError as exc:
             data = exc.read()
-            if binary and "protobuf" in exc.headers.get_content_type():
-                return data  # Protobuf errors are encoded in Api.info.
             text = data.decode(errors="replace")
             try:
                 reply = json.loads(text)
                 code, text = reply["error_code"], reply["error"]
             except (ValueError, KeyError, TypeError):
+                # Stock Valhalla also labels binary Api.info errors as JSON.
+                if binary:
+                    return data
                 code = None
             kind = NoRoute if code in NO_ROUTE else ValhallaError
             raise kind(f"{action}: {text}{HINTS.get(code, '')}") from exc
