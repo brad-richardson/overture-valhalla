@@ -114,8 +114,8 @@ def save_part(folder: Path, plan: dict, part: int, source: Path, batch: Batch):
     )
 
 
-def read_part(folder, plan, part, out=None):
-    """Verify an immutable part and optionally stage its files for final assembly."""
+def part_metadata(folder: Path, plan: dict, part: int) -> dict:
+    """Validate the handoff before using any filenames in it."""
     meta = _open(folder)
     if meta["checkpoint"] != plan["digest"] or meta["part"] != part:
         raise ValueError(f"part {part} does not match the checkpoint")
@@ -123,7 +123,14 @@ def read_part(folder, plan, part, out=None):
     expected = tables | {RULES} | {f"{name}.{part:04}.parquet" for name in LINKS}
     if set(meta["files"]) != expected:
         raise ValueError(f"unexpected inventory for part {part}")
-    for name in expected:
+    return meta
+
+
+def read_part(folder, plan, part, out=None):
+    """Verify an immutable part and optionally stage its files for final assembly."""
+    meta = part_metadata(folder, plan, part)
+    tables = {f"{name}.{part:04}.parquet" for name in records.LOCAL + records.REPORTS}
+    for name in meta["files"]:
         if out and name in tables:
             shutil.copyfile(folder / name, out / name)
             verify(out, meta, name)
