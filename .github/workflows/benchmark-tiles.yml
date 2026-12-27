@@ -1,0 +1,43 @@
+name: Check tile reproducibility
+
+on:
+  workflow_dispatch:
+    inputs:
+      area:
+        description: Public Overture area
+        type: choice
+        options: [london, massachusetts]
+        default: london
+      valhalla:
+        description: Supported Valhalla release (empty uses the project default)
+        type: string
+        default: ""
+      strict:
+        description: Fail even on unused bits and tileset ID differences
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  replay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.14"
+      - name: Build once and replay native construction
+        env:
+          AREA: ${{ inputs.area }}
+          VALHALLA_VERSION: ${{ inputs.valhalla }}
+          STRICT: ${{ inputs.strict }}
+        shell: bash
+        run: |
+          args=(--area "$AREA")
+          if [[ "$STRICT" == true ]]; then args+=(--strict); fi
+          uv run --locked python -u checks/benchmark_tiles.py "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"

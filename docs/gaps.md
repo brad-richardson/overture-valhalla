@@ -350,11 +350,16 @@ bans those turns at all times, which is what the tags say, so that isn't a gap.
 
 **Size:** Massachusetts:
 
-- 603 relations, giving 548 turns that are open to cars here and banned at certain times in OSM's
-  build. Of the 581 we could check in the release, 579 have no ban on the turn at all;
+- 603 relations with a conditional restriction and no plain restriction. The tile comparison found
+  548 turns open to cars here and banned at certain times in OSM's build. Of the 581 relations
+  we could check in the release, 579 have no ban on the turn at all;
 - Boston: we tried 46 of these turns on a weekday at 8:00 and at 22:00. In 34, OSM's build goes round at
   8:00 only, and ours always turns;
 - the whole lower 48 has 228 timed turn restrictions.
+
+Three of the 603 go through another road. [Checking the original relations](routing-evidence.md#timed-turns-through-an-intermediate-road)
+confirmed the omissions in Overture. Valhalla 3.9.3 also lost their hours in the OSM build,
+making those bans permanent. The 548 timed tile differences cannot capture that case.
 
 **Zurich and London:** Zurich: 2 turns; London: 16. No ban at all for 3 of 4 relations in Zurich, 17 of 18
 in London, and 90 of 93 in São Paulo.
@@ -448,7 +453,7 @@ everyone, and 36 are U-turns on V, which Overture leaves out (gap 5). In Massach
 |---|---|
 | "Only" restriction, closed here anyway by the ban on everyone | 10 |
 | "Only" restriction, open here | 4 |
-| Timed restriction dropped | 3 |
+| [Timed restriction absent in Overture and permanent on the OSM tiles](routing-evidence.md#timed-turns-through-an-intermediate-road) | 3 |
 | `no_*` restriction dropped | 5 |
 | The road between is closed in our build, so no car can make the turn | 15 |
 | Edited since the release, way not in it, or no such restriction in OSM now | 7 |

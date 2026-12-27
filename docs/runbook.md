@@ -28,6 +28,39 @@ unset OV_BUILDER_IMAGE
 docker compose build tiles
 ```
 
+## Check tile reproducibility
+
+Run [Check tile reproducibility](https://github.com/brad-richardson/overture-valhalla/actions/workflows/benchmark-tiles.yml)
+on demand for London or Massachusetts. Select a supported release of Valhalla, or leave
+the version blank to use the default. The job downloads one Overture release, converts it
+once and repeats the native build with 1, 4, 1 and 4 workers. The summary reports
+differences against the first build. The job publishes no tiles.
+
+To run locally on Linux with Docker, choose an area covered by the [fixed trips](../checks/trips).
+The second command reuses a London transform and skips the Overture download.
+
+```bash
+uv run python checks/benchmark_tiles.py --area london
+uv run python checks/benchmark_tiles.py --area london --transform build/london --workers 1 4 1
+```
+
+Keep the **same transform** across repeats. Each new conversion assigns a fresh dataset ID
+to protect [segment lookup](input.md#keeping-tiles-and-segment-ids-together). The benchmark
+holds that ID fixed. It uses stock routing, with the optional sign pass and time zones off.
+It checks the graph file inventory, every byte of each `.gph` and each trip's reachability,
+shape, traced ways, length and duration. It needs temporary space for two builds at a time.
+
+- By default a changed Valhalla tileset ID or unused bits in complex turn restrictions
+  are reported. The latter can also change the affected tile's checksum. See the
+  [London result](routing-evidence.md#native-tile-replay).
+- A changed trip, missing or extra tile, checksum-only change, reordered restriction
+  or unexplained byte difference fails the check. A run without any routed control trips
+  also fails. The report shows an example file per category.
+- Use `--strict` or the workflow's strict option to require byte equality. The
+  [decoder](../checks/benchmark_tiles.py) recognizes the little-endian layouts of
+  3.9.0 through 3.9.3. Review the header and restriction fields before extending it.
+  An unrecognized version requires byte equality.
+
 ## Prepare to build offline
 
 On the machine and account that will do the build, start with the checkout and either writer

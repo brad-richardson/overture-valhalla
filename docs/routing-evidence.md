@@ -26,11 +26,60 @@ gap numbers. They describe particular releases and examples.
 | Incomplete admin coverage | [The build findings](findings.md#what-valhalla-would-need-for-supported-external-data) describe fallback driving side with and without an admin database. | Exercise right- and left-driving areas, an uncovered point and a border. Check the same inputs after a version upgrade. |
 | External data interface | The writer compiles against Valhalla internals. Returning original segment IDs requires tracing the route shape and consulting a matching map. | Keep [version checks](runbook.md#valhalla-compatibility) and reject a mismatched build ID. Track API requests separately from data fidelity. |
 
+### Native tile replay
+
+[Replaying London](runbook.md#check-tile-reproducibility) on Valhalla 3.9.3 with the same
+2026-12-16.0 transform reproduced a difference even at the same worker count. Both the
+four-worker and single-worker repeats differed from the single-worker control in all
+93 files. In 85 files only the two-byte tileset ID changed. The other eight contained
+unused date bits in untimed restrictions and changed checksums. The dataset ID stayed
+fixed and all 400 traced trips agreed on each repeat.
+
+The [3.9.3 constructor](https://github.com/valhalla/valhalla/blob/3.9.3/valhalla/baldr/complexrestriction.h#L28-L31)
+leaves fields unset that [the restriction builder](https://github.com/valhalla/valhalla/blob/3.9.3/src/mjolnir/restrictionbuilder.cc#L243-L272)
+fills only for timed records. Our writer supplies the inputs to that stage. The check
+keeps the actual date fields of timed records, graph IDs, modes, probability and via
+lists. Restriction order matters because the router can stop at the first match.
+
+### Timed turns through an intermediate road
+
+Three of the 603 conditional-only relations in the Massachusetts OSM extract of
+2026-11-30 have a way as the via member. All three say `no_left_turn` during specific
+hours. They illustrate two independent problems in [gap 4](gaps.md#4-timed-turn-bans-are-dropped)
+and [gap 6](gaps.md#6-turn-bans-through-another-road-hit-the-wrong-traffic).
+
+| OSM relation | From → via → to (OSM ways) | Local hours |
+|---|---|---|
+| [18724920](https://www.openstreetmap.org/relation/18724920/history) | 8651648 → 8650665 → 1457660294 | Mon–Fri 07:00–09:00 |
+| [18783231](https://www.openstreetmap.org/relation/18783231/history) | 533611394 → 533611395 → 8814799 | Daily 07:00–09:00 and 16:00–18:00 |
+| [20952756](https://www.openstreetmap.org/relation/20952756/history) | 8855027 → 1527699779 → 643469887 | Mon–Sat 15:00–19:00 |
+
+1. **Overture input.** Matching `sources[].record_id` before the `@` to the nine way IDs
+   (prefix `w`) in 2026-11-18.0 found 13 segments. None had a prohibited transition.
+2. **OSM reference.** Extracting the three relations with their members using `osmium getid -r`
+   gave 118 nodes and nine ways. On 3.9.3, `valhalla_build_tiles` followed by
+   [the edge dump](../docker/edges.cc) showed three complex bans, each with one via and
+   `timed=0`. The [OSM parser](https://github.com/valhalla/valhalla/blob/3.9.3/src/mjolnir/pbfgraphparser.cc#L4205-L4279)
+   handles times in a branch that requires an empty via-way list. The resulting OSM tiles
+   overstate the hours of these bans.
+3. **Writer control.** [Our writer](../docker/writer.cc) sets the time domain directly
+   when a rule is supplied. The [routing fixture](../tests/test_tiles.py) takes a detour
+   through the morning ban and a direct route at noon. A permanent truck ban on the
+   same movement still requires the detour at noon and without a departure time.
+   This covers the order emitted by our writer. It does not exercise OSM's deferred
+   expansion of an `only_*` restriction across tiles.
+
+The same tests check two speed windows by time and speed, independently of their
+order in the API response. Keep this separate from the raw tile ordering check.
+
 ### Stop signs at tile boundaries
 
 [Valhalla #6671](https://github.com/valhalla/valhalla/issues/6671) and
 [the proposed fix #6672](https://github.com/valhalla/valhalla/pull/6672) track the direction
-used to compute stop impact, including an approach that crosses a tile boundary. The
+used to compute stop impact. [Valhalla #6673](https://github.com/valhalla/valhalla/pull/6673)
+addresses retaining controls across tile boundaries. The [sign controls](../tests/test_signs.py)
+place the junction four metres east of a tile boundary with a stop eight metres back,
+then repeat inside one tile. Both layouts also have an unsigned control. The
 calculation runs during tile construction. When testing a release that includes the change,
 rebuild tiles with the new writer and leave `SIGNS=0` for the control. Compare junctions
 within one tile and across tiles. Test signs behind crosswalks separately before deciding

@@ -195,6 +195,23 @@ def test_turn_restrictions(tiles):
     assert through((10.0, 1.005), NEAR_D) == ["west", "north"]
 
 
+def test_timed_via_way_overlaps_permanent_truck_ban(tiles):
+    # The time window applies to the whole path through west. An untimed
+    # request must still respect an overlapping permanent ban for trucks.
+    path = [("a", "west"), ("d", "north")]
+    rules = [
+        ban(path, heading="backward", during="Mo-Fr07:00-09:00"),
+        ban(path, heading="backward", mode=["hgv"]),
+    ]
+    travel = tiles(*block(prohibited_transitions=rules), west())
+    rush = {"type": 1, "value": "2026-12-14T08:00"}  # Monday
+    noon = {"type": 1, "value": "2026-12-14T12:00"}
+    assert travel(NEAR_A, NEAR_D, date_time=rush) == LONG
+    assert travel(NEAR_A, NEAR_D, date_time=noon) == SHORT
+    assert travel(NEAR_A, NEAR_D, mode="truck", date_time=noon) == LONG
+    assert travel(NEAR_A, NEAR_D, mode="truck") == LONG
+
+
 def test_the_edge_dump_lists_each_prohibited_turn(tiles, tmp_path):
     """checks/edges.py compares builds by what docker/edges.cc writes out."""
     travel = tiles(
@@ -293,12 +310,17 @@ def test_physical_attributes_and_speeds(tiles):
         "max_speed": {"value": 20, "unit": "km/h"},
         "when": when(during="07:00-09:00"),
     }
+    afternoon = {
+        **speed,
+        "max_speed": {"value": 25, "unit": "km/h"},
+        "when": when(during="15:00-17:00"),
+    }
     travel = tiles(
         *block(),
         west(road_flags=[{"values": ["is_bridge"], "between": None}],
              level_rules=[{"value": -2, "between": None}],
              road_surface=[{"value": "gravel", "between": None}],
-             speed_limits=[speed, trucks, school]),
+             speed_limits=[speed, trucks, school, afternoon]),
     )  # fmt: skip
     body = {"locations": [{"lon": 10.0, "lat": 1.005}], "costing": "auto", "verbose": True}
     edge = travel.call("locate", body)[0]["edges"][0]
@@ -311,7 +333,7 @@ def test_physical_attributes_and_speeds(tiles):
     ]
     car, truck = (t["summary"]["length"] / t["summary"]["time"] * 3600 for t in trip)
     assert truck < 31 < car
-    assert "20" in json.dumps(info["conditional_speed_limits"])
+    assert info["conditional_speed_limits"] == {"07:00-09:00": 20, "15:00-17:00": 25}
     # Nothing reports the level directly, but a request can ask for roads on one.
     body["locations"][0]["preferred_layer"] = -2
     assert travel.call("locate", body)[0]["edges"]

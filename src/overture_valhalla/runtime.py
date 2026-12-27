@@ -46,14 +46,23 @@ def build_image() -> str:
 
 
 @contextmanager
-def serve(built: Path, *, timezones: bool = False) -> Iterator[Call]:
-    """Make tiles from the files `build` wrote, and run Valhalla on them until done."""
+def serve(
+    built: Path, *, timezones: bool = False, threads: int | None = None, tiles: Path | None = None
+) -> Iterator[Call]:
+    """Build and serve the graph. For repeatability checks, keep tiles in a new directory."""
+
     name = f"overture-valhalla-compare-{uuid.uuid4().hex[:8]}"
     make = [
         "-e", f"TIMEZONES={int(timezones)}", "-e", f"EXPECTED_VALHALLA_VERSION={VERSION}",
         "-v", f"{built.resolve()}:/load:ro", BUILDER,
     ]  # fmt: skip
-    with _service(name, make) as call:
+    if threads is not None:
+        make[:0] = ["-e", f"THREADS={threads}"]
+    if tiles is not None:
+        # The writer replaces /tiles/graph. Never bind an existing folder.
+        tiles.mkdir()
+        make[:0] = ["--user", f"{os.getuid()}:{os.getgid()}", "-e", "HOME=/tiles"]
+    with _service(name, make, tiles) as call:
         yield call
 
 
@@ -92,10 +101,11 @@ def serve_osm(pbf: Path, *, timezones: bool = False) -> Iterator[Call]:
 
 
 @contextmanager
-def _service(name: str, make: list[str]) -> Iterator[Call]:
+def _service(name: str, make: list[str], tiles: Path | None = None) -> Iterator[Call]:
+    mount = f"{tiles.resolve() if tiles else name}:/tiles"
     try:
-        _docker("run", "--rm", "--name", name, "-v", f"{name}:/tiles", *make)
-        _docker("run", "-d", "--name", name, "-p", "127.0.0.1::8002", "-v", f"{name}:/tiles:ro",
+        _docker("run", "--rm", "--name", name, "-v", mount, *make)
+        _docker("run", "-d", "--name", name, "-p", "127.0.0.1::8002", "-v", f"{mount}:ro",
                 "--entrypoint", "valhalla_service", STOCK, "/tiles/valhalla.json",
                 str(cores()))  # fmt: skip
         call = http(f"http://{_docker('port', name, '8002').splitlines()[0]}")
@@ -113,5 +123,6 @@ def _service(name: str, make: list[str]) -> Iterator[Call]:
             )
         yield call
     finally:
-        for what in (["rm", "-f", name], ["volume", "rm", "-f", name]):
-            subprocess.run(["docker", *what], check=False, capture_output=True)
+        subprocess.run(["docker", "rm", "-f", name], check=False, capture_output=True)
+        if tiles is None:
+            subprocess.run(["docker", "volume", "rm", "-f", name], check=False, capture_output=True)

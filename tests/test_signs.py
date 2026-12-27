@@ -24,8 +24,8 @@ class Junction:
     into the side street. Distances are in metres, from the junction. `one_way`: the side street is the
     second of two carriageways, and the roads that come first lead the other way."""
 
-    def __init__(self, n, cuts=(), signs=(), roads=(), one_way=False):
-        self.n, self.lat = n, n * 0.02
+    def __init__(self, n, cuts=(), signs=(), roads=(), one_way=False, lon=10):
+        self.n, self.lat, self.lon = n, n * 0.02, lon
         at = sorted({-400, 0, 400, *(x for x, _ in cuts), *(x for x, _ in roads),
                      *(x for x, *_ in signs)})  # fmt: skip
         joined = [0, *(x for x, _ in cuts), *(x for x, _ in roads)]
@@ -42,7 +42,7 @@ class Junction:
         self.points = [self.sign(*s) for s in signs]
 
     def place(self, x, y):
-        return (10 + x * M, self.lat + y * M)
+        return (self.lon + x * M, self.lat + y * M)
 
     def line(self, name, places, joined, across=False, **kw):
         """`joined`: where it meets others, in metres east, or north if it runs `across`."""
@@ -90,6 +90,11 @@ CASES = {
     "a stop before the first of two one-way carriageways": (
         0, {"roads": [(-14, SIDE_ROAD)], "signs": [(-20, "stop", "forward")], "one_way": True}),
     "no sign at all": (0, {"cuts": [(-10, CROSSWALK)]}),
+    # Move the same approach across the tile seam at longitude 10 and into the tile.
+    "stop across tile boundary": (1, {"lon": 10 + 4 * M, "signs": [(-8, "stop", "forward")]}),
+    "stop inside tile": (1, {"lon": 10.01, "signs": [(-8, "stop", "forward")]}),
+    "unsigned across tile boundary": (0, {"lon": 10 + 4 * M}),
+    "unsigned inside tile": (0, {"lon": 10.01}),
 }  # fmt: skip
 
 
