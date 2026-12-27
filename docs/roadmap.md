@@ -17,7 +17,7 @@ resolution of turns and signs, and native tile construction each still run on a 
 | Milestone | Available today | Next check |
 |---|---|---|
 | 1. Reproducibility | Verified downloads and routing diagnostics | Complete for the current scope |
-| 2. Parquet | Typed tables and streamed native input | Measure remote lookups and bulk comparisons |
+| 2. Parquet | Typed tables, streamed native input and HTTP lookups | Complete for the current scope |
 | 3. Recovery | Local retries and disk-backed resolution | Measure transfers on a live object store |
 | 4. Scale | Regional benchmarks and a PySpark example | Compare a larger job on one host and an existing cluster |
 
@@ -41,7 +41,8 @@ Checked items have shipped. Open items include experiments whose outcomes will g
 - [x] Compare local lookup row groups for [sorted and shuffled maps in London](https://github.com/brad-richardson/overture-valhalla/pull/52).
 - [x] [Measure temporary disk and memory use](large-areas.md#streaming-native-input)
   and pipe the sorted rows directly into the native writer.
-- [ ] Measure remote row group reads and benchmark bulk comparisons separately from single trips.
+- [x] Measure [remote row group reads](large-areas.md#remote-way-map-lookups) for
+  single routes and bulk comparisons on sorted and shuffled maps.
 
 The intermediate format remains private. Changes must preserve ways, shapes, access rules,
 turns, signs and segment lookups even when workers finish in a different order.
