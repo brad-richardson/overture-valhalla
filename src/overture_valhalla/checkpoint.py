@@ -3,7 +3,6 @@
 import hashlib
 import json
 import shutil
-from collections import Counter
 from pathlib import Path
 
 import duckdb
@@ -69,8 +68,10 @@ def save(folder: Path, con, admin: Path, plan: dict):
     )
 
 
-def read(folder: Path) -> dict:
+def read(folder: Path, expected: str | None = None) -> dict:
     plan = _open(folder)
+    if expected is not None and plan["digest"] != expected:
+        raise ValueError("plan ID does not match the checkpoint")
     if any(plan["origin"][k] != v for k, v in manifest.runtime().items()):
         raise ValueError("checkpoint needs the same converter and package versions")
     required = {"nodes.parquet", "rail.parquet", *(shard(i) for i in range(plan["parts"]))}
@@ -134,7 +135,12 @@ def part_metadata(folder: Path, plan: dict, part: int) -> dict:
 def read_part(folder, plan, part, out=None):
     """Verify an immutable part and optionally stage its files for final assembly."""
     meta = part_metadata(folder, plan, part)
-    local = {f"{name}.{part:04}.parquet" for name in records.LOCAL}
+    copy_part(folder, meta, out)
+    return meta
+
+
+def copy_part(folder, meta, out):
+    """Hash local files while copying, or check in place when verifying a retry."""
     for name in meta["files"]:
         if out:
             digest = hashlib.sha256()
@@ -146,12 +152,24 @@ def read_part(folder, plan, part, out=None):
                 raise ValueError(f"damaged checkpoint file {folder / name}")
         else:
             verify(folder, meta, name)
-    if out is None:
-        return
 
-    batch = Batch(meta["counts"], Counter(meta["sources"]))
-    # Only local tables pass through staging unchanged. Reports are rewritten.
-    return batch, {name: meta["files"][name] for name in local}, meta["producer"]
+
+def select_parts(plan, receipts, locate):
+    """Check every selected receipt before transferring any worker Parquet files."""
+    ready = {}
+    for index, digest in receipts:
+        if type(index) is not int or not 0 <= index < plan["parts"] or index in ready:
+            raise ValueError(f"duplicate or unexpected part {index}")
+        if not isinstance(digest, str) or not digest:
+            raise ValueError(f"invalid receipt for part {index}")
+        meta = part_metadata(locate(index, digest), plan, index)
+        if meta["digest"] != digest:
+            raise ValueError(f"receipt does not match part {index}")
+        ready[index] = meta
+    missing = set(range(plan["parts"])) - ready.keys()
+    if missing:
+        raise ValueError(f"missing parts {sorted(missing)}")
+    return ready
 
 
 def check_tables(con, out, batches):

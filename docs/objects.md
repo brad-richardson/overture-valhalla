@@ -5,21 +5,63 @@ share a filesystem, each can fetch its own part from an existing S3-compatible s
 Only the coordinator needs the global tables. Conversion still runs locally on each
 worker and tile construction still runs on one machine.
 
-## Run a small job
+## Use the same stages locally and on workers
 
-Use the same checkout, Python and package versions on each machine. Prepare a local
-checkpoint following the [quickstart](../README.md#try-it). Choose an existing bucket
+Use [`Local` or `Store`](../src/overture_valhalla/pipeline.py) when a scheduler decides
+which attempts to retry. For an ordinary laptop build, the [CLI](runbook.md#retry-individual-parts)
+can still run parts in parallel and fill gaps on resume.
+
+| Operation | Return value | Where it runs |
+|---|---|---|
+| `prepare(config)` | `(plan_id, count)` | Coordinator with access to the sources |
+| `convert(plan_id, index)` | `(index, result_digest)` | Any worker with access to that part |
+| `assemble(plan_id, receipts, out)` | Build summary | Coordinator with a fresh output path |
+
+The plan ID and result digests are strings. Save the plan ID, count and each receipt
+as it arrives. Send only the plan ID and zero-based index to each task. On restart,
+reuse the same plan and resubmit missing tasks. If two attempts succeed, choose
+one receipt for that index. Assembly requires exactly one per index in any order.
+It checks all receipt metadata before copying worker tables, verifies each file as
+it arrives and publishes the transform only after resolution succeeds. It never
+starts a conversion. Use `export_map=False` to [omit the sorted map](input.md#keeping-tiles-and-segment-ids-together).
+
+### Shared filesystem
+
+Start with the [quickstart](../README.md#try-it) config and a new pair of directories
+for this job. Both directories must be accessible to the machines doing the work.
+
+```bash
+uv run python - <<'PY'
+from pathlib import Path
+from overture_valhalla.pipeline import Local
+
+job = Local(Path("build/plan"), Path("build/parts"))
+plan_id, count = job.prepare(Path("data/lu.toml"))
+receipts = [job.convert(plan_id, i) for i in range(count)]
+job.assemble(plan_id, receipts, Path("build/candidate"))
+PY
+```
+
+The loop runs sequentially. Replace it with your scheduler to distribute work.
+A local retry verifies and reuses a completed part. The plan and parts directories
+can also come from `prepare` and `convert-part` in the CLI. Each `complete` file
+contains the digest for its directory. Keep the input and all published results
+immutable.
+
+### Object storage
+
+Use the same checkout, Python and package versions on each machine. Start with the
+[quickstart](../README.md#try-it) config. Choose an existing bucket
 and a private prefix with appropriate access for the source data. Set the bucket name
 in `OV_BUCKET` and configure your normal SDK credentials on each machine.
 
 ```bash
-uv run overture-valhalla prepare data/lu.toml --out build/plan
 uv run --with boto3 python - <<'PY'
 import os
 from pathlib import Path
 
 import boto3
-from overture_valhalla.objects import Store
+from overture_valhalla.pipeline import Store
 
 
 def store():
@@ -32,26 +74,25 @@ def worker(task):
 
 
 coordinator = store()
-plan_id, count = coordinator.publish(Path("build/plan"))
+plan_id, count = coordinator.prepare(Path("data/lu.toml"))
 print(plan_id, count, flush=True)
 tasks = [(plan_id, i) for i in range(count)]
 receipts = list(map(worker, tasks))
-coordinator.assemble(plan_id, receipts, Path("build/candidate"))
+coordinator.assemble(plan_id, receipts, Path("build/remote-candidate"))
 PY
 ```
 
-This runs the workers sequentially to check the transfer path. To distribute the work,
-submit each `(plan_id, index)` pair to the same worker function on your execution system.
-Create the SDK client on the worker. Keep the returned `(index, result_digest)` pairs
-with the plan ID and count in the coordinator's job record. Both IDs are strings.
-Recording each result as it arrives lets you resubmit only missing tasks. If two attempts
-succeed, select one result for that index. Assembly accepts one pair per index in any order,
-verifies the files and resolves turns and signs before writing a fresh local transform.
+`Store.prepare` uploads a temporary local checkpoint and removes the temporary
+directory. If you already have a checkpoint, use `coordinator.publish(Path("build/plan"))`
+instead. Create the client on each worker. A remote retry can repeat conversion.
+Conditional writes verify an existing object when attempts publish the same bytes.
 
-Workers temporarily need space for their prepared input and converted tables.
-The coordinator stages all converted parts in addition to writing the final transform.
-Pass `scratch=Path(...)` to `convert` or `assemble` to use an existing local directory
-instead of the default temporary area.
+Pass `scratch=Path(...)` for temporary files on an existing local filesystem.
+Local conversion always stages beside the numbered result for atomic rename.
+Remote workers need space for one input and its converted tables. The coordinator
+uses scratch for metadata, global inputs and DuckDB work. Worker Parquet downloads
+go directly into private staging on the output filesystem. This saves a second
+local copy. Assembly still transfers every worker table, including geometry.
 
 ## Use an existing Spark cluster
 
@@ -69,6 +110,9 @@ spark-submit examples/spark_parts.py build/plan --bucket "$OV_BUCKET" \
   --prefix routing/example --out build/spark-candidate
 ```
 
+To prepare directly from the driver's config, replace `build/plan` with
+`--config data/lu.toml`. Add `--no-way-map` to skip the sorted export.
+
 For a local trial, the following command starts two Spark tasks at a time and uses
 the same bucket. Use the same Python version for `prepare`. This example was checked
 with Python 3.11, Java 17 and PySpark 3.5.10 using an S3 emulator. It requires a
@@ -79,6 +123,11 @@ uv run --with boto3 --with 'pyspark==3.5.10' spark-submit --master 'local[2]' \
   examples/spark_parts.py build/plan --bucket "$OV_BUCKET" \
   --prefix routing/example --out build/spark-local
 ```
+
+On London 2026-12-16.0, three conversion tasks on two local Spark slots produced
+the same coverage, schemas and rows as shared-file assembly across all 19 Parquet
+files with the sorted export off. This exercise used an S3 emulator. It excludes
+network performance and provider-specific behavior.
 
 The example collects all references in memory. Spark can retry individual tasks within
 a job. Restarting the example submits every part again. Use the Python API above to
