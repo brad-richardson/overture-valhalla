@@ -4,7 +4,7 @@ Valhalla's tile build looks up each junction in an admin database, a SpatiaLite 
 from OSM boundaries by `valhalla_build_admins`. It gives each road its country and state codes,
 marks where a route crosses a border, and sets the side traffic keeps to. Here it is made from
 `division_area` (the shapes) and `division` (the driving side, in `norms`) instead: this writes
-admins.tsv, and docker/build_admins.py turns that into the database inside the tile build.
+admins.parquet, and docker/build_admins.py turns that into the database inside the tile build.
 """
 
 from pathlib import Path
@@ -15,11 +15,10 @@ INTERSECTION_NAMES = ("JP", "KP", "KR", "NI")
 MARGIN = 0.1  # degrees kept around the roads, so that every junction falls inside
 # Valhalla takes weights on roads in these countries to be in short tons, and converts them.
 SHORT_TONS = ("US", "MM", "LR")
-COLUMNS = "key parent admin_level iso_code name name_en drive_on_right allow_intersection_names wkt"
 
 
 def export(con, out: Path, areas: list[int], norms: list[int], drive_on_right: bool) -> int:
-    """Write out/admins.tsv from the src_<rank> tables of the division sources. Returns its rows.
+    """Write out/admins.parquet from the src_<rank> tables of the division sources. Returns its rows.
 
     Shapes are cut to the area around the segments. Where a division has both a land shape and
     one that takes in its waters, the second is used, as OSM's boundaries do.
@@ -27,7 +26,7 @@ def export(con, out: Path, areas: list[int], norms: list[int], drive_on_right: b
     Also makes the table short_tons: the segments with a weight limit that begin in a country
     where Valhalla reads weights as short tons.
     """
-    path = out / "admins.tsv"
+    path = out / "admins.parquet"
     path.unlink(missing_ok=True)
     con.execute("CREATE OR REPLACE TABLE short_tons (id VARCHAR)")
     if not areas:
@@ -62,20 +61,23 @@ def export(con, out: Path, areas: list[int], norms: list[int], drive_on_right: b
         FROM cut WHERE NOT ST_IsEmpty(shape)"""
     )
     rows = con.execute(
-        f"""SELECT a.key,
+        f"""COPY (SELECT a.key,
                    CASE WHEN a.admin_level = 4 THEN (
                      SELECT c.key FROM admins c WHERE c.admin_level = 2 AND c.country = a.country
-                     ORDER BY c.subtype = 'country' DESC, c.key LIMIT 1) END,
-                   a.admin_level, a.iso_code, a.name, a.name_en,
+                     ORDER BY c.subtype = 'country' DESC, c.key LIMIT 1) END AS parent,
+                   a.admin_level, coalesce(a.iso_code, '') AS iso_code,
+                   regexp_replace(trim(coalesce(a.name, '')), '[[:space:]]+', ' ', 'g') AS name,
+                   regexp_replace(trim(coalesce(a.name_en, '')), '[[:space:]]+', ' ', 'g') AS name_en,
                    CASE coalesce(a.driving_side, (
                      SELECT c.driving_side FROM admins c
                      WHERE c.admin_level = 2 AND c.country = a.country AND c.driving_side IS NOT NULL
                      ORDER BY c.subtype = 'country' DESC, c.key LIMIT 1))
-                     WHEN 'right' THEN 1 WHEN 'left' THEN 0 ELSE {default} END,
-                   (a.country IN ({", ".join(f"'{c}'" for c in INTERSECTION_NAMES)}))::INT,
-                   ST_AsText(ST_Multi(a.shape))
-            FROM admins a ORDER BY a.admin_level, a.key"""
-    ).fetchall()
+                     WHEN 'right' THEN 1 WHEN 'left' THEN 0 ELSE {default} END AS drive_on_right,
+                   (a.country IN ({", ".join(f"'{c}'" for c in INTERSECTION_NAMES)}))::INT AS allow_intersection_names,
+                   ST_AsText(ST_Multi(a.shape)) AS wkt
+            FROM admins a ORDER BY a.admin_level, a.key) TO ? (FORMAT parquet, COMPRESSION zstd)""",
+        [str(path)],
+    ).fetchone()[0]
     con.execute(
         f"""INSERT INTO short_tons
             SELECT DISTINCT s.id FROM (
@@ -86,17 +88,7 @@ def export(con, out: Path, areas: list[int], norms: list[int], drive_on_right: b
                  AND ST_Intersects(a.shape, s.start)"""
     )
     con.execute("DROP TABLE admins")
-    with path.open("w") as f:
-        f.write(COLUMNS.replace(" ", "\t") + "\n")
-        for row in rows:
-            f.write("\t".join(_clean(v) for v in row) + "\n")
-    return len(rows)
-
-
-def _clean(value) -> str:
-    if value is None:
-        return ""
-    return " ".join(str(value).split()) if isinstance(value, str) else str(value)
+    return rows
 
 
 LEVELS_SQL = "CASE subtype " + " ".join(f"WHEN '{k}' THEN {v}" for k, v in LEVELS.items()) + " END"

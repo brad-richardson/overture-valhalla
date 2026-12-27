@@ -35,20 +35,18 @@ changed the result. A successful workaround should leave the underlying finding 
 
 ### 2. Use compressed Parquet between stages
 
-Prepared segments, the sorted way map and the skip report now use Zstd Parquet. The map and
-skip report no longer pass through delimited text. The native writer still reads ordered TSVs.
+Prepared segments, the sorted way map, the skip report and all conversion tables use Zstd
+Parquet. The writer adapter, comparison, explorer and trip generator use explicit way IDs and
+shape indexes. The [tile image](runbook.md#choose-a-tile-writer) handles temporary text
+conversion for its pinned Valhalla version.
 
-- Give each way node an explicit way ID and shape index. Write typed, Zstd-compressed Parquet
-  for the conversion tables. Keep original IDs as strings and preserve the build ID in
-  `way_map.parquet` and `skipped.parquet`.
-- Use the same table definitions for the writer adapter, comparison, explorer and trip generator.
-  Keep any temporary text conversion local to the adapter for the pinned Valhalla version.
+- Track the memory and temporary disk cost of the adapter. Evaluate streaming the native input.
 - Measure how many row groups a route reads on local and remote storage. Measure bulk
   comparisons separately. Keep the private intermediate format free to change.
 
 Reordering files or rows should leave the same ways, shapes, access rules, turns, signs and
-segment lookups. Check the existing route examples on every supported Valhalla version before
-retiring the old path. Compare time, memory and peak disk use as well as final size.
+segment lookups. Check the existing route examples on every supported Valhalla version after
+changing the adapter. Compare time, memory and peak disk use as well as final size.
 
 ### 3. Resume builds and move work between machines
 

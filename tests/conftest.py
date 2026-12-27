@@ -1,5 +1,3 @@
-import csv
-
 import duckdb
 import pytest
 
@@ -85,11 +83,6 @@ def project(tmp_path):
         return path, tmp_path / "out"
 
     return make
-
-
-def tsv(path):
-    with open(path, newline="", encoding="utf-8") as f:
-        return list(csv.DictReader(f, delimiter="\t", quoting=csv.QUOTE_NONE))
 
 
 def parquet(path):

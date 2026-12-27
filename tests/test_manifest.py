@@ -139,3 +139,48 @@ def test_lookup_ignores_partition_names_when_a_map_is_moved(project, tmp_path):
 
     (segment,) = lookup.segments(call, moved, TRIP)
     assert (segment["id"], segment["source"]) == ("actual", "roads")
+
+
+def test_native_adapter_orders_shapes_by_explicit_keys(project, tmp_path):
+    from overture_valhalla import manifest, records
+
+    config, out = project(
+        roads=[
+            road("a", LINE, ENDS),
+            road("b", [(0.001, 0), (0.002, 0), (0.003, 0)], [("b", 0.0), ("c", 1.0)]),
+        ]
+    )
+    build(config, out)
+    assert not list(out.glob("*.tsv"))
+    plan = json.loads((out / "manifest.json").read_text())
+    assert plan["format"] == 2
+    for key in ("ways", "waynodes"):
+        path = out / f"{key}.0000.parquet"
+        temp = tmp_path / key
+        duckdb.execute(
+            "COPY (FROM read_parquet(?) ORDER BY ALL DESC) TO ? (FORMAT parquet)",
+            [str(path), str(temp)],
+        )
+        temp.replace(path)
+        plan["files"][path.name] = manifest.digest(path)
+    (out / "manifest.json").write_text(json.dumps(plan))
+    settings = tmp_path / "valhalla.json"
+    settings.write_text('{"mjolnir":{"timezone":"","concurrency":4}}')
+    target = tmp_path / "native"
+    script = Path(__file__).parents[1] / "docker/build_manifest.py"
+    subprocess.run(
+        [sys.executable, script, out, settings, tmp_path / "tiles.json", target],
+        env={**os.environ, "VALHALLA_VERSION": "3.9.3"},
+        check=True,
+    )
+    rows = (target / "waynodes.0000.tsv").read_text().splitlines()
+    assert [line.split("\t")[:2] for line in rows[1:]] == [
+        ["1", "0"],
+        ["1", "1"],
+        ["2", "0"],
+        ["2", "1"],
+        ["2", "2"],
+    ]
+    (out / "waynodes.0000.parquet").unlink()
+    with pytest.raises(OSError, match="incomplete waynodes"):
+        records.files(out, "waynodes")

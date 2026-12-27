@@ -98,22 +98,6 @@ LINK = 8  # where `link` is in the columns of a way
 CUT_AT = ("access_restrictions", "speed_limits", "road_flags", "road_surface", "subclass_rules",
           "level_rules", "routes")  # fmt: skip
 
-# docker/writer.cc checks these headers, so the two sides cannot drift apart.
-TABLES = {
-    "ways": "way_id name name_left name_right official_name alt_name ref road_class use link "
-    "modes_forward modes_backward destination destination_truck truck_route speed speed_forward "
-    "speed_backward speed_limit truck_forward truck_backward surface tunnel bridge indoor layer "
-    "cycle_lane ferry roundabout drive_on_right",
-    "waynodes": "shape_index node_id lon lat intersection",
-    "points": "node_id control forward backward minor type access tagged_access private exit_number "
-    "exit_name",
-    "access": "way_id type value modes direction except_destination during",
-    "speeds": "way_id kmh during",
-    "restrictions": "from_way via_node vias to_way modes during",
-    "signs": "way_id number ref ref_to street forward backward",
-}
-
-
 CLOSED = Access(0, 0, False, frozenset())
 
 
@@ -153,36 +137,6 @@ class Batch(NamedTuple):
     transitions: list[tuple[str, str, dict]]
     destinations: list[tuple[str, str, dict]]
     branches: list[Branch]
-
-
-class Files:
-    """Per-part Parquet reports and the native adapter’s TSV inputs."""
-
-    def __init__(self, out: Path, part: int, *tables: str):
-        self.files = {}
-        self.records = records.Records(out, part, set(tables) & records.SCHEMAS.keys())
-        for table in tables:
-            if table in records.SCHEMAS:
-                continue
-            f = open(out / f"{table}.{part:04}.tsv", "w", encoding="utf-8", newline="\n")
-            f.write(TABLES[table].replace(" ", "\t") + "\n")
-            self.files[table] = f
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, error, *_):
-        try:
-            for f in self.files.values():
-                f.close()
-        finally:
-            self.records.close(error is None)
-
-    def emit(self, table: str, *values) -> None:
-        if table in self.records.buffers:
-            self.records.add(table, values)
-            return
-        self.files[table].write("\t".join(map(str, values)) + "\n")
 
 
 def parse_linestring(wkb: bytes) -> list[tuple[float, float]]:
@@ -308,9 +262,7 @@ def flatten(rows: Iterable[dict], out: Path, part: int, first_way: int, first_no
     """Write one batch. Way ids count up from first_way and new node ids from first_node."""
     way, node, restricted = first_way - 1, first_node - 1, 0
     batch = Batch({}, {}, [], [], [])
-    with Files(
-        out, part, "ways", "waynodes", "points", "access", "speeds", "way_map", "skipped"
-    ) as files:
+    with records.Records(out, part, records.LOCAL + records.REPORTS) as files:
         emit = files.emit
         for seg in rows:
             reasons: set[str] = set()
@@ -367,14 +319,14 @@ def flatten(rows: Iterable[dict], out: Path, part: int, first_way: int, first_no
                 emit("ways", way, *columns, int(options.drive_on_right))
                 emit("way_map", way, seg["id"], seg["source"], start.frac, end.frac)
                 for k, v in enumerate(vertices):
-                    emit("waynodes", k, v.node, f"{v.lon:.7f}", f"{v.lat:.7f}",
+                    emit("waynodes", way, k, v.node, round(v.lon, 7), round(v.lat, 7),
                          int(v is start or v is end or v.stop))  # fmt: skip
-                for direction, r in restrictions:
+                for index, (direction, r) in enumerate(restrictions):
                     emit("access", way, r.kind, r.value, r.modes, direction,
-                         r.except_destination, _text(r.during))  # fmt: skip
+                         r.except_destination, _text(r.during), index)  # fmt: skip
                     restricted += 1
-                for kmh, during in timed_speeds:
-                    emit("speeds", way, kmh, _text(during))
+                for index, (kmh, during) in enumerate(timed_speeds):
+                    emit("speeds", way, kmh, _text(during), index)
                 for v, step in ((start, 1), (end, -1)):
                     if not (point := split.get(v)):
                         continue
@@ -653,7 +605,7 @@ def connect(batches: list[Batch], node_of, out: Path) -> dict[str, int]:
     counts = {"turn restrictions": 0, "signs": 0}
     signs: dict[int, dict[str, dict[str, None]]] = {}
     part = len(batches)  # a part number of its own
-    with Files(out, part, "restrictions", "signs", "skipped") as files:
+    with records.Records(out, part, (*records.GLOBAL, "skipped")) as files:
         for seg_id, source, rule in (x for b in batches for x in b.transitions):
             found = _restrictions(pieces, seg_id, rule)
             if isinstance(found, str):
@@ -670,7 +622,7 @@ def connect(batches: list[Batch], node_of, out: Path) -> dict[str, int]:
         for way, number in _exit_numbers(x for b in batches for x in b.branches):
             signs.setdefault(way, {})["number"] = {number: None}
         for way, sign in sorted(signs.items()):
-            columns = TABLES["signs"].split()[1:]
+            columns = ("number", "ref", "ref_to", "street", "forward", "backward")
             files.emit("signs", way, *(";".join(sign.get(c, ())) for c in columns))
             counts["signs"] += 1
     return counts

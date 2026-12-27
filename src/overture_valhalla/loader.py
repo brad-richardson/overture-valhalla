@@ -584,8 +584,13 @@ def build(
 def _publish(staged: Path, out: Path):
     """Only replace a previous transform once conversion succeeds. Install its manifest last."""
     (out / "manifest.json").unlink(missing_ok=True)
-    for old in out.glob("*.tsv"):
-        old.unlink()
+    for table in records.LOCAL + records.GLOBAL:
+        for suffix in ("tsv", "parquet"):
+            for old in out.glob(f"{table}.*.{suffix}"):
+                if old.name.count(".") == 2 and old.name.split(".")[1].isdigit():
+                    old.unlink()
+    for name in ("admins.tsv", "admins.parquet"):
+        (out / name).unlink(missing_ok=True)
     for path in staged.iterdir():
         if path.name != "manifest.json":
             path.replace(out / path.name)
@@ -687,7 +692,7 @@ def _build(
     origin = manifest.provenance(config_path, sources, options)
     if save is not None:
         checkpoint.save(
-            save, con, work / "segments.parquet", out / "admins.tsv", parts, stats, origin
+            save, con, work / "segments.parquet", out / "admins.parquet", parts, stats, origin
         )
         lap("save checkpoint")
     return _finish(con, work, out, parts, stats, origin, lap)
@@ -706,8 +711,8 @@ def resume(folder: Path, out: Path, *, scratch: Path | None = None) -> dict:
         raise SchemaError("choose scratch space outside the checkpoint and new output")
     with _staging(out, scratch, fresh=True) as (con, _, staged):
         staged.mkdir()
-        if "admins.tsv" in plan["files"]:
-            shutil.copyfile(folder / "admins.tsv", staged / "admins.tsv")
+        if "admins.parquet" in plan["files"]:
+            shutil.copyfile(folder / "admins.parquet", staged / "admins.parquet")
         con.execute(
             "CREATE TABLE rail AS FROM read_parquet(?, hive_partitioning=false)",
             [literal(folder / "rail.parquet")],

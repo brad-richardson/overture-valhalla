@@ -17,6 +17,7 @@ import duckdb
 from release import HERE, built, regions
 
 from overture_valhalla.compare import BIT, Trip, travel
+from overture_valhalla.records import files
 from overture_valhalla.runtime import build_image, serve
 from overture_valhalla.sql import literal
 
@@ -36,19 +37,18 @@ def km(a, b):
 
 def candidates(out: Path, mode: str, country: str | None) -> list[tuple[float, float]]:
     """The middle of every way this mode can use in both directions or one, in one country if given."""
+    ways = files(out, "ways")
+    if not ways:
+        return []
     places = duckdb.execute(
-        f"""WITH w AS (SELECT * FROM read_csv(?, delim='\t', quote='', escape='',
-                       all_varchar=true, header=true, hive_partitioning=false)),
-            n AS (SELECT *, sum((shape_index = '0')::INT) OVER (ORDER BY line) AS i FROM (
-                    SELECT *, row_number() OVER () AS line FROM read_csv(?,
-                    delim='\t', quote='', escape='', all_varchar=true, header=true, hive_partitioning=false)))
-            SELECT round(avg(lon::DOUBLE), 6), round(avg(lat::DOUBLE), 6) FROM n
-            JOIN (SELECT *, row_number() OVER () AS i FROM w) USING (i)
-            WHERE (modes_forward::INT | modes_backward::INT) & {BIT[mode]} > 0 AND ferry = '0'
-              AND road_class::INT > 0 GROUP BY i ORDER BY i""",
-        [f"{literal(out)}/ways.*.tsv", f"{literal(out)}/waynodes.*.tsv"],
+        """SELECT round(avg(lon ORDER BY shape_index), 6), round(avg(lat ORDER BY shape_index), 6)
+            FROM read_parquet(?, hive_partitioning=false) ways
+            JOIN read_parquet(?, hive_partitioning=false) waynodes USING (way_id)
+            WHERE (modes_forward | modes_backward) & ? > 0 AND ferry = 0 AND road_class > 0
+            GROUP BY way_id ORDER BY way_id""",
+        [ways, files(out, "waynodes"), BIT[mode]],
     ).fetchall()
-    if not country:
+    if not country or not places:
         return places
     con = duckdb.connect()
     con.execute("INSTALL spatial; LOAD spatial")
@@ -72,6 +72,8 @@ def main(release: str, cities: list[str]) -> None:
         trips: list[Trip] = []
         for mode, (n, low, high) in wanted.items():
             places = candidates(out, mode, regions()[city].get("country"))
+            if n and not places:
+                raise SystemExit(f"No eligible roads for {mode} in {city}.")
             picked = 0
             while picked < n * 1.5:  # some will not be possible
                 a, b = rng.choice(places), rng.choice(places)

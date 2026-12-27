@@ -72,6 +72,12 @@ The other lost turn restrictions that named Overture's connector ids.
 
 ## Keeping tiles and segment IDs together
 
+The private transform format (manifest version 2) stores all tables as Zstd Parquet.
+Rebuild old transforms and their writer image together. Existing matched routing tiles and
+lookup maps still work for routes. Use `way_id` to join `ways.*.parquet` to
+`waynodes.*.parquet` and order by `shape_index` within a way. Access and speed rules
+have a `rule_index` within each way. The physical row order carries no shape information.
+
 The converter writes `way_map.parquet` and `skipped.parquet` directly from typed rows.
 Both use Zstd compression. The map is sorted by way ID with a target of 16,384 rows per
 group so lookups can skip ranges of unrelated IDs. Original segment IDs remain strings.

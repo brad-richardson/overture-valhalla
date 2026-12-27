@@ -18,6 +18,7 @@ from typing import NamedTuple
 
 import duckdb
 
+from . import records
 from .loader import SchemaError, cores
 from .lookup import Call, NoRoute, ValhallaError, map_id, ways
 from .rules import BIKE, BUS, CAR, FOOT, TRUCK
@@ -208,47 +209,28 @@ class Segment(NamedTuple):
     joins: int  # places where it meets another segment this mode can use
 
 
-# The columns used here of the files `build` writes.
-TABLES = {
-    "ways": ("way_id", "modes_forward", "modes_backward"),
-    "waynodes": ("shape_index", "node_id", "lon", "lat"),
-    "points": ("node_id", "access"),
-    "access": ("way_id", "type", "value", "modes", "direction", "during", "except_destination"),
-    "restrictions": ("from_way", "via_node", "vias", "to_way", "modes"),
-}
-
-
 class Build:
     """The files `build` wrote, ready to ask about segments."""
 
     def __init__(self, built: Path):
         self.built = built
         self.con = duckdb.connect()
-        for table, columns in TABLES.items():
-            # A build without, say, turn restrictions has no file for them.
-            files = ", ".join(quote(literal(f)) for f in sorted(built.glob(f"{table}.*.tsv")))
-            self.con.execute(
-                f"""CREATE VIEW {table} AS SELECT * FROM read_csv([{files}], delim='\t', header=true,
-                    quote='', escape='', all_varchar=true, hive_partitioning=false)"""
-                if files
-                else f"CREATE TABLE {table} ({', '.join(f'{c} VARCHAR' for c in columns)})"
-            )
+        for table in ("ways", "waynodes", "points", "access", "restrictions"):
+            paths = records.files(built, table)
+            if paths:
+                self.con.read_parquet(paths, hive_partitioning=False).create_view(table)
+            else:  # An empty road selection has no segment parts.
+                self.con.execute(f"CREATE TABLE {table} ({records.SCHEMAS[table]})")
         self.con.execute(
-            f"""CREATE VIEW way_map AS SELECT way_id::VARCHAR AS way_id, segment_id,
-                to_frac - from_frac AS part FROM read_parquet({quote(literal(built / "way_map.parquet"))}, hive_partitioning=false)"""
+            f"""CREATE VIEW way_map AS SELECT way_id, segment_id, to_frac - from_frac AS part
+                FROM read_parquet({quote(literal(built / "way_map.parquet"))}, hive_partitioning=false)"""
         )
-        # Way nodes have no way id. They come in the order of the ways, each starting at index 0.
         self.con.execute(
             """CREATE TABLE nodes AS
-               SELECT segment_id, node_id, modes, here,
-                      lag(here) OVER (PARTITION BY i ORDER BY line) AS before
-               FROM (
-                 SELECT line, node_id, lon || ' ' || lat AS here,
-                        sum((shape_index = '0')::INT) OVER (ORDER BY line) AS i
-                 FROM (SELECT *, row_number() OVER () AS line FROM waynodes))
-               JOIN (SELECT way_id, modes_forward::INT | modes_backward::INT AS modes,
-                            row_number() OVER () AS i FROM ways) USING (i)
-               JOIN way_map USING (way_id)"""
+               SELECT segment_id, node_id, modes_forward | modes_backward AS modes, here,
+                      lag(here) OVER (PARTITION BY way_id ORDER BY shape_index) AS before
+               FROM (SELECT way_id, shape_index, node_id, lon || ' ' || lat AS here FROM waynodes)
+               JOIN ways USING (way_id) JOIN way_map USING (way_id)"""
         )
 
     def segments(self, ids: set[str], mode: str) -> dict[str, Segment]:
@@ -263,13 +245,13 @@ class Build:
                 limits AS (
                   SELECT segment_id, list_sort(list(DISTINCT
                     concat_ws(':',type,value,direction,except_destination,during))) l
-                  FROM access JOIN mine USING (way_id) WHERE modes::INT & {bit} > 0 GROUP BY 1),
+                  FROM access JOIN mine USING (way_id) WHERE modes & {bit} > 0 GROUP BY 1),
                 turns AS (
                   SELECT segment_id, count(DISTINCT (via_node, vias, to_way)) t
-                  FROM restrictions r JOIN mine m ON m.way_id = r.from_way WHERE modes::INT & {bit} > 0 GROUP BY 1),
+                  FROM restrictions r JOIN mine m ON m.way_id = r.from_way WHERE modes & {bit} > 0 GROUP BY 1),
                 stops AS (
-                  SELECT segment_id, count(DISTINCT node_id) FILTER (access::INT & {bit} = 0) b,
-                         count(DISTINCT node_id) FILTER (access::INT & {bit} > 0) c
+                  SELECT segment_id, count(DISTINCT node_id) FILTER (access & {bit} = 0) b,
+                         count(DISTINCT node_id) FILTER (access & {bit} > 0) c
                   FROM nodes JOIN points USING (node_id)
                   WHERE segment_id IN (SELECT segment_id FROM mine) GROUP BY 1),
                 meets AS (
@@ -278,11 +260,11 @@ class Build:
                     FROM nodes o WHERE o.node_id = n.node_id AND o.segment_id <> n.segment_id
                     AND o.modes & {bit} > 0) GROUP BY 1)
                 SELECT segment_id,
-                       sum(part * (modes_forward::INT & {bit} > 0)::INT) / sum(part),
-                       sum(part * (modes_backward::INT & {bit} > 0)::INT) / sum(part),
-                       sum(part * {"destination_truck" if mode == "truck" else "destination"}::INT) / sum(part),
-                       sum(part * speed::DOUBLE) / sum(part),
-                       arg_max(road_class::INT, part), arg_max("use"::INT, part),
+                       sum(part * (modes_forward & {bit} > 0)::INT) / sum(part),
+                       sum(part * (modes_backward & {bit} > 0)::INT) / sum(part),
+                       sum(part * {"destination_truck" if mode == "truck" else "destination"}) / sum(part),
+                       sum(part * speed) / sum(part),
+                       arg_max(road_class, part ORDER BY way_id), arg_max("use", part ORDER BY way_id),
                        any_value(l), any_value(b), any_value(c), any_value(t),
                        any_value(j)
                 FROM mine JOIN ways USING (way_id) LEFT JOIN limits USING (segment_id)
@@ -299,7 +281,7 @@ class Build:
         """Why segments that were in the data did not become roads."""
         return dict(
             self.con.execute(
-                f"""SELECT segment_id, string_agg(DISTINCT reason, '; ')
+                f"""SELECT segment_id, string_agg(DISTINCT reason, '; ' ORDER BY reason)
                     FROM read_parquet({quote(literal(self.built / "skipped.parquet"))}, hive_partitioning=false)
                     WHERE segment_id IN (SELECT unnest(?::VARCHAR[]))
                     AND segment_id NOT IN (SELECT segment_id FROM way_map) GROUP BY 1""",
