@@ -1,4 +1,4 @@
-//! Names and route numbers in the same order as the Python converter.
+//! Names and route references in Valhalla guidance order.
 use crate::Cell;
 use regex::Regex;
 use std::sync::{LazyLock, OnceLock};

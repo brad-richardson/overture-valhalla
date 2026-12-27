@@ -98,7 +98,7 @@ fn convert(
 fn main() -> Result<()> {
     let args: Vec<_> = env::args_os().skip(1).collect();
     let [source, target] = args.as_slice() else {
-        return Err("private converter; use overture-valhalla convert-part --worker rust".into());
+        return Err("private converter; use overture-valhalla convert-part".into());
     };
     let request: Value = serde_json::from_reader(io::stdin().lock())?;
     if request["protocol"] != 2 || request["format"] != 3 || request["routing_rules"] != 1 {
