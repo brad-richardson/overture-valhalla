@@ -22,8 +22,13 @@ the details, and [schema coverage](docs/coverage.md) lists every field.
 
 ## Try it
 
-You need git, Docker with Compose, and [uv](https://docs.astral.sh/uv/) (it brings its own Python).
-We test on x86. Valhalla also publishes ARM images, which we haven't tried.
+For the [prebuilt wheel](docs/worker-wheels.md), you need [uv](https://docs.astral.sh/uv/)
+and Docker. The wheel includes the CLI and Rust converter. You can try the demo
+without a checkout or compiler.
+
+For the examples below, use git, Docker with Compose and uv. Install a current
+stable Rust toolchain and C compiler for the first source build, or
+[use the wheel in a checkout](docs/worker-wheels.md#follow-the-repository-examples-with-a-wheel).
 For Linux x86-64, see [how to use a prebuilt tile writer](docs/runbook.md#choose-a-tile-writer)
 to skip local compilation when an image is available.
 
@@ -169,7 +174,7 @@ uv run python checks/osm.py luxembourg                   # about 1 minute; repor
 - **Turns at stop signs and signals:** Valhalla mostly counts signs that the driver doesn't meet. `SIGNS=1` corrects
   that and is off by default. We haven't shown that it gives better routes on real roads.
   [Details](docs/findings.md#turns-at-stop-signs-and-signals)
-- **Not tried:** ARM machines and a build of the whole world.
+- **Not tried:** Native tile construction on ARM and a build of the whole world.
 
 [What doesn't work yet](docs/what-works.md#what-doesnt-work-yet) has the full table, with what helps.
 
@@ -179,12 +184,13 @@ Valhalla builds tiles in stages. The first few parse OSM into intermediate files
 look at OSM again. We write those intermediate files and let Valhalla do everything after.
 
 1. **Validate** (`loader.py`, `schema.py`). Schema errors stop the build before anything is written.
-2. **Flatten** (`graph.py`). Cut each segment at its connectors and wherever a rule starts or ends,
+2. **Convert** ([Rust worker](worker/src/convert.rs)). Cut each segment at its connectors and wherever a rule starts or ends,
    then [join compatible pieces](docs/routing-evidence.md#way-boundaries) within each segment
    while keeping junctions. Workers process up to 100,000 segments at a time.
-3. **Write** (`docker/writer.cc`). Store the ways using Valhalla's own structs, then run
+3. **Resolve** ([Python](src/overture_valhalla/graph.py)). Connect turns and signs across parts.
+4. **Write** (`docker/writer.cc`). Store the ways using Valhalla's own structs, then run
    `valhalla_build_tiles` from the `constructedges` stage.
-4. **Look up** (`lookup.py`). Turn a route's way ids back into segment ids with the build folder or its sorted `way_map.parquet` export.
+5. **Look up** (`lookup.py`). Turn a route's way ids back into segment ids with the build folder or its sorted `way_map.parquet` export.
 
 The transform lists skipped segments and rules in `build/skipped.parquet`. The native writer
 reports time expressions it cannot parse in its log and tile manifest. See [routing evidence](docs/routing-evidence.md).
@@ -193,7 +199,7 @@ reports time expressions it cannot parse in its log and tile manifest. See [rout
 
 - [Input](docs/input.md): the config, your own data, and all settings
 - [Repeatable builds](docs/runbook.md) covers offline inputs, resource limits, testing a candidate and rollback.
-- [Try the Rust converter](docs/worker-wheels.md) with a prebuilt wheel and `--worker rust`.
+- [Installation and upgrades](docs/worker-wheels.md) for the CLI and Python API.
 - [Retry conversion parts](docs/runbook.md#retry-individual-parts) locally or [move work between machines](docs/objects.md) with an existing object store.
 - [Large areas](docs/large-areas.md): time, memory and disk
 - [Findings](docs/findings.md): what we learned about the data and Valhalla

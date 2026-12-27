@@ -205,7 +205,7 @@ uses the same Unicode version as Python 3.14.
 
 The [experimental Linux wheel](https://github.com/brad-richardson/overture-valhalla/tree/23fa6821bd62b0a58701d75c64fc1b44da4d3955/experiments/worker)
 made conversion faster on every extract. These measurements describe that trial.
-For the current opt-in converter, see [installing the Rust worker](worker-wheels.md).
+For current installation instructions, see [the packaged converter](worker-wheels.md).
 
 The CLI and Python entry point run the same binary. Each invocation reads one
 [format 3 part](worker.md), writes nine Zstd Parquet files and seals a receipt.
@@ -249,7 +249,7 @@ earlier sorted-map run, including the first differing edges.
 
 The [integrated worker](worker.md) addresses three issues from that trial.
 
-- Both converters now share the same Python code for verification, staging,
+- The Python coordinator handles verification, staging,
   simultaneous attempts and reuse of completed parts.
 - The Linux workflow builds against glibc 2.17 and checks the resulting wheel
   for compatibility. The original local binary depended on glibc 2.34.
