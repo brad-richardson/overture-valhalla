@@ -16,9 +16,9 @@ resolution of turns and signs, and native tile construction each still run on a 
 
 | Milestone | Available today | Next check |
 |---|---|---|
-| 1. Reproducibility | Input selection and routing diagnostics | Detect changed files in a cached download |
-| 2. Parquet | All converter tables and reports | Measure the native adapter's temporary files and memory |
-| 3. Recovery | Local retries and an optional object store | Limit memory when resolving rules across parts |
+| 1. Reproducibility | Verified downloads and routing diagnostics | Complete for the current scope |
+| 2. Parquet | Typed tables and streamed native input | Measure remote lookups and bulk comparisons |
+| 3. Recovery | Local retries and disk-backed resolution | Measure transfers on a live object store |
 | 4. Scale | Regional benchmarks and a PySpark example | Compare a larger job on one host and an existing cluster |
 
 Checked items have shipped. Open items include experiments whose outcomes will guide later work.
@@ -27,13 +27,11 @@ Checked items have shipped. Open items include experiments whose outcomes will g
 
 - [x] Check the requested release and area before [reusing a download](input.md#reusing-a-download).
 - [x] Choose [tied infrastructure points](input.md#tied-infrastructure-points) deterministically
-  and report the number of affected locations.
+  and distinguish conflicting access tags from identical duplicates. Check changes in
+  file boundaries, worker count and row order.
 - [x] Separate [Overture observations, converter decisions and Valhalla behavior](routing-evidence.md).
-  Record rejected time rules by way and [show how to find the source segment](routing-evidence.md#find-the-original-segment-for-a-rejected-time).
-- [ ] Verify the contents of cached layers against their original snapshot.
-- [ ] Count conflicting access tags separately from identical duplicates. Test changes in file
-  boundaries and worker count alongside row order.
-- [ ] Include original segment IDs automatically in the report of rejected time rules.
+- [x] Verify each cached layer against the checksum recorded at download.
+- [x] Include original source and segment IDs in the [report of rejected time rules](routing-evidence.md#find-the-original-segment-for-a-rejected-time).
 
 ### 2. Use compressed Parquet between stages
 
@@ -41,7 +39,8 @@ Checked items have shipped. Open items include experiments whose outcomes will g
 - [x] Use explicit way IDs and shape indexes. Keep temporary text conversion inside the
   [tile image](runbook.md#choose-a-tile-writer) and test each supported Valhalla version.
 - [x] Compare local lookup row groups for [sorted and shuffled maps in London](https://github.com/brad-richardson/overture-valhalla/pull/52).
-- [ ] Measure the adapter's peak memory and temporary disk use. Evaluate streaming native input.
+- [x] [Measure temporary disk and memory use](large-areas.md#streaming-native-input)
+  and pipe the sorted rows directly into the native writer.
 - [ ] Measure remote row group reads and benchmark bulk comparisons separately from single trips.
 
 The intermediate format remains private. Changes must preserve ways, shapes, access rules,
@@ -55,7 +54,8 @@ turns, signs and segment lookups even when workers finish in a different order.
   The local path needs no cloud account.
 - [x] [Reduce memory and repeated reads](large-areas.md#preparation-and-assembly) by writing
   worker inputs directly and assembling the way map in ID order without a global sort.
-- [ ] Bound the memory needed for cross-part turn restrictions, branches and signs.
+- [x] [Resolve cross-part turns, branches and signs](large-areas.md#resolving-turns-and-signs)
+  in small groups with disk space for larger joins and sorts.
 - [ ] Measure transfer cost, duplicate uploads and cleanup on a live object store.
 
 ### 4. Measure where more parallelism helps
