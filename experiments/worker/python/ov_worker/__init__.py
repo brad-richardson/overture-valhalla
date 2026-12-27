@@ -1,15 +1,12 @@
-"""Use an installed experimental binary without a Rust toolchain."""
+"""Use the installed experimental binary without a Rust toolchain."""
 
-import shutil
 import subprocess
+import sysconfig
 from pathlib import Path
 
 
 def executable() -> Path:
-    worker = shutil.which("ov-worker")
-    if not worker:
-        raise FileNotFoundError("Install the ov-worker wheel into the active environment first")
-    return Path(worker)
+    return Path(sysconfig.get_path("scripts")) / "ov-worker"
 
 
 def convert_part(plan: Path, part: int, cache: Path) -> None:

@@ -1,0 +1,13 @@
+[build-system]
+requires = ["maturin==1.17.1"]
+build-backend = "maturin"
+
+[project]
+name = "ov-worker"
+dynamic = ["version"]
+requires-python = ">=3.11"
+
+[tool.maturin]
+bindings = "bin"
+python-source = "python"
+python-packages = ["ov_worker"]

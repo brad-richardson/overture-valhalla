@@ -10,8 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import duckdb
-
-from prebuilt import convert_part, executable
+from ov_worker import convert_part, executable
 
 from overture_valhalla import checkpoint, compare, loader, runtime
 

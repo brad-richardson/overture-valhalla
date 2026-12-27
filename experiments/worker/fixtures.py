@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 
 import pytest
 from benchmark import check
-from prebuilt import convert_part
+from ov_worker import convert_part
 
 from overture_valhalla import checkpoint, loader, manifest, records
 
