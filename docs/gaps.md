@@ -5,6 +5,9 @@ it changes routes. For each gap it says where the information is lost, how much 
 build does about it, and what would fix it. Please keep it up to date: anyone building from Overture
 data runs into the same gaps.
 
+The [routing evidence index](routing-evidence.md) connects examples from both Overture and
+Valhalla to controls and follow-up checks.
+
 ## How we measured
 
 We build the same area twice: once from an Overture release with this build, and once with

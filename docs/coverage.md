@@ -80,7 +80,9 @@ in the config. They become Valhalla's admin database.
 | `during` with `sunrise` or `sunset` | The tile build prints how many. |
 | `sources`, `version`, `bbox`, `theme`, `type` | Not about routing. |
 
-Wherever one of these could change a route, the segment is listed in `skipped.parquet` with the reason.
+The transform records skipped segments and rules in `skipped.parquet`. The native writer runs
+later and reports unrecognized times in its log. See [routing evidence](routing-evidence.md)
+for examples and the distinction between the two stages.
 
 ## Used by Valhalla, missing from Overture
 
