@@ -15,10 +15,11 @@ from pathlib import Path
 import duckdb
 
 from overture_valhalla.compare import Change, alarms, compare, read_trips
-from overture_valhalla.extract import LAYERS, select
+from overture_valhalla.extract import download, select
 from overture_valhalla.loader import build
 from overture_valhalla.releases import BUCKET, NotOnline, online, pick
 from overture_valhalla.runtime import build_image
+from overture_valhalla.sql import literal, quote
 from overture_valhalla.validation import metadata, save
 
 HERE = Path(__file__).parent
@@ -33,20 +34,22 @@ def fetch(release: str, city: str) -> Path:
     """Download a city's roads, points and the countries and states around them, once."""
     folder = WORK / release / city
     bounds = regions()[city]["bbox"]
-    select(folder, release, box=bounds)
+    missing = select(folder, release, box=bounds)
+    if not missing:
+        return folder
     west, south, east, north = bounds
     inside = (
         f"bbox.xmin <= {east} AND bbox.xmax >= {west} "
         f"AND bbox.ymin <= {north} AND bbox.ymax >= {south}"
     )
-    if any(not (folder / f"{n}.parquet").exists() for n in LAYERS):
-        try:
-            pick(release)
-        except NotOnline as exc:
-            raise SystemExit(f"error: {exc}") from None
+    try:
+        pick(release)
+    except NotOnline as exc:
+        raise SystemExit(f"error: {exc}") from None
     con = duckdb.connect()
     con.execute("INSTALL spatial; LOAD spatial; INSTALL httpfs; LOAD httpfs")
     con.execute("SET s3_region = 'us-west-2'")
+    areas = quote(literal(folder / "division_areas.parquet"))
     for name, columns, files, wanted in (
         ("segments", "*", "theme=transportation/type=segment", "subtype IN ('road', 'water')"),
         ("points", "id, class, names, source_tags, geometry", "theme=base/type=infrastructure",
@@ -55,17 +58,16 @@ def fetch(release: str, city: str) -> Path:
          "subtype IN ('country', 'dependency', 'region')"),
         # Divisions are points, so find them by the areas above.
         ("divisions", "id, subtype, country, region, norms", "theme=divisions/type=division",
-         f"id IN (SELECT division_id FROM '{folder / 'division_areas.parquet'}') AND true"),
+         f"id IN (SELECT division_id FROM read_parquet({areas}, hive_partitioning=false))"),
     ):  # fmt: skip
-        path = folder / f"{name}.parquet"
-        if not path.exists():
-            part = path.with_suffix(".part")
-            con.execute(
-                f"""COPY (SELECT {columns} FROM read_parquet('{BUCKET}/{release}/{files}/*')
-                    WHERE {wanted} AND {"true" if name == "divisions" else inside})
-                    TO '{part}' (FORMAT parquet)"""
+        if name in missing:
+            download(
+                con,
+                folder,
+                name,
+                f"""SELECT {columns} FROM read_parquet('{BUCKET}/{release}/{files}/*')
+                    WHERE {wanted} AND {"true" if name == "divisions" else inside}""",
             )
-            part.rename(path)
     return folder
 
 

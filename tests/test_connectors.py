@@ -10,7 +10,7 @@ def test_connector_sample_changes_individual_references_in_any_row_order(monkeyp
     results = []
     with duckdb.connect() as con:
         for order in ("ASC", "DESC"):
-            original = tmp_path / f"{order}.parquet"
+            original = tmp_path / f"verified[{order}].parquet"
             target = tmp_path / f"{order}-cut.parquet"
             con.execute(
                 f"""
