@@ -28,6 +28,36 @@ Start with a single parallel build. If individual parts are expensive to repeat,
 [local retries](runbook.md#retry-individual-parts). [Separate workers](objects.md) can
 help when the time saved on conversion exceeds the cost of starting jobs and moving data.
 
+### Regional check before retiring Python conversion
+
+The [Massachusetts routing comparison](https://github.com/brad-richardson/overture-valhalla/actions/runs/52188448501)
+used Overture 2026-12-16.0 and Valhalla 3.9.3. Python and Rust matched on all
+100 output files by schema and rows, including duplicates, and on coverage
+for 2,041,558 ways. All 400 trips routed with the same geometry, times,
+distances and source segment sequences. The writer rejected the same time
+expression on the same road. Time zones were off.
+
+| From one 19-part checkpoint through assembly | Elapsed |
+|---|---:|
+| Python, one four-CPU host | 89.48 s |
+| Rust, same host | 17.01 s |
+| Rust, three conversion jobs and a separate assembly job | 60.93 s |
+
+Preparation took another 25.19 s. The slowest conversion job took 5.35 s
+and assembly took 2.78 s. Scheduling, runner setup and transfers outweighed
+the saved conversion time. Input bundles totaled 389.60 MB and returned
+results totaled 349.62 MB. Each job retried one completed part in 26–32 ms
+using its local cache.
+
+The two native builds and service startups took 54–72 s on separate hosts,
+including any stock image pulls. Peak writer container memory was 5.35–5.47 GB,
+including page cache. The sampled tile directory reached 2.84 GB for a
+678 MB graph. These are single observations on fresh runners. The
+[benchmark](../checks/benchmark_parts.py) now runs the packaged Rust converter
+on both sides and pulls the service image before timing native construction.
+
+### Earlier conversion-only measurements
+
 The [Massachusetts benchmark](https://github.com/brad-richardson/overture-valhalla/actions/runs/52040441475)
 used the 2026-12-16.0 release on GitHub-hosted runners. One checkpoint yielded 19 parts
 and 2,041,558 ways. The two runs agreed on the schemas and rows of all 100 output files,

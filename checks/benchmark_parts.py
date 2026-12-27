@@ -231,7 +231,7 @@ def assemble():
     print(f"""## {reference["area"].title()} on Overture {reference["release"]}, Valhalla {after["version"]}
 
 All {len(actual["tables"])} tables and coverage counts matched across {reference["parts"]} parts and {actual["coverage"]["counts"]["ways"]:,} ways.
-All {len(trips)} trip results matched ({sum(bool(v) for v in trips.values())} routed), including time, distance, geometry and segment IDs. The same {len(after["rejected"])} time rules were rejected.
+All {len(trips)} trip results matched ({sum(bool(v) for v in trips.values())} routed), including time, distance, geometry and segment IDs. Rejected time rules matched ({len(after["rejected"])}).
 
 | Stage | One host | Three conversion jobs |
 |---|---:|---:|

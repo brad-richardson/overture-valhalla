@@ -5,7 +5,9 @@ import math
 import sys
 from pathlib import Path
 
-from overture_valhalla.graph import _metres
+import duckdb
+
+from overture_valhalla.loader import _METRES
 from overture_valhalla.lookup import ValhallaError, _decode, http, map_id, route
 
 
@@ -39,7 +41,13 @@ def main() -> int:
         if not 0 < km <= args.max_km:
             raise ValhallaError(f"route is {km} km, expected over 0 and at most {args.max_km} km")
         line = _decode(result["trip"]["legs"][0]["shape"])
-        offsets = [_metres(*p, *q) for p, q in zip(points, [line[0], line[-1]])]
+        # Use the same WGS84 distances as connector preparation.
+        with duckdb.connect() as con:
+            con.execute(_METRES)
+            offsets = [
+                con.execute("SELECT metres(?, ?, ?, ?)", [*p, *q]).fetchone()[0]
+                for p, q in zip(points, [line[0], line[-1]])
+            ]
         if max(offsets) > args.max_snap_m:
             raise ValhallaError(f"route snaps {max(offsets):.1f} m away, limit {args.max_snap_m} m")
         print(
