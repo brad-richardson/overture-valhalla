@@ -81,3 +81,30 @@ def test_missing_or_invalid_config_names_the_file(monkeypatch, tmp_path, capsys,
     assert not captured.out
     assert str(path) in captured.err and captured.err.startswith("error: ")
     assert "Traceback" not in captured.err
+
+
+def test_extract_cache_pins_area_and_release_before_any_layer(tmp_path):
+    from overture_valhalla.extract import select
+
+    box = [0, 1, 2, 3]
+    select(tmp_path, "first", box=box)
+    (tmp_path / "segments.parquet").touch()
+    select(tmp_path, "first", box=box)
+    for release, area in [
+        ("first", {"box": [0, 1, 2, 4]}),
+        ("first", {"country": "LU"}),
+        ("next", {"box": box}),
+    ]:
+        with pytest.raises(SystemExit, match="selection.json"):
+            select(tmp_path, release, **area)
+
+
+def test_legacy_extract_with_unknown_bounds_is_left_alone(tmp_path):
+    from overture_valhalla.extract import select
+
+    old = tmp_path / "points.parquet"
+    old.write_bytes(b"old")
+    with pytest.raises(SystemExit, match="Move"):
+        select(tmp_path, "first", box=[0, 1, 2, 3])
+    assert old.read_bytes() == b"old"
+    assert not (tmp_path / "selection.json").exists()

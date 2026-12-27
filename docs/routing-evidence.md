@@ -66,16 +66,36 @@ counts by expression, then by original segment ID.
   IDs `6559cad4-5c75-378d-83cd-94fa7a5538df` and `de96ddd7-1e64-3d43-bc97-f73b14d85485`.
   One supplies `access=destination`. The other omits access. Reversing their order changed
   `tagged_access` and `private` in a controlled selection test. The access mask stayed the
-  same. The input is ambiguous and the [selection](../src/overture_valhalla/loader.py) needs
-  a deterministic tie policy. No route impact has been established.
+  same. The [tie policy](input.md#tied-infrastructure-points) now prefers the explicit tag. No route impact has been established.
 - **Missing diagnostic.** The native time rejections above happened after the transform wrote
   `skipped.parquet`. None of the 12 London segment IDs occurred there. The São Paulo ID
-  occurred only for an unrelated repeated sign. Keep writer diagnostics alongside the tile
-  build and link them to the transform so a different writer version can have its own result.
+  occurred only for an unrelated repeated sign. New writers record these omissions in the tile manifest as described below.
 - **Boundary effects.** A referenced segment outside an extract, a missing point layer,
   disabled time zones, changed dates, or a shifted route endpoint can all look like a data
   problem. Try a larger or complete input and an unchanged control. Keep a case unresolved
   when the available evidence cannot distinguish causes.
+
+## Find the original segment for a rejected time
+
+The tile manifest records `tiles.rejected_times` as an array of table, way ID and expression.
+For turns, the ID is the incoming way. An empty array means no parser call returned an
+empty result. Older manifests lack the field. For example, copy the manifest from the
+tile volume and run this query in DuckDB with the matching transform.
+
+```sql
+WITH rejected AS (
+    SELECT build_id, unnest(tiles.rejected_times) AS rule
+    FROM read_json_auto('tile-manifest.json')
+)
+SELECT m.source, m.segment_id, r.rule."table", r.rule.during
+FROM rejected r JOIN read_parquet('build/way_map.parquet') m ON m.way_id = r.rule.way_id
+WHERE r.build_id = (
+    SELECT value::VARCHAR::BIGINT FROM parquet_kv_metadata('build/way_map.parquet')
+    WHERE key = 'ov_build_id'
+);
+```
+
+Use the query when there are rejections. A mismatched build ID yields no rows.
 
 ## Adding evidence
 

@@ -31,7 +31,22 @@ def verify(folder):
     return data
 
 
+def record_rejections(rejected, manifest):
+    """Keep native losses with the exact tiles, separate from the reusable transform."""
+    data = json.loads(manifest.read_text())
+    rows = []
+    with rejected.open() as stream:
+        for line in stream:
+            table, way, during = line.rstrip("\n").split("\t")
+            rows.append({"table": table, "way_id": int(way), "during": during})
+    data["tiles"]["rejected_times"] = rows
+    manifest.write_text(json.dumps(data, indent=2) + "\n")
+
+
 if __name__ == "__main__":
+    if sys.argv[1] == "--rejected":
+        record_rejections(Path(sys.argv[2]), Path(sys.argv[3]))
+        sys.exit(0)
     folder, config, output = map(Path, sys.argv[1:])
     data = verify(folder)
     settings = json.loads(config.read_text())

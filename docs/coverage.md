@@ -81,7 +81,7 @@ in the config. They become Valhalla's admin database.
 | `sources`, `version`, `bbox`, `theme`, `type` | Not about routing. |
 
 The transform records skipped segments and rules in `skipped.parquet`. The native writer runs
-later and reports unrecognized times in its log. See [routing evidence](routing-evidence.md)
+later and reports unrecognized times in its log and tile manifest. See [routing evidence](routing-evidence.md)
 for examples and the distinction between the two stages.
 
 ## Used by Valhalla, missing from Overture
