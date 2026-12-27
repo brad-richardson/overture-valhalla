@@ -3,6 +3,12 @@ name: Benchmark conversion
 # Run on demand or when changing the benchmark itself. No scheduled builds.
 on:
   workflow_dispatch:
+    inputs:
+      area:
+        description: Public Overture area
+        type: choice
+        options: [london, massachusetts]
+        default: london
   pull_request:
     paths:
       - .github/workflows/benchmark-parts.yml
@@ -28,29 +34,36 @@ jobs:
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: "3.14"
-      - run: uv run --locked python checks/benchmark_parts.py prepare
+      - name: Prepare inputs and measure one runner
+        env:
+          AREA: ${{ inputs.area || 'massachusetts' }}
+        run: uv run --locked python checks/benchmark_parts.py prepare "$AREA"
       - uses: &upload actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: plan
           path: build/benchmark/plan
+          compression-level: 0
           retention-days: 1
           if-no-files-found: error
       - uses: *upload
         with:
           name: input-0
           path: build/benchmark/input-0
+          compression-level: 0
           retention-days: 1
           if-no-files-found: error
       - uses: *upload
         with:
           name: input-1
           path: build/benchmark/input-1
+          compression-level: 0
           retention-days: 1
           if-no-files-found: error
       - uses: *upload
         with:
           name: input-2
           path: build/benchmark/input-2
+          compression-level: 0
           retention-days: 1
           if-no-files-found: error
 
@@ -73,6 +86,7 @@ jobs:
         with:
           name: result-${{ matrix.worker }}
           path: build/benchmark/results
+          compression-level: 0
           retention-days: 1
           if-no-files-found: error
 
