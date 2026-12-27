@@ -29,17 +29,17 @@ valhalla_build_config --mjolnir-tile-dir /tiles/graph --mjolnir-tile-extract '' 
   --mjolnir-traffic-extract '' --mjolnir-admin "$admin" --mjolnir-timezone "$zones" \
   --mjolnir-data-processing-use-admin-db "$use_admin" \
   --mjolnir-concurrency "${THREADS:-$(nproc)}" > "$work/valhalla.json"
-python3 /usr/local/bin/build_manifest.py /load "$work/valhalla.json" "$work/manifest.json" "$work/inputs"
+# Stage the native files until both ends of the pipe and the diagnostics have succeeded.
+python3 /usr/local/bin/build_manifest.py /load "$work/valhalla.json" "$work/manifest.json" --stream |
+  overture-valhalla-writer "$work/graph" "$work/rejected"
+python3 /usr/local/bin/build_manifest.py --rejected "$work/rejected" "$work/manifest.json" /load/way_map.parquet
 if [ -n "$admin" ]; then
-  rm -f "$admin"
-  build_admins.py /load/admins.parquet "$admin"
+  build_admins.py /load/admins.parquet "$work/admin.sqlite"
+  mv "$work/admin.sqlite" "$admin"
 fi
 rm -rf /tiles/graph
-mkdir -p /tiles/graph
+mv "$work/graph" /tiles/graph
 mv "$work/valhalla.json" /tiles/valhalla.json
-overture-valhalla-writer "$work/inputs" /tiles/graph "$work/rejected"
-rm -r "$work/inputs"
-python3 /usr/local/bin/build_manifest.py --rejected "$work/rejected" "$work/manifest.json"
 valhalla_build_tiles -c /tiles/valhalla.json -s constructedges -e cleanup
 
 # Off unless asked for: count stop signs and signals in the turns of the drivers who meet them.

@@ -13,6 +13,7 @@ from conftest import road
 
 from overture_valhalla import cli, lookup
 from overture_valhalla.loader import build
+from overture_valhalla.sql import literal, quote
 
 LINE = [(0, 0), (0.001, 0)]
 ENDS = [("a", 0.0), ("b", 1.0)]
@@ -158,22 +159,24 @@ def test_native_adapter_orders_shapes_by_explicit_keys(project, tmp_path):
         path = out / f"{key}.0000.parquet"
         temp = tmp_path / key
         duckdb.execute(
-            "COPY (FROM read_parquet(?) ORDER BY ALL DESC) TO ? (FORMAT parquet)",
-            [str(path), str(temp)],
+            f"COPY (FROM read_parquet(?) ORDER BY ALL DESC) TO {quote(temp)} (FORMAT parquet)",
+            [literal(path)],
         )
         temp.replace(path)
         plan["files"][path.name] = manifest.digest(path)
     (out / "manifest.json").write_text(json.dumps(plan))
     settings = tmp_path / "valhalla.json"
     settings.write_text('{"mjolnir":{"timezone":"","concurrency":4}}')
-    target = tmp_path / "native"
     script = Path(__file__).parents[1] / "docker/build_manifest.py"
-    subprocess.run(
-        [sys.executable, script, out, settings, tmp_path / "tiles.json", target],
-        env={**os.environ, "VALHALLA_VERSION": "3.9.3"},
-        check=True,
-    )
-    rows = (target / "waynodes.0000.tsv").read_text().splitlines()
+    command = [sys.executable, script, out, settings, tmp_path / "tiles.json", "--stream"]
+    env = {**os.environ, "VALHALLA_VERSION": "3.9.3"}
+    result = subprocess.run(command, env=env, check=True, capture_output=True, text=True)
+    assert not list(tmp_path.rglob("*.tsv"))
+    *parts, end = result.stdout.split("\n\n")
+    assert len(parts) == 7 and end == ""
+    assert all(part.startswith("1\n") for part in parts)
+    rows = parts[3].splitlines()[1:]
+    assert rows[0] == "way_id\tshape_index\tnode_id\tlon\tlat\tintersection"
     assert [line.split("\t")[:2] for line in rows[1:]] == [
         ["1", "0"],
         ["1", "1"],
@@ -181,9 +184,50 @@ def test_native_adapter_orders_shapes_by_explicit_keys(project, tmp_path):
         ["2", "1"],
         ["2", "2"],
     ]
+    # Repeated COPY to a regular file would lose all but the last part.
+    with (tmp_path / "wrong").open("wb") as redirect:
+        result = subprocess.run(
+            command, check=False, env=env, stdout=redirect, stderr=subprocess.PIPE
+        )
+        assert result.returncode and b"Pipe --stream" in result.stderr
+        assert redirect.tell() == 0
     (out / "waynodes.0000.parquet").unlink()
     with pytest.raises(OSError, match="incomplete waynodes"):
         records.files(out, "waynodes")
+
+
+def test_rejected_times_preserve_duplicates_and_require_the_matching_map(project, tmp_path):
+    script = Path(__file__).parents[1] / "docker/build_manifest.py"
+    config, _ = project(roads=[road("01\tvia\nβ", LINE, ENDS)])
+    out = tmp_path / "a[1]" / "source=wrong"
+    build(config, out)
+    other = tmp_path / "other"
+    build(config, other)
+    settings = tmp_path / "valhalla.json"
+    settings.write_text('{"mjolnir":{"timezone":"","concurrency":4}}')
+    target = tmp_path / "tiles.json"
+    subprocess.run(
+        [sys.executable, script, out, settings, target],
+        env={**os.environ, "VALHALLA_VERSION": "3.9.3"},
+        check=True,
+    )
+    rejected = tmp_path / "rejected"
+    command = [sys.executable, script, "--rejected", rejected, target]
+    rejected.write_text("access\t1\tsunset\n" * 2 + "restrictions\t1\tdusk\n")
+    before = target.read_bytes()
+    result = subprocess.run([*command, other / "way_map.parquet"], check=False, capture_output=True)
+    assert result.returncode and b"does not match" in result.stderr
+    assert target.read_bytes() == before
+    subprocess.run([*command, out / "way_map.parquet"], check=True)
+    key = {"way_id": 1, "source": "roads", "segment_id": "01\tvia\nβ"}
+    assert json.loads(target.read_text())["tiles"]["rejected_times"] == [
+        {**key, "table": "access", "during": "sunset"},
+        {**key, "table": "access", "during": "sunset"},
+        {**key, "table": "restrictions", "during": "dusk"},
+    ]
+    rejected.write_text("speeds\t42\tsunset\n")
+    result = subprocess.run([*command, out / "way_map.parquet"], check=False, capture_output=True)
+    assert result.returncode and b"one segment per rejected way" in result.stderr
 
 
 @pytest.mark.parametrize(

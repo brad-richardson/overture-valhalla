@@ -4,6 +4,7 @@ import glob
 import hashlib
 import json
 import os
+import stat
 import sys
 from pathlib import Path
 
@@ -52,52 +53,88 @@ def verify(folder):
     return data
 
 
-def adapt(folder, target, files):
-    """Project one verified part at a time into the private interface of writer.cc."""
+def adapt(folder, spill, files):
+    """Stream the verified parts in the order writer.cc consumes them."""
     import duckdb
 
-    target.mkdir()
+    # COPY reopens stdout per part. A regular file would be overwritten each time.
+    if not stat.S_ISFIFO(os.fstat(sys.stdout.fileno()).st_mode):
+        raise SystemExit("Pipe --stream output directly to overture-valhalla-writer.")
     order = {
+        "signs": "way_id",
+        "points": "ALL",
         "ways": "way_id",
         "waynodes": "way_id, shape_index",
-        "points": "ALL",
         "access": "way_id, rule_index",
         "speeds": "way_id, rule_index",
-        "signs": "way_id",
         "restrictions": "ALL",
     }
-    with duckdb.connect(config={"threads": 1, "temp_directory": str(target / "spill")}) as con:
-        for name in sorted(set(files) - REPORTS - {"admins.parquet"}):
-            table = name.split(".")[0]
-            columns = "* EXCLUDE (rule_index)" if table in ("access", "speeds") else "*"
-            con.execute(
-                f"""COPY (SELECT {columns} FROM read_parquet(?, hive_partitioning=false)
-                          ORDER BY {order[table]})
-                    TO ? (FORMAT csv, HEADER, DELIMITER '\t', QUOTE '', ESCAPE '')""",
-                [glob.escape(str(folder / name)), str((target / name).with_suffix(".tsv"))],
+    # Leave headroom for the concurrent native writer. Larger sorts can spill.
+    config = {"threads": 1, "memory_limit": "128MB", "temp_directory": str(spill)}
+    with duckdb.connect(config=config) as con:
+        # Long queries otherwise print a progress line into the data stream.
+        con.execute("SET enable_progress_bar = false")
+        for table, keys in order.items():
+            names = sorted(
+                (name for name in files if name.startswith(table + ".")),
+                key=lambda name: int(name.split(".")[1]),
             )
+            columns = "* EXCLUDE (rule_index)" if table in ("access", "speeds") else "*"
+            print(len(names), flush=True)
+            for name in names:
+                con.execute(
+                    f"""COPY (SELECT {columns} FROM read_parquet(?, hive_partitioning=false)
+                              ORDER BY {keys})
+                        TO '/dev/stdout' (FORMAT csv, HEADER, DELIMITER '\t', QUOTE '', ESCAPE '')""",
+                    [glob.escape(str(folder / name))],
+                )
+                # End each part explicitly so a truncated stream cannot finish a table.
+                print(flush=True)
 
 
-def record_rejections(rejected, manifest):
-    """Keep native losses with the exact tiles, separate from the reusable transform."""
+def record_rejections(rejected, manifest, way_map):
+    """Keep one row per native rejection and identify its original segment."""
+    import duckdb
+
     data = json.loads(manifest.read_text())
     rows = []
     with rejected.open() as stream:
         for line in stream:
             table, way, during = line.rstrip("\n").split("\t")
             rows.append({"table": table, "way_id": int(way), "during": during})
+    if rows:
+        wanted = {row["way_id"] for row in rows}
+        with duckdb.connect(config={"threads": 1}) as con:
+            path = glob.escape(str(way_map))
+            ids = con.execute(
+                "SELECT value FROM parquet_kv_metadata(?) WHERE key = 'ov_build_id'", [path]
+            ).fetchall()
+            if len(ids) != 1 or int(ids[0][0]) != data["build_id"]:
+                raise SystemExit("Way map does not match the tile build.")
+            matches = con.execute(
+                """SELECT way_id, source, segment_id FROM read_parquet(?, hive_partitioning=false)
+                   WHERE way_id IN (SELECT unnest(?::BIGINT[]))""",
+                [path, sorted(wanted)],
+            ).fetchall()
+        by_way = {way: (source, segment) for way, source, segment in matches}
+        if len(matches) != len(wanted) or by_way.keys() != wanted:
+            raise SystemExit("Expected one segment per rejected way in the way map.")
+        for row in rows:
+            row["source"], row["segment_id"] = by_way[row["way_id"]]
     data["tiles"]["rejected_times"] = rows
     manifest.write_text(json.dumps(data, indent=2) + "\n")
 
 
 if __name__ == "__main__":
     if sys.argv[1] == "--rejected":
-        record_rejections(Path(sys.argv[2]), Path(sys.argv[3]))
+        record_rejections(*map(Path, sys.argv[2:]))
         sys.exit(0)
     folder, config, output = map(Path, sys.argv[1:4])
     data = verify(folder)
-    if len(sys.argv) == 5:
-        adapt(folder, Path(sys.argv[4]), data["files"])
+    if sys.argv[4:] == ["--stream"]:
+        adapt(folder, output.parent / "spill", data["files"])
+    elif sys.argv[4:]:
+        raise SystemExit("Expected --stream.")
     settings = json.loads(config.read_text())
     settings["mjolnir"]["dataset_id"] = data["build_id"]
     config.write_text(json.dumps(settings))
