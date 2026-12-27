@@ -1,6 +1,6 @@
 """Get the original segment ids back for a Valhalla route.
 
-Valhalla's route response has no way ids, so this asks `trace_attributes` about the route's own
+Valhalla's JSON route response has no way ids, so this asks `trace_attributes` about the route's own
 shape and joins the way ids to way_map.parquet.
 """
 
@@ -20,7 +20,7 @@ import duckdb
 
 from .sql import literal
 
-Call = Callable[[str, dict], dict]
+Call = Callable[[str, dict | bytes], dict | bytes]
 
 
 class ValhallaError(RuntimeError):
@@ -44,17 +44,21 @@ PIECE_POINTS = 4000
 
 
 def http(url: str) -> Call:
-    def call(action: str, body: dict) -> dict:
+    def call(action: str, body: dict | bytes) -> dict | bytes:
+        binary = isinstance(body, bytes)
         req = urllib.request.Request(
             f"{url.rstrip('/')}/{action}",
-            data=json.dumps(body).encode(),
-            headers={"Content-Type": "application/json"},
+            data=body if binary else json.dumps(body).encode(),
+            headers={"Content-Type": "application/x-protobuf" if binary else "application/json"},
         )
         try:
             with urllib.request.urlopen(req, timeout=30) as resp:
-                return json.load(resp)
+                return resp.read() if binary else json.load(resp)
         except urllib.error.HTTPError as exc:
-            text = exc.read().decode(errors="replace")
+            data = exc.read()
+            if binary and "protobuf" in exc.headers.get_content_type():
+                return data  # Protobuf errors are encoded in Api.info.
+            text = data.decode(errors="replace")
             try:
                 reply = json.loads(text)
                 code, text = reply["error_code"], reply["error"]
@@ -154,33 +158,43 @@ def ways(
     call: Call, route: dict, costing: str = "auto", *, build_id: int | None = None
 ) -> list[int]:
     """The way ids a /route response travels, in order."""
-    way_ids: list[int] = []
-    for leg in route["trip"]["legs"]:
-        for piece in _pieces(_decode(leg["shape"])):
-            trace = call(
-                "trace_attributes",
-                {
-                    "shape": [{"lon": x, "lat": y} for x, y in piece],
-                    "costing": costing,
-                    "shape_match": "walk_or_snap",
-                    "filters": {
-                        "attributes": ["edge.way_id", "osm_changeset"],
-                        "action": "include",
-                    },
-                },
-            )
-            # The stock serializer calls the tile header's dataset_id osm_changeset.
-            # Check every piece, including a route that spans a service restart.
-            if build_id is not None and trace.get("osm_changeset") != build_id:
-                raise ValhallaError(
-                    f"Tile build ID {trace.get('osm_changeset', 'missing')} does not match "
-                    f"way map build ID {build_id}. Use the matching --way-map or --no-segments."
-                )
-            for edge in trace["edges"]:
-                # Pieces share an end, so the way there may come twice.
-                if not way_ids or way_ids[-1] != edge["way_id"]:
-                    way_ids.append(edge["way_id"])
-    return way_ids
+    ids = (
+        edge["way_id"]
+        for leg in route["trip"]["legs"]
+        for piece in trace_pieces(call, leg["shape"], costing, build_id)
+        for edge in piece
+    )
+    return [way_id for way_id, _ in itertools.groupby(ids)]
+
+
+def check_build(actual, expected: int) -> None:
+    if actual != expected:
+        raise ValhallaError(
+            f"Tile build ID {actual if actual is not None else 'missing'} does not match "
+            f"way map build ID {expected}. Use the matching --way-map or --no-segments."
+        )
+
+
+def trace_pieces(call: Call, shape: str, costing: str, build_id: int | None, *, details=False):
+    """Verify every chunk, including a route that spans a service restart."""
+    attributes = ["edge.way_id", "osm_changeset"]
+    if details:
+        attributes.extend(["edge.id", "edge.length"])
+    for piece in _pieces(_decode(shape)):
+        trace = call(
+            "trace_attributes",
+            {
+                "shape": [{"lon": x, "lat": y} for x, y in piece],
+                "costing": costing,
+                "shape_match": "walk_or_snap",
+                "filters": {"attributes": attributes, "action": "include"},
+            },
+        )
+        if build_id is not None:
+            check_build(trace.get("osm_changeset"), build_id)
+        if not trace.get("edges"):
+            raise ValhallaError("trace_attributes returned no edges")
+        yield trace["edges"]
 
 
 def _decode(shape: str) -> list[tuple[float, float]]:

@@ -10,6 +10,11 @@ dependencies = ["duckdb>=1.4", "overture-schema-theme-transportation>=2.1"]
 [project.scripts]
 overture-valhalla = "overture_valhalla.cli:main"
 
+[project.optional-dependencies]
+direct = [
+    "valhalla-proto>=3.9.0",
+]
+
 [dependency-groups]
 dev = ["numpy>=2.4", "overture-schema-theme-base>=2.1", "pytest", "ruff"]
 
