@@ -10,6 +10,7 @@ to build/check/expected.md. Unexpected failures on Overture's data make the comm
 """
 
 import argparse
+import json
 import math
 import sys
 import tomllib
@@ -220,6 +221,7 @@ def main() -> int:
              "| Case | City | Mode | Local departure | Expect | " + " | ".join(labels) + " |",
              "|---|---|---|---|---|" + "---|" * len(labels)]  # fmt: skip
     failed = []
+    observations = []
     for case in every:
         cells = []
         for label in labels:
@@ -237,6 +239,17 @@ def main() -> int:
                 status = "**FAIL**"
                 if label == "Overture":
                     failed.append(case.name)
+            if label == "Overture":
+                observations.append(
+                    {
+                        "name": case.name,
+                        "city": case.city,
+                        "mode": case.mode,
+                        "expect": case.expect,
+                        "outcome": outcome,
+                        "status": status.strip("*"),
+                    }
+                )
             cells.append(f"{status} ({outcome}): {said}")
         known = f"[known issue]({case.issue})" if case.issue.startswith("http") else case.issue
         name = case.name + (f" ({known})" if known else "")
@@ -244,6 +257,9 @@ def main() -> int:
                      f"{case.expect} | " + " | ".join(cells) + " |")  # fmt: skip
     text = "\n".join(lines) + "\n"
     (WORK / "expected.md").write_text(text)
+    (WORK / "expected.json").write_text(
+        json.dumps({"release": release, "cases": observations}, indent=2) + "\n"
+    )
     print(text)
     for name in failed:
         print(f"FAILED: {name}", file=sys.stderr)

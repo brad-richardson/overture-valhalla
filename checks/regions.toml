@@ -33,6 +33,5 @@ trips = { auto = [200, 10, 200], truck = [60, 10, 200], bicycle = [70, 2, 30], p
 [luxembourg]
 bbox = [5.70, 49.40, 6.55, 50.20]
 driving_side = "right"
-release_check = false
 country = "LU"  # trips start and end here, as the extract ends at the border
 trips = { auto = [200, 2, 60], truck = [60, 3, 60], bicycle = [70, 1, 15], pedestrian = [70, 0.5, 5] }

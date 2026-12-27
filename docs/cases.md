@@ -16,7 +16,8 @@ and caches each city's extract under `build/check/<release>/<city>/`. Pass a rel
 positional argument to reuse an older extract. A timed case also downloads time zone data for
 the temporary tile build.
 
-The command writes `build/check/expected.md` and exits with a nonzero status if a trip on the
+The command writes `build/check/expected.md` and a companion `expected.json` for the
+[dashboard](dashboard.md). It exits with a nonzero status if a trip on the
 Overture build has an unexpected failure. With `--osm` it also routes on tiles built by Valhalla
 from `build/osm/<city>.osm.pbf`, when present. See [how to prepare an OSM extract](../checks/osm.py).
 The OSM column gives a second opinion. Only the Overture results affect the case verdict.
