@@ -147,11 +147,49 @@ admin database creation and routing. Time zones and the optional sign pass
 were off. These are individual observations, with different stages measured
 in separate runs.
 
-The writer and converter can be measured independently. To try a faster
-converter, start with one prepared part and compare the typed output rows,
-including duplicates, against the original worker. Then measure the entire
-build and [replay the routes](runbook.md#check-tile-reproducibility).
-Keeping the Parquet handoff allows workers to run without Valhalla installed.
+## Comparing Python and Rust workers
+
+We tried a [standalone Rust worker](https://github.com/brad-richardson/overture-valhalla/tree/5edcd24fccd118a22acfedbc829ba3b5efb7d286/experiments/worker)
+on the same prepared Parquet inputs as the Python worker. It converts one part at a time
+without loading Valhalla. Preparation, global turn and sign resolution, the C++ writer and
+Valhalla stayed the same. The normal install still uses Python.
+
+| Area | Parts | Serial worker time, Python → Rust | Largest worker RSS, Python → Rust | Four CPUs from checkpoint to transform, Python → Rust |
+|---|---:|---:|---:|---:|
+| London | 3 | 17.55 → 2.46 s | 323 → 140 MiB | 7.59 → 1.37 s |
+| Massachusetts | 19 | 123.74 → 17.25 s | 336 → 144 MiB | 36.46 → 7.09 s |
+
+Serial time sums one fresh process per part on one CPU, including startup, verification
+and writing results. RSS measures a single worker. Overall peak build memory can be higher.
+The four-CPU measurement starts again with no converted parts. It compares ordinary
+local resume with parallel Rust processes followed by verified cache assembly in Python.
+
+**What that saves on a build.** With cached sources, preparation took 5.15 s in London
+and 13.97 s in Massachusetts. Native construction took 10.73–12.72 s and 51.97–52.58 s,
+respectively. Holding native time at the mean of each pair, the stage sums estimate
+**24.5 → 18.2 s** and **102.7 → 73.3 s**. This credits only the transform savings
+to Rust. The roughly sevenfold worker speedup translates to about 25–29% less time
+from cached sources to tiles. These are separate, single observations on a shared
+Linux host with memory-backed scratch space. They exclude downloads, compilation,
+container startup, time zones, the optional native sign pass and routing.
+
+We used London 2026-12-16.0 and Massachusetts 2026-11-18.0, CPython 3.14.6,
+DuckDB 2.0.1, Rust 1.101.0 in release mode and Valhalla 3.9.3. All ten tables
+per part matched by schema and typed rows including duplicates (23,843,020 rows).
+After assembly, coverage and all 23,792,854 rows also matched. We excluded fresh
+build IDs and compared values independently of file encoding and row order.
+All [800 trips](../checks/trips) routed with identical shapes, times, distances and
+traced way IDs. The comparison covers route behavior. Tile bytes can differ.
+
+The experiment clears the threefold conversion target. A first pass differed on
+117 way map rows because a floating-point square rounded differently. Matching Python's
+calculation resolved those differences on this host. US route references with non-ASCII
+digits can still sort differently. Before switching, check those cases, repeat exact
+comparisons on other architectures and releases and try shipping a prebuilt worker.
+
+The prototype adds about 1,800 lines of Rust and an 18 MB Linux executable.
+Maintaining two sets of routing rules would add work every time the mapping changes.
+The Parquet handoff lets us test a replacement independently of the Valhalla build.
 
 ## Remote way map lookups
 

@@ -71,6 +71,10 @@ turns, signs and segment lookups even when workers finish in a different order.
   and coverage, and reports elapsed time including queueing and transfers.
 - [x] Run the [optional PySpark example](objects.md#use-an-existing-spark-cluster) locally with
   an S3 emulator. Only part references return to the driver.
+- [x] [Compare a standalone Rust worker with Python](large-areas.md#comparing-python-and-rust-workers)
+  on London and Massachusetts, including all typed rows, build costs and 800 fixed trips.
+- [ ] Check packaged worker builds across platforms and a wider range of inputs before
+  deciding whether to replace the Python worker.
 - [ ] Compare one host with an existing cluster on a larger extract, including startup and transfers.
   Track preparation as part count grows, uneven worker times, native memory, scratch space,
   bytes transferred and retry cost.
