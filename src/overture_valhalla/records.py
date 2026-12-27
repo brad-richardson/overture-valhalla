@@ -60,6 +60,10 @@ class Records:
         self.names = names
         self.buffers = {name: [] for name in (*names, *scratch)}
         self.con = db.cursor() if db is not None else duckdb.connect(config={"threads": 1})
+        if db is not None:
+            # The coordinator also runs user setup SQL. Isolate these tables from
+            # its sources and temporary views, including on the reading cursor.
+            self.con.execute("CREATE SCHEMA ov_resolution; SET schema = 'ov_resolution'")
         for name in self.buffers:
             self.con.execute(f"CREATE TABLE {name} ({SCHEMAS[name]})")
 

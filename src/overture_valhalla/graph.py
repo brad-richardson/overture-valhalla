@@ -704,7 +704,7 @@ def connect(con, part: int, out: Path) -> dict[str, int]:
             label(way, "number", number)
         files.flush("labels")
         for way, group in groupby(
-            _rows(con, "FROM labels ORDER BY way_id, ordinal"), key=lambda r: r[0]
+            _rows(con, "FROM ov_resolution.labels ORDER BY way_id, ordinal"), key=lambda r: r[0]
         ):
             sign = {}
             for _, field, text, _ in group:

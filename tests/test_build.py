@@ -1107,3 +1107,25 @@ def test_tie_counts_and_access_survive_file_and_worker_changes(project, tmp_path
         sorted((p["access"], p["tagged_access"], p["private"]) for p in table(out, "points"))
         == expected
     )
+
+
+def test_resolver_is_isolated_from_setup_tables(project):
+    sign = {
+        "labels": [{"value": "Downtown", "type": "street"}],
+        "from_connector_id": "a",
+        "to_segment_id": "exit",
+        "to_connector_id": "b",
+        "final_heading": "forward",
+    }
+    out = result(
+        project,
+        road("in", LINE, ENDS, destinations=[sign]),
+        road("exit", LINE, [("b", 0.0), ("c", 1.0)]),
+        options="""setup = [
+          "CREATE TEMP TABLE labels (way_id BIGINT, field VARCHAR, label VARCHAR, ordinal BIGINT)",
+          "CREATE TABLE signs (name VARCHAR)",
+          "CREATE TABLE restrictions (id VARCHAR)",
+          "CREATE TABLE skipped (code INTEGER)"
+        ]""",
+    )
+    assert [r["forward"] for r in table(out, "signs")] == ["Downtown"]
