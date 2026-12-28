@@ -162,12 +162,80 @@ or parsing coordinate strings. Both manifest formats use the same explicit order
 by way ID and shape index. The batch framing is private to the image. Parquet remains
 the input contract and the installed client needs no additional runtime dependency.
 
+### Native construction on Texas
+
+Use fast local scratch and leave room for the builder's working files. On the
+[Texas extract](findings.md#scale) from 2026-11-18.0, moving from four to eight
+threads saved about 15 seconds and used 3.3 GB more peak memory. Most of the time
+saved came from building and enhancing local tiles. Moving from eight to 20
+threads saved another seven seconds and used 7.3 GB more peak memory. The
+hierarchy took about 34 seconds in all three builds.
+
+One frozen transform contained 7,789,547 ways and 55,340,942 way nodes. Valhalla
+3.9.3 built 2,268 local tiles, then the higher levels. All 112 trips matched
+on time, distance, geometry and source segment sequence. All builds rejected
+the same 22 time rules. Trips covered both directions between eight cities
+by car and truck.
+
+| Stage (seconds unless marked) | 4 threads | 8 threads | 20 threads |
+|---|---:|---:|---:|
+| Verification and native writer | 29.07 | 29.18 | 29.49 |
+| Configuration, diagnostics, admin database and finalization | 1.49 | 2.62 | 1.71 |
+| **Stock Valhalla** | 114.88 | 98.82 | 92.36 |
+| ↳ Edges and sorting | 7.65 | 7.69 | 7.69 |
+| ↳ Local tiles and classification | 18.29 | 11.54 | 8.49 |
+| ↳ Enhancement | 19.97 | 10.80 | 6.18 |
+| ↳ Hierarchy and intervening stages | 34.30 | 34.49 | 33.92 |
+| ↳ Shortcuts | 5.70 | 5.68 | 5.73 |
+| ↳ Restrictions and elevation | 14.05 | 14.47 | 15.88 |
+| ↳ Validation and binning | 14.33 | 13.46 | 13.73 |
+| ↳ Cleanup and exit | 0.58 | 0.67 | 0.74 |
+| **Total inside builder** | 145.44 | 130.62 | 123.57 |
+| Peak builder memory (GB) | 14.88 | 18.18 | 25.47 |
+| Sampled scratch peak (GB) | 9.90 | 9.90 | 9.90 |
+| Finished graph (GB) | 2.37 | 2.37 | 2.37 |
+
+Indented rows divide the stock total. One run per thread count on a shared 20-core
+Linux desktop with memory-backed scratch. The first eight cores were performance
+cores. The 20-thread run used the other 12 cores as well. Builder memory includes
+charged file cache, so scratch and memory figures can overlap. Time zones and the
+optional sign pass were off. Image builds, container startup, service startup and
+routing checks are outside these intervals.
+
+To see the same stage markers for an existing transform, use a separate Compose
+project for the trial. The builder replaces the graph in that project's volume.
+
+```bash
+docker compose build tiles
+LOAD=./build THREADS=4 TIMEZONES=0 SIGNS=0 docker compose -p ov-profile run \
+  --rm -T --no-deps -e OV_TIMINGS=1 tiles
+```
+
+### Which tables benefit from typed transfer?
+
+These separate trials pinned the writer to the same four efficiency cores. The
+clock covers verification, DuckDB, the pipe and writing the native files. The
+second pass reversed the order. All six runs produced identical SHA-256 digests
+for the 21 staged graph files and the rejection file.
+
+| Texas writer | First pass | Return pass |
+|---|---:|---:|
+| Text for every table | 54.03 s | 53.90 s |
+| Typed way nodes | 33.18 s | 32.33 s |
+| Experimental typed transfer for every table | 25.80 s | 25.44 s |
+
+Typed way nodes alone reduced writer time by 39% on average. The fixed-width
+columns capture about three quarters of the time saved by the full prototype.
+The full prototype also needed string offsets and per-column type handling.
+It ran on known good inputs and lacked checks for malformed strings and integer
+overflow. The writer keeps the other six tables on the existing text pipe.
+No temporary text files are needed.
+
 ### Earlier text adapter measurements
 
-The writer image now pipes rows to the native writer in table and part order. The
-adapter verifies the transform first and sorts each part by its explicit keys.
-This removes the temporary text copy of the entire input. Large sorts can still
-spill to the tile volume.
+The earlier adapter verified the transform, sorted each part by its explicit keys
+and piped text rows in table and part order. This removed the temporary text
+copy of the entire input. Large sorts can still spill to the tile volume.
 
 Using the same Massachusetts transform and DuckDB 2.0.1, the following local
 measurements isolate the Python adapter. They include manifest verification and

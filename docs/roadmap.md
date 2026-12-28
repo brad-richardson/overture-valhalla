@@ -4,9 +4,10 @@ Build a routing graph on one machine, trace a trip back to its source roads and 
 what changed between two builds. Larger jobs should be able to run the same conversion
 on an existing cluster. Local builds need neither Spark nor a cloud account.
 
-**Next, compare the same regional build on an existing cluster.** The hosted
-benchmark measures startup, transfers and tile construction on fresh runners.
-A warm cluster can help separate the cost of scheduling from the work itself.
+**Keep native tile construction on one host.** The [Texas measurements](large-areas.md#native-construction-on-texas)
+show how thread count affects build time and peak memory. For larger areas, size
+local scratch and memory first. Conversion can still use independent workers when
+a cluster is already available.
 
 ## Milestone progress
 
@@ -16,7 +17,7 @@ A warm cluster can help separate the cost of scheduling from the work itself.
 | 2 | [Parquet and provenance](#2-keep-source-information-with-each-way) | Complete · [worker contract](worker.md) | Keep the sorted map optional |
 | 3 | [Portable conversion](#3-package-one-conversion-worker) | Complete · [one wheel](worker-wheels.md) | Keep one set of conversion rules in Rust |
 | 4 | [Distributed assembly](#4-move-only-the-tables-each-stage-needs) | Complete · [storage trial](storage-trial.md) | Split assembly when the writer runs elsewhere |
-| 5 | [Larger builds](#5-measure-the-whole-build) | [Hosted comparison](large-areas.md#when-to-use-separate-workers) through routable tiles | Repeat on a warm cluster |
+| 5 | [Larger builds](#5-measure-the-whole-build) | [Hosted comparison](large-areas.md#when-to-use-separate-workers) and [Texas trial](large-areas.md#native-construction-on-texas) | Size one builder before a worldwide trial |
 
 Checked items below are completed work, including experiments. See [what works today](#what-works-today)
 for the features available in the normal installation.
@@ -92,10 +93,15 @@ and native tile construction each run on a single host.
   transfers, assembly, native memory and scratch disk.
 - [x] [Time native stages separately](large-areas.md#streaming-native-input) and
   pass sorted way nodes to the native writer in typed batches.
-- [ ] Repeat the regional comparison on an existing cluster with workers already running.
-- [ ] If preparation limits scale, test distributed joins against the same partition plan
-  and connector IDs. Budget separately for single-host native construction before a
-  worldwide trial. Keep regional validation runnable on GitHub-hosted runners.
+- [x] [Compare typed and text transfer](large-areas.md#which-tables-benefit-from-typed-transfer)
+  across all seven input tables. Keep typed transfer focused on way nodes.
+- [x] [Measure a larger region](large-areas.md#native-construction-on-texas) with
+  several thread counts, including local scratch and route checks.
+- [ ] Budget peak memory and scratch space before a worldwide trial. Keep regional
+  validation runnable on GitHub-hosted runners.
+
+A warm-cluster comparison and distributed joins can wait until input preparation
+or conversion limits a real workload.
 
 ## What works today
 
