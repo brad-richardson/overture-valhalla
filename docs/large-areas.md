@@ -150,6 +150,20 @@ for transfers across both stages.
 
 ## Streaming native input
 
+The [hosted benchmark](../checks/benchmark_parts.py) separates container overhead,
+the writer, stock Valhalla stages and service startup. Timings use successive log
+timestamps from one uninterrupted build. They include each operation once, even
+when DuckDB and the C++ writer run concurrently. The benchmark fails if a required
+boundary disappears or moves out of order.
+
+The builder reads way nodes as sorted Arrow batches from DuckDB. It uses nanoarrow
+inside the image to pass the six numeric column buffers to C++ without formatting
+or parsing coordinate strings. Both manifest formats use the same explicit ordering
+by way ID and shape index. The batch framing is private to the image. Parquet remains
+the input contract and the installed client needs no additional runtime dependency.
+
+### Earlier text adapter measurements
+
 The writer image now pipes rows to the native writer in table and part order. The
 adapter verifies the transform first and sorts each part by its explicit keys.
 This removes the temporary text copy of the entire input. Large sorts can still

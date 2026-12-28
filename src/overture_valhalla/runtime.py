@@ -4,7 +4,7 @@ import os
 import subprocess
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -101,10 +101,18 @@ def serve_osm(pbf: Path, *, timezones: bool = False) -> Iterator[Call]:
 
 
 @contextmanager
-def _service(name: str, make: list[str], tiles: Path | None = None) -> Iterator[Call]:
+def _service(
+    name: str,
+    make: list[str],
+    tiles: Path | None = None,
+    *,
+    on_built: Callable[[str], None] | None = None,
+) -> Iterator[Call]:
     mount = f"{tiles.resolve() if tiles else name}:/tiles"
     try:
-        _docker("run", "--rm", "--name", name, "-v", mount, *make)
+        log = _docker("run", "--rm", "--name", name, "-v", mount, *make)
+        if on_built:
+            on_built(log)
         _docker("run", "-d", "--name", name, "-p", "127.0.0.1::8002", "-v", f"{mount}:ro",
                 "--entrypoint", "valhalla_service", STOCK, "/tiles/valhalla.json",
                 str(cores()))  # fmt: skip

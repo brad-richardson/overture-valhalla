@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import stat
+import struct
 import sys
 from pathlib import Path
 
@@ -59,6 +60,34 @@ def verify(folder):
     return data
 
 
+def way_nodes(relation, out):
+    """Write bounded, sorted Arrow column buffers to the native writer, one part at a time."""
+    import nanoarrow
+
+    names = ["way_id", "shape_index", "node_id", "lon", "lat", "intersection"]
+    if relation.columns != names or sys.byteorder != "little":
+        raise ValueError("Unexpected waynodes columns or byte order")
+    # The private pipe carries a batch length followed by six fixed-width columns.
+    # Reuse DuckDB's buffers directly. A zero length closes this part, including empty parts.
+    stream = nanoarrow.c_array_stream(relation)
+    # Arrow C format codes for int64, int32, int64, double, double, int32.
+    if [field.format for field in stream.get_schema().children] != list("lilggi"):
+        raise ValueError("Unexpected waynodes types")
+    out.write(b"waynodes-v1\n")
+    for batch in stream:
+        if not batch.length:
+            continue
+        if batch.null_count or batch.offset or batch.length > 1_048_576:
+            raise ValueError("Invalid waynodes batch")
+        out.write(struct.pack("<I", batch.length))
+        for col in batch.children:
+            if col.null_count or col.offset or col.length != batch.length:
+                raise ValueError("Invalid or null waynodes column")
+            out.write(memoryview(col.view().buffer(1)))
+    out.write(struct.pack("<I", 0))
+    out.flush()
+
+
 def adapt(folder, spill, data):
     """Stream the verified parts in the order writer.cc consumes them."""
     import duckdb
@@ -91,11 +120,21 @@ def adapt(folder, spill, data):
                 columns = "* EXCLUDE (segment_id, source, from_frac, to_frac)"
             print(len(names), flush=True)
             for name in names:
+                source = glob.escape(str(folder / name))
+                if table == "waynodes":
+                    way_nodes(
+                        con.sql(
+                            f"FROM read_parquet(?, hive_partitioning=false) ORDER BY {keys}",
+                            params=[source],
+                        ),
+                        sys.stdout.buffer,
+                    )
+                    continue
                 con.execute(
                     f"""COPY (SELECT {columns} FROM read_parquet(?, hive_partitioning=false)
                               ORDER BY {keys})
                         TO '/dev/stdout' (FORMAT csv, HEADER, DELIMITER '\t', QUOTE '', ESCAPE '')""",
-                    [glob.escape(str(folder / name))],
+                    [source],
                 )
                 # End each part explicitly so a truncated stream cannot finish a table.
                 print(flush=True)

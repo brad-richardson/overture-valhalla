@@ -2,3 +2,7 @@
 duckdb==2.0.1 \
     --hash=sha256:39ffeb136abed770a496e5592a464f18a07b1543e7ddb1ff6453215e179f1647 \
     --hash=sha256:ba06918b64d4061bd9ed722dc10adf66f9a10f96426e2403db93a36f590ba3dc
+# The builder images use CPython 3.12 on x86-64 or ARM64.
+nanoarrow==0.10.0 \
+    --hash=sha256:d45bdd294f0d7f31ecb186cbfadec50eb642befd89b85386a13905b2a3c67a09 \
+    --hash=sha256:fbf4349e3ede2ad59cbb149df5fa7e4df3fc1f01284ba6da04ba39c7afd82500
