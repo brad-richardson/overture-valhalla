@@ -124,8 +124,9 @@ def test_remote_files_land_directly_in_private_output_staging(project, tmp_path,
 
     monkeypatch.setattr(store, "_fetch", check)
     store.assemble(plan_id, [receipt], out, scratch=scratch)
-    assert len(seen) == len(set(seen)) == 9
+    assert len(seen) == len(set(seen)) == 10
     assert "waynodes.0000.parquet" in seen
+    assert "inferences.0000.parquet" in seen
 
 
 def test_reject_scratch_inside_local_parts(project, tmp_path):

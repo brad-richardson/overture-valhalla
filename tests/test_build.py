@@ -1,3 +1,4 @@
+import json
 import math
 from itertools import pairwise
 
@@ -79,11 +80,18 @@ def skipped(out):
     return {(r["segment_id"], r["reason"]) for r in parquet(out / "skipped.parquet")}
 
 
+def inferences(out, reason):
+    return [
+        row["segment_id"] for row in parquet(out / "inferences.parquet") if row["reason"] == reason
+    ]
+
+
 def test_only_required_columns_and_any_string_id(project):
     out = result(project, road("my road/ä 1", LINE, ENDS))
     (way,) = ways(out)
     assert (way["segment_id"], way["source"]) == ("my road/ä 1", "mine")
     assert (*modes(way), way["name"]) == (EVERYONE, EVERYONE, "")
+    assert parquet(out / "inferences.parquet") == []
     assert skipped(out) == set()
 
 
@@ -168,6 +176,53 @@ BACKWARD = rule("denied", heading="backward")
 )  # fmt: skip
 def test_access_rules(project, rules, forward, backward):
     assert access_of(project, *rules) == (forward, backward)
+
+
+def test_inferences_count_source_segments_once_across_pieces_and_directions(project, monkeypatch):
+    monkeypatch.setattr(loader, "PART", 1)
+    connectors = [*ENDS, ("mid", 0.5)]
+    general = rule("allowed", mode=["hgv"])
+    private = rule("allowed", recognized=["as_private"])
+    cfg, out = project(
+        mine=[
+            road("both", LINE, connectors, access_restrictions=[BACKWARD, general, private]),
+            road(
+                "explicit",
+                LINE,
+                ENDS,
+                access_restrictions=[
+                    deny(heading="backward", mode=["vehicle"]),
+                    rule("allowed", heading="backward", mode=["bus"]),
+                ],
+            ),
+            road("walk", LINE, ENDS, cls="footway", access_restrictions=[BACKWARD]),
+        ],
+    )
+    summary = build(cfg, out, export_map=False)
+    expected = {
+        "directional_ban_preserved": 1,
+        "pedestrians_exempt_from_oneway": 1,
+        "private_as_destination": 1,
+    }
+    assert dict(summary["inferences"]) == expected
+    data = json.loads((out / "manifest.json").read_text())
+    assert data["coverage"]["inferences_by_reason"] == expected
+    assert data["options"]["roundabouts"] is False
+    path = out / "inferences.parquet"
+    assert lookup.map_id(path) == data["build_id"]
+    assert parquet(path) == [
+        {"segment_id": "both", "source": "mine", "reason": reason} for reason in sorted(expected)
+    ]
+    assert not list(out.glob("inferences.*.parquet"))
+    assert not skipped(out)
+
+
+def test_inferences_record_decisions_even_if_a_later_rule_overrides_them(project):
+    out = result(
+        project, road("later", LINE, ENDS, access_restrictions=[BACKWARD, deny(mode=["foot"])])
+    )
+    assert inferences(out, "pedestrians_exempt_from_oneway") == ["later"]
+    assert modes(ways(out)[0])[1] & FOOT == 0
 
 
 def test_one_way_counts_for_people_on_foot_only_on_paths(project):
@@ -313,8 +368,18 @@ def test_size_limits(project):
         road("local", LINE, ENDS, access_restrictions=[local]),
         road("axles", LINE, ENDS, access_restrictions=[axles]),
         road("parkway", LINE, ENDS, access_restrictions=[parkway]),
+        # A pedestrian allowance cannot override a height limit for vehicles.
+        road(
+            "foot",
+            LINE,
+            ENDS,
+            cls="footway",
+            access_restrictions=[low, rule("allowed", mode=["foot"])],
+        ),
     )
     names = {w["way_id"]: w["segment_id"] for w in ways(out)}
+    assert inferences(out, "vehicle_limit_preserved") == ["low"]
+    assert inferences(out, "separate_vehicle_limits") == ["parkway"]
     got = sorted((names[int(r["way_id"])], r["type"], r["value"], int(r["modes"]), r["except_destination"])
                  for r in table(out, "access"))  # fmt: skip
     assert got == [
@@ -742,6 +807,7 @@ def test_left_and_right_exits_get_their_own_numbers(project):
     found, out = _exits(project, *roads, **tags)
     assert found == {("left", 0.0): "1B", ("right", 0.0): "1A;1C"}
     assert {p["exit_number"] for p in table(out, "points")} == {"1A-B"}
+    assert inferences(out, "exit_number_from_bearing") == ["left", "right"]
     # Both ramps on one side of the road that carries on.
     found, _ = _exits(project, _branch("on", 0.0003, link=False), *roads[::2], **tags)
     assert found == {("left", 0.0): "1B", ("right", 0.0): "1A;1C"}
@@ -1054,16 +1120,30 @@ def _ring(clockwise=False, square=False, ring_cls="primary", joining=None):
     ("right", False, False, {"joining": "driveway"}, False),  # a loop of houses
 ])  # fmt: skip
 def test_roundabouts_are_found(project, side, clockwise, square, kind, found):
-    cfg, out = project(side=side, mine=_ring(clockwise, square, **kind))
+    cfg, out = project(
+        side=side, options="infer_roundabouts = true", mine=_ring(clockwise, square, **kind)
+    )
     summary = build(cfg, out)
     marked = {w["segment_id"] for w in ways(out) if w["roundabout"] == "1"}
     assert marked == ({f"ring{i}" for i in range(4)} if found else set())
     assert summary["segments found to be roundabouts"] == len(marked)
+    assert summary["infer_roundabouts"] is True
+    assert set(inferences(out, "roundabout_from_geometry")) == marked
 
 
-def test_finding_roundabouts_can_be_turned_off(project):
-    cfg, out = project(options="infer_roundabouts = false", mine=_ring())
-    build(cfg, out)
+def test_quoted_false_cannot_enable_roundabouts(project):
+    cfg, out = project(options='infer_roundabouts = "false"', mine=_ring())
+    with pytest.raises(SchemaError, match="infer_roundabouts"):
+        build(cfg, out)
+
+
+@pytest.mark.parametrize("options", ["", "infer_roundabouts = false"])
+def test_finding_roundabouts_is_opt_in(project, options, monkeypatch):
+    cfg, out = project(options=options, mine=_ring())
+    monkeypatch.setattr(loader.roundabouts, "find", lambda *_: pytest.fail("ran detector"))
+    summary = build(cfg, out)
+    assert summary["infer_roundabouts"] is False
+    assert "roundabout_from_geometry" not in dict(summary["inferences"])
     assert {w["roundabout"] for w in ways(out)} == {"0"}
 
 

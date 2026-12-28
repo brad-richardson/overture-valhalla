@@ -28,6 +28,20 @@ uv run overture-valhalla compare build/closure-demo/before.toml build/closure-de
 The Markdown report for a single trip also shows requested and routed coordinates side by side,
 including the distance each endpoint moved.
 
+## Check an inference
+
+Copy a configuration alongside the original so its relative paths still work.
+Set `infer_roundabouts = true` before the first `[[source]]` in one copy and
+`false` in the other. Run the same trips on both. The Markdown report shows
+the setting and [interpretation counts](input.md#consumer-interpretations) even
+when they agree. The JSON includes each build's `coverage.inferences_by_reason`.
+Trip thresholds still apply only to routing results.
+
+To inspect a particular trip, join its reported segment IDs to the corresponding
+`before/inferences.parquet` or `after/inferences.parquet` in the local output.
+A matching segment tells you where to investigate. It does not establish that
+the interpretation caused a route change.
+
 ## Supply your own trips
 
 Use UTF-8 CSV with these column names. Coordinates are longitude first in decimal degrees.

@@ -1,8 +1,22 @@
 # Roadmap
 
-Build a routing graph on one machine, trace a trip back to its source roads and explain
-what changed between two builds. Larger jobs should be able to run the same conversion
-on an existing cluster. Local builds need neither Spark nor a cloud account.
+Show how well Overture supports routing today and make the gaps visible to consumers
+and data producers. A trip can succeed because the converter worked around a missing
+attribute or ambiguous rule. Track both the trip and the interpretation so a future
+schema or data fix can be verified. The project provides tools and evidence for people
+running their own builds. Hosting a routing service is outside its scope.
+
+## Routing and data quality
+
+- [x] Make geometric roundabout detection opt-in and record the setting in comparisons.
+- [x] Report [selected interpretations](input.md#consumer-interpretations) by segment and
+  reason alongside route results, including counts that stay the same across releases.
+- [ ] Check raw rule ordering and coverage on each release so a stable route cannot hide
+  a change in the data. Retire workarounds when the published inputs support it.
+- [ ] When an explicit roundabout attribute is available, compare it with the inferred
+  loops and check directions and travel times before retiring the detector.
+
+## Single-machine builds
 
 **Keep native tile construction on one host.** The [Texas measurements](large-areas.md#native-construction-on-texas)
 show how thread count affects build time and peak memory. For larger areas, size

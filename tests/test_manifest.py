@@ -67,6 +67,12 @@ def test_manifest_matches_inputs_and_keeps_sql_private(project, tmp_path):
     extra.touch()
     assert verify().returncode != 0
     extra.unlink()
+    report = out / "inferences.parquet"
+    original = report.read_bytes()
+    report.write_bytes(b"swapped")
+    failed = verify()
+    assert failed.returncode and report.name in failed.stderr
+    report.write_bytes(original)
     (out / "way_map.parquet").write_bytes(b"swapped")
     failed = verify()
     assert failed.returncode and "way_map.parquet" in failed.stderr
@@ -156,7 +162,7 @@ def test_native_adapter_orders_shapes_by_explicit_keys(project, tmp_path):
     build(config, out)
     assert not list(out.glob("*.tsv"))
     plan = json.loads((out / "manifest.json").read_text())
-    assert plan["format"] == 3
+    assert plan["format"] == 4
     for key in ("ways", "waynodes"):
         path = out / f"{key}.0000.parquet"
         temp = tmp_path / key
@@ -270,6 +276,29 @@ def test_rebuild_removes_only_managed_legacy_files(project):
     assert (out / "ways.0000.parquet").read_bytes() == b"changed"
 
 
+def test_format_three_is_readable_without_new_report_or_separate_map(project, tmp_path):
+    config, out = project(roads=[road("older", LINE, ENDS)])
+    build(config, out, export_map=False)
+    path = out / "manifest.json"
+    data = json.loads(path.read_text())
+    data["format"] = 3
+    del data["files"]["inferences.parquet"], data["coverage"]["inferences_by_reason"]
+    (out / "inferences.parquet").unlink()
+    path.write_text(json.dumps(data))
+    with lookup.open_map(out) as mapping:
+        assert mapping.read({1}, details=True) == [(1, "older", "roads", 0, 1)]
+    script = Path(__file__).parents[1] / "docker/build_manifest.py"
+    settings = tmp_path / "settings.json"
+    settings.write_text('{"mjolnir":{"timezone":"","concurrency":4}}')
+    subprocess.run(
+        [sys.executable, script, out, settings, tmp_path / "tiles.json"],
+        check=True,
+        env={**os.environ, "VALHALLA_VERSION": "3.9.3"},
+    )
+    build(config, out)
+    assert (out / "inferences.parquet").exists()
+
+
 def test_format_two_folder_remains_readable(project, tmp_path):
     from overture_valhalla import compare, manifest
 
@@ -285,6 +314,8 @@ def test_format_two_folder_remains_readable(project, tmp_path):
     )
     temp.replace(way)
     plan["format"] = 2
+    del plan["files"]["inferences.parquet"], plan["coverage"]["inferences_by_reason"]
+    (out / "inferences.parquet").unlink()
     del plan["workers"], plan["routing_rules"]
     plan["files"][way.name] = manifest.digest(way)
     (out / "manifest.json").write_text(json.dumps(plan))

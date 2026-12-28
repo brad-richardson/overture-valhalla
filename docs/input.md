@@ -65,16 +65,60 @@ The other lost turn restrictions that named Overture's connector ids.
 
 | Setting | |
 |---|---|
-| `driving_side` | `"right"` or `"left"`. Required. With divisions, used only where they don't say. |
+| `driving_side` | `"right"` or `"left"`. Required. Supplies the fallback for missing division norms and the direction for all inferred roundabouts. |
 | `cars_on_ferries` | Default `false`, because Overture does not say which ferries take cars. |
 | `alternate_names` | Default `false`, as in Valhalla. |
-| `infer_roundabouts` | Default `true`. The schema has no way to mark a roundabout, so the build finds them from the shape of the roads. See [gaps](gaps.md#inferred-roundabouts). |
+| `infer_roundabouts` | Default `false`. Set to `true` to detect roundabouts from one-way loops and geometry. See [measurements](gaps.md#inferred-roundabouts). |
+
+## Consumer interpretations
+
+Earlier versions ran roundabout detection by default. To reproduce that setting, put
+`infer_roundabouts = true` at the top of the TOML file, before the first `[[source]]`.
+The detector uses the configured driving side throughout the extract, even with
+division data. It cannot recover missing one-way restrictions. With detection off,
+Valhalla treats a loop as ordinary roads, which can change speeds, directions and routes.
+Other access and routing defaults still apply.
+
+Each build writes `inferences.parquet`, including with `--no-way-map`. It records the
+selected decisions below once per source segment and reason, even if several pieces or
+directions match. The `source` column names the segment input after source replacement.
+Use `skipped.parquet` separately for data left out of the conversion.
+
+| Reason | When the converter records it |
+|---|---|
+| `directional_ban_preserved` | A general allowance or designation overlaps modes already denied in that direction. The directional ban takes precedence. |
+| `vehicle_limit_preserved` | A later allowance or designation overlaps a recorded limit for a mode Valhalla can restrict. The converter retains the limit at this step. |
+| `separate_vehicle_limits` | The converter treats multiple supported upper bounds in a denial without time or purpose conditions as independent limits. |
+| `private_as_destination` | The converter interprets an allowance with `as_private` as destination access for the matching modes. |
+| `pedestrians_exempt_from_oneway` | A directional denial names no mode and the converter exempts currently allowed pedestrians. It still applies such denials to footways, paths, steps and pedestrian streets. |
+| `roundabout_from_geometry` | The optional detector marked the segment as part of a roundabout. |
+| `exit_number_from_bearing` | The converter used road bearings to assign a left or right exit number to the outgoing segment. |
+
+These are review candidates. Access decisions are recorded as rules are processed,
+even on pieces ultimately skipped. A rule can apply on just one part of a segment,
+be superseded later or affect a different travel mode. An entry alone cannot tell you
+whether the data was wrong or a trip changed. The report omits routine defaults such
+as speeds by road class. It contains no rows for rules the build never evaluated.
+
+For example, find roads where a later allowance might otherwise reopen a one-way street.
+
+```sql
+SELECT source, segment_id
+FROM read_parquet('build/inferences.parquet')
+WHERE reason = 'directional_ban_preserved'
+ORDER BY source, segment_id;
+```
+
+The CLI and `manifest.json` summarize distinct segments by reason under
+`coverage.inferences_by_reason`. Reasons overlap. Check `options.roundabouts` to
+distinguish a disabled detector from an enabled one that found no loops.
+[Compare two configurations](compare.md) to measure the effect on trips.
 
 ## Keeping tiles and segment IDs together
 
-The [private transform format](worker.md) (manifest version 3) stores all tables as
-Zstd Parquet. Update the writer image when upgrading. Existing format 2 builds and
-matched lookup maps remain readable. Use `way_id` to join `ways.*.parquet` to
+The [private transform format](worker.md) (manifest version 4) stores all tables as
+Zstd Parquet. Update the worker and writer image together and regenerate checkpoints.
+Completed format 2 and 3 builds remain readable. Older builds have no inference report. Use `way_id` to join `ways.*.parquet` to
 `waynodes.*.parquet` and order by `shape_index` within a way. Access and speed rules
 have a `rule_index` within each way. The physical row order carries no shape information.
 

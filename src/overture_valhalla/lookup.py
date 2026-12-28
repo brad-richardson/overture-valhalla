@@ -88,7 +88,7 @@ def _build(folder: Path) -> dict:
             raise ValueError
         if not records.compatible(data):
             raise ValueError
-        if data["format"] == records.FORMAT:
+        if data["format"] >= 3:
             ways = {k for k in data["files"] if k.startswith("ways.")}
             if ways != {f"ways.{i:04}.parquet" for i in range(len(ways))}:
                 raise ValueError
@@ -108,7 +108,7 @@ class WayMap:
             if path.is_dir() or path.name == "manifest.json":
                 folder = path if path.is_dir() else path.parent
                 data = _build(folder)
-                if data["format"] == records.FORMAT:
+                if data["format"] >= 3:
                     self.build_id = data["build_id"]
                     self.folder = folder
                     self.files = {k: v for k, v in data["files"].items() if k.startswith("ways.")}

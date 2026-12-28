@@ -581,11 +581,14 @@ def build(
     side = config.get("driving_side")
     if side not in ("right", "left"):
         raise SchemaError('set driving_side = "right" or "left"')
+    infer = config.get("infer_roundabouts", False)
+    if not isinstance(infer, bool):
+        raise SchemaError("infer_roundabouts must be true or false")
     options = Options(
         side == "right",
         bool(config.get("cars_on_ferries", False)),
         bool(config.get("alternate_names", False)),
-        bool(config.get("infer_roundabouts", True)),
+        infer,
     )
 
     if prepare_only and (
@@ -623,7 +626,9 @@ def _publish(staged: Path, out: Path):
     if previous.exists():
         try:
             data = json.loads(previous.read_text())
-            if data["format"] not in (1, 2, records.FORMAT) or not isinstance(data["files"], dict):
+            if data["format"] not in (1, 2, 3, records.FORMAT) or not isinstance(
+                data["files"], dict
+            ):
                 raise ValueError
             owned = data["files"]
         except (ValueError, KeyError, TypeError) as exc:
@@ -637,7 +642,8 @@ def _publish(staged: Path, out: Path):
         if not (
             native
             and path.suffix in (".tsv", ".parquet")
-            or path.name in ("admins.tsv", "admins.parquet", "way_map.parquet", "skipped.parquet")
+            or path.name in ("admins.tsv", "admins.parquet", "way_map.parquet")
+            or path.name in {f"{name}.parquet" for name in records.REPORTS}
         ):
             continue
         if (
@@ -988,7 +994,7 @@ def _finish(con, work, out, plan, lap, *, export_map, stage=None, resolved=False
     lap("turn restrictions and signs")
 
     # Internal files carry their own keys. Never infer columns from e.g. a part=1 folder.
-    # Read the planned parts only. The resolver contributes one additional skip file.
+    # Read the planned parts only. The resolver contributes one additional part per report.
     # Workers emit increasing way IDs in disjoint ranges. Stream their files in
     # numeric part order, even if a source setup disabled insertion order.
     con.execute("SET preserve_insertion_order = true")
@@ -1009,21 +1015,45 @@ def _finish(con, work, out, plan, lap, *, export_map, stage=None, resolved=False
         else:
             con.execute(f"CREATE TEMP TABLE empty_way_map ({records.SCHEMAS['way_map']})")
             report("way_map", "FROM empty_way_map", [])
-    paths = [out / f"skipped.{i:04}.parquet" for i in range(parts + 1)]
-    report("skipped", source + " UNION ALL FROM rail", paths)
-    for path in paths:
-        path.unlink()
-    skipped = con.execute(
-        f"""SELECT reason, count(DISTINCT segment_id) FROM read_parquet({quote(literal(out / "skipped.parquet"))}, hive_partitioning=false)
-            GROUP BY ALL ORDER BY 2 DESC, 1"""
-    ).fetchall()
+
+    def diagnostics(name):
+        paths = [out / f"{name}.{i:04}.parquet" for i in range(parts + 1)]
+        if name == "skipped":
+            report(name, source + " UNION ALL FROM rail", paths)
+            count = "count(DISTINCT segment_id)"
+        else:
+            # Workers already deduplicate per segment. Only the resolver can assign
+            # the same reason to multiple ways of a segment. Keep that sort small.
+            exits = f"""SELECT DISTINCT * FROM read_parquet(
+                {quote(literal(paths[-1]))}, hive_partitioning=false) ORDER BY ALL"""
+            query = f"{source} UNION ALL ({exits})" if parts else exits
+            report(name, query, paths[:-1])
+            count = "count(*)"
+        for path in paths:
+            path.unlink()
+        return con.execute(
+            f"""SELECT reason, {count} FROM read_parquet(?, hive_partitioning=false)
+                GROUP BY ALL ORDER BY 2 DESC, 1""",
+            [literal(out / f"{name}.parquet")],
+        ).fetchall()
+
+    skipped = diagnostics("skipped")
+    inferences = diagnostics("inferences")
     lap("way map and report")
     stats.update(counts)
     coverage = {
         "segments_by_source": dict(rows),
         "skipped_by_reason": dict(skipped),
+        "inferences_by_reason": dict(inferences),
         "counts": stats,
     }
     manifest.write(out, build_id, origin, coverage, verified, workers)
     lap("build manifest")
-    return {"rows": rows, "skipped": skipped, **stats, "seconds": lap.seconds}
+    return {
+        "rows": rows,
+        "skipped": skipped,
+        "inferences": inferences,
+        "infer_roundabouts": origin["options"]["roundabouts"],
+        **stats,
+        "seconds": lap.seconds,
+    }

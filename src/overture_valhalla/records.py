@@ -7,20 +7,20 @@ import duckdb
 
 from .sql import literal
 
-FORMAT = 3
+FORMAT = 4
 ROUTING_RULES = 1
 MAX_WAY_ID = 2**32
 LINKS = ("pieces", "branches")
 LOCAL = ("ways", "waynodes", "points", "access", "speeds")
 GLOBAL = ("restrictions", "signs")
-REPORTS = ("skipped",)
+REPORTS = ("skipped", "inferences")
 MAPPING = "way_id, segment_id, source, from_frac, to_frac"
 SCHEMAS = {
     "labels": "way_id BIGINT, field VARCHAR, label VARCHAR, ordinal BIGINT",
     "pieces": """segment_id VARCHAR, way_id BIGINT, start_connector VARCHAR, end_connector VARCHAR,
         from_frac DOUBLE, to_frac DOUBLE, car_forward BOOLEAN, car_backward BOOLEAN""",
     "branches": """node_id BIGINT, way_id BIGINT, leaves BOOLEAN, bearing DOUBLE, link BOOLEAN,
-         exit_left VARCHAR, exit_right VARCHAR""",
+         exit_left VARCHAR, exit_right VARCHAR, segment_id VARCHAR, source VARCHAR""",
     "ways": """way_id BIGINT, name VARCHAR, name_left VARCHAR, name_right VARCHAR,
         official_name VARCHAR, alt_name VARCHAR, ref VARCHAR, road_class INTEGER, "use" INTEGER,
         link INTEGER, modes_forward INTEGER, modes_backward INTEGER, destination INTEGER,
@@ -43,14 +43,15 @@ SCHEMAS = {
         forward VARCHAR, backward VARCHAR""",
     "way_map": "way_id BIGINT, segment_id VARCHAR, source VARCHAR, from_frac DOUBLE, to_frac DOUBLE",
     "skipped": "segment_id VARCHAR, source VARCHAR, reason VARCHAR",
+    "inferences": "segment_id VARCHAR, source VARCHAR, reason VARCHAR",
 }
 GROUP = 16_384
 
 
 def compatible(data: dict) -> bool:
-    """Current transforms and the previous format with its separate map."""
+    """Read older completed transforms, including format 2 with its separate map."""
     return data.get("format") == 2 or (
-        data.get("format") == FORMAT and data.get("routing_rules") == ROUTING_RULES
+        data.get("format") in (3, FORMAT) and data.get("routing_rules") == ROUTING_RULES
     )
 
 

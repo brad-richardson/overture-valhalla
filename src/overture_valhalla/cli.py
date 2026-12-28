@@ -183,10 +183,19 @@ def _build(args) -> int:
     print("segments used")
     for source, n in result.pop("rows"):
         print(f"  {source:<50}{n:>12,}")
+    enabled = result.pop("infer_roundabouts")
+    print(f"roundabout inference: {'on' if enabled else 'off'}")
+    inferences = result.pop("inferences")
     skipped = result.pop("skipped")
     seconds = result.pop("seconds")
     for label, value in result.items():
         print(f"{label:<52}{value:>12,}")
+    if inferences:
+        print(
+            f"segments with interpretations during conversion, including later overrides (ids in {args.out / 'inferences.parquet'})"
+        )
+        for reason, n in inferences:
+            print(f"  {reason:<50}{n:>12,}")
     if skipped:
         print(f"segments with something left out (ids in {args.out / 'skipped.parquet'})")
         for reason, n in skipped:

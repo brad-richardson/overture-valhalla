@@ -139,7 +139,8 @@ tables! {
     speeds:"way_id:long kmh during:text rule_index",
 
     skipped:"segment_id:text source:text reason:text",
+    inferences:"segment_id:text source:text reason:text",
     pieces:"segment_id:text way_id:long start_connector:text end_connector:text
         from_frac:float to_frac:float car_forward:bool car_backward:bool",
-    branches:"node_id:long way_id:long leaves:bool bearing:float link:bool exit_left:text exit_right:text",
+    branches:"node_id:long way_id:long leaves:bool bearing:float link:bool exit_left:text exit_right:text segment_id:text source:text",
 }

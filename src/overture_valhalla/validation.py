@@ -105,7 +105,7 @@ def _table(data: dict) -> dict:
         "Python source": data["python_source_sha256"][:12],
     }
     rows.update(data["versions"])
-    rows.update(data["options"])
+    rows.update({k: v for k, v in data["options"].items() if k != "roundabouts"})
     for i, source in enumerate(data["sources"], 1):
         rows[f"Source {i}"] = (
             f"{source['name']} ({source['type']}) " + source.get("sha256", "no hash")[:12]
@@ -125,7 +125,20 @@ def _cell(value):
 
 def _provenance(area: str, pair: tuple[dict, dict]) -> list[str]:
     left, right = map(_table, pair)
-    rows = ["", f"### {area}", "", "| Build detail | Before | After |", "|---|---|---|"]
+    before, after = (data["coverage"].get("inferences_by_reason") for data in pair)
+    rows = [
+        "",
+        f"### {area}",
+        "",
+        "| Consumer interpretation | Before | After |",
+        "|---|---:|---:|",
+    ]
+    states = ["on" if data["options"]["roundabouts"] else "off" for data in pair]
+    rows.append(f"| Roundabout inference | {states[0]} | {states[1]} |")
+    for reason in sorted(set(before or {}) | set(after or {})):
+        values = ["—" if counts is None else counts.get(reason, 0) for counts in (before, after)]
+        rows.append(f"| {_cell(reason)} | {values[0]} | {values[1]} |")
+    rows.extend(["", "| Build detail | Before | After |", "|---|---|---|"])
     for key in left | right:
         if key != "Build ID" and left.get(key) == right.get(key):
             continue
@@ -160,7 +173,9 @@ def save(
         "## Builds",
         "",
         (
-            f"Valhalla {VERSION}. Each table shows the two build IDs and only the fields that differ. "
+            f"Valhalla {VERSION}. Consumer interpretations count distinct segments per reason, "
+            "including decisions superseded later. A segment can appear in several rows. These counts "
+            "do not measure errors or changed trips. Build details show IDs and changed fields. "
             "Hashes show the first 12 characters. The JSON report includes the full values."
         ),
     ]

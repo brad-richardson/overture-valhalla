@@ -6,7 +6,15 @@ Build routing tiles for an **unmodified** [Valhalla](https://github.com/valhalla
 builds its road network from OpenStreetMap (OSM) files. Here there is no OSM file and no conversion to an OSM format,
 and you can trace a route back to the source segments.
 
-This is a prototype that you run yourself. It comes without support or any promise about its results.
+**How well can we route on Overture today? What gaps do consumers have to work around?**
+We publish tools and [reproducible checks](docs/routing-evidence.md) so others can test the
+data, trace problems and verify fixes. This is a prototype you run yourself, without support
+or guarantees. Operating a hosted routing service is outside the project's scope.
+
+The builder reports [which segments needed interpretation](docs/input.md#consumer-interpretations)
+separately from rules it skipped. Roundabout detection from geometry is now **opt-in**.
+To keep the earlier behavior, set `infer_roundabouts = true` before the first
+`[[source]]` in your build configuration.
 
 ## What works today
 
@@ -135,7 +143,8 @@ For a country as large as Germany, see [large areas](docs/large-areas.md) first.
 
 ## How it compares with Valhalla on OSM
 
-We compared 400 trips per area. The table counts trips where the earlier check flagged no difference.
+We compared 400 trips per area. These historical results predate the change to opt-in
+roundabout inference. The table counts trips where the earlier check flagged no difference.
 It allowed the larger of 10% or one minute for travel time and the larger of 10% or half a kilometer
 for distance. It also counted trips that neither build could route. Different streets can give similar
 times and distances. [Current reports](docs/findings.md#release-check) show reachability and route

@@ -71,6 +71,7 @@ pub fn make(
     t: f64,
     options: &Options,
     skip: &mut BTreeSet<String>,
+    inferences: &mut BTreeSet<&'static str>,
 ) -> Result<Option<Way>> {
     let class = seg.get("class").text();
     let ferry = seg.get("subtype").text() == "water";
@@ -112,8 +113,8 @@ pub fn make(
         _ if usage == CROSSING => 1,
         _ => surface,
     };
-    let mut forward = access(seg, default, t, "forward", skip)?;
-    let mut backward = access(seg, default, t, "backward", skip)?;
+    let mut forward = access(seg, default, t, "forward", skip, inferences)?;
+    let mut backward = access(seg, default, t, "backward", skip, inferences)?;
     let modes = forward.modes | backward.modes;
     if modes == 0 {
         skip.insert(if default == 0 {

@@ -71,6 +71,15 @@ pub fn rounded_speed(value: f64) -> Result<i32> {
         .ok_or_else(|| "speed outside INTEGER range".into())
 }
 
+// Keep diagnostics and the emitted restriction on the same set of modes.
+fn limit_modes(kind: i32) -> i32 {
+    if kind == MAX_AXLES {
+        TRUCK
+    } else {
+        CAR | TRUCK | TAXI | BUS | HOV
+    }
+}
+
 /// The largest allowed value in centimetres, tens of kg or axles.
 fn limit(vehicle: Cell) -> Result<Option<(i32, i64)>> {
     let adjust = matches!(
@@ -129,6 +138,7 @@ pub fn access<'a>(
     t: f64,
     heading: &str,
     skip: &mut BTreeSet<String>,
+    inferences: &mut BTreeSet<&'static str>,
 ) -> Result<Access<'a>> {
     let mut allowed = default;
     let mut destination = 0;
@@ -172,6 +182,7 @@ pub fn access<'a>(
                         .items()
                         .all(|v| v.get("comparison").text().starts_with("greater"))
                 {
+                    inferences.insert("separate_vehicle_limits");
                     for key in conditions.into_iter().flatten() {
                         limits.entry(key).or_default().0 |= modes;
                     }
@@ -210,6 +221,9 @@ pub fn access<'a>(
                 timed.push((TIMED_DESTINATION, modes, during));
             }
         } else if denied && direction.present() {
+            if !named.present() && modes & FOOT == 0 && allowed & FOOT != 0 {
+                inferences.insert("pedestrians_exempt_from_oneway");
+            }
             wrong_way |= modes;
         } else if denied
             || using
@@ -226,8 +240,19 @@ pub fn access<'a>(
             allowed |= modes;
             if direction.present() {
                 wrong_way &= !modes;
+            } else if wrong_way & modes != 0 {
+                inferences.insert("directional_ban_preserved");
+            }
+            if limits
+                .iter()
+                .any(|(&(kind, _), &(restricted, _))| restricted & modes & limit_modes(kind) != 0)
+            {
+                inferences.insert("vehicle_limit_preserved");
             }
             if purposes {
+                if modes != 0 && recognized.items().any(|p| p.text() == "as_private") {
+                    inferences.insert("private_as_destination");
+                }
                 destination |= modes;
             } else {
                 destination &= !modes;
@@ -246,13 +271,7 @@ pub fn access<'a>(
     allowed &= !wrong_way;
     let mut restrictions = BTreeSet::new();
     for ((kind, mut value), (modes, exempt)) in limits {
-        let checked = modes
-            & allowed
-            & (if kind == MAX_AXLES {
-                TRUCK
-            } else {
-                CAR | TRUCK | TAXI | BUS | HOV
-            });
+        let checked = modes & allowed & limit_modes(kind);
         if kind == MAX_WEIGHT && seg.get("short_tons").flag() {
             value = checked_limit((value as f64 / SHORT_TON).round_ties_even(), 0)?;
         }

@@ -319,8 +319,9 @@ The [experimental Linux wheel](https://github.com/brad-richardson/overture-valha
 made conversion faster on every extract. These measurements describe that trial.
 For current installation instructions, see [the packaged converter](worker-wheels.md).
 
-The CLI and Python entry point run the same binary. Each invocation reads one
-[format 3 part](worker.md), writes nine Zstd Parquet files and seals a receipt.
+The CLI and Python entry point ran the same binary. Each invocation read one
+format 3 part, wrote nine Zstd Parquet files and sealed a receipt. The
+[current worker](worker.md) adds an inference report.
 [Hosted trials](https://github.com/brad-richardson/overture-valhalla/actions/runs/52154933157)
 built and installed native wheels on Ubuntu 24.04 x86-64 and ARM64. Tests ran with
 Rust removed from the search path. They covered repeated coordinates, close speed

@@ -74,11 +74,15 @@ in the config. They become Valhalla's admin database.
 | `road_flags` `is_covered` | |
 | `routes` `name`, `symbol`, `wikidata` | Only the number is used in instructions. |
 | `names` translations | They need an admin database that says which languages to use where. Ours, from Overture's divisions, has no default language for a country. Without one, every translation would be read out. |
-| `access_restrictions` with two `vehicle` conditions at once, or a minimum size | |
+| `access_restrictions` combining vehicle conditions, or a minimum size | Supported upper bounds in a denial without time or purpose conditions are interpreted as independent limits. See `separate_vehicle_limits` below. |
 | `access_restrictions` `denied` only for some purposes or people | |
 | A closed road that `during` opens at certain times | Valhalla ignores time rules if a request has no time, so the road would always be open. We keep it closed. |
 | `during` with `sunrise` or `sunset` | The tile build prints how many. |
 | `sources`, `version`, `bbox`, `theme`, `type` | Not about routing. |
+
+See [consumer interpretations](input.md#consumer-interpretations) for the access
+rules and inferred attributes reported in `inferences.parquet`. Detection of roundabouts
+from geometry requires `infer_roundabouts = true`.
 
 The transform records skipped segments and rules in `skipped.parquet`. The native writer runs
 later and reports unrecognized times in its log and tile manifest. See [routing evidence](routing-evidence.md)

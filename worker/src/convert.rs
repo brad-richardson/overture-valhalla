@@ -26,6 +26,11 @@ impl Worker {
     pub fn convert(&mut self, seg: Cell) -> Result<()> {
         let mut line = Line::new(seg.get("wkb").blob())?;
         let mut skip = BTreeSet::new();
+        // Record each interpretation once even when both directions or several runs use it.
+        let mut inferences = BTreeSet::new();
+        if seg.get("roundabout").flag() {
+            inferences.insert("roundabout_from_geometry");
+        }
         for (c, n) in seg.get("connectors").items().zip(seg.get("nodes").items()) {
             if !line.cut(
                 c.get("at").float(),
@@ -88,7 +93,7 @@ impl Worker {
                 continue;
             }
             let t = (vs[a].frac + vs[end].frac) / 2.;
-            let Some(w) = way::make(seg, t, &self.options, &mut skip)? else {
+            let Some(w) = way::make(seg, t, &self.options, &mut skip, &mut inferences)? else {
                 continue;
             };
             if let Some((first, last, prev)) = runs.last_mut() {
@@ -173,6 +178,8 @@ impl Worker {
                                 Bit(w.columns[2] != 0),
                                 Text(&names::text(&point.exit_left)),
                                 Text(&names::text(&point.exit_right)),
+                                Text(id),
+                                Text(source),
                             ])?;
                         }
                     }
@@ -190,6 +197,11 @@ impl Worker {
                     Bit(w.cars[1]),
                 ])?;
             }
+        }
+        for reason in inferences {
+            self.out
+                .inferences
+                .row([Text(id), Text(source), Text(reason)])?;
         }
         for reason in skip {
             self.out

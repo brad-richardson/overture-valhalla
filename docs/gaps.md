@@ -1091,7 +1091,8 @@ default is anything beyond a hiking trail. Without the grade, walking routes can
 
 **Lost in:** Schema.
 
-**This build:** Finds roundabouts from the shape of the roads: see [below](#inferred-roundabouts).
+**This build:** Optionally detects roundabouts from geometry. The figures below used
+[inference](#inferred-roundabouts).
 
 **Size:** Massachusetts: 24.6 km of OSM's roundabouts aren't found by inference. For how much inference finds, see
 [below](#inferred-roundabouts).
@@ -2227,7 +2228,7 @@ The build looks for loops of one-way roads with these traits:
 - joined by at least three other roads, not counting driveways, parking aisles and service roads.
 
 It doesn't follow those roads or link roads, so circular drives, loops of houses and highway
-junctions aren't taken for roundabouts. Set `infer_roundabouts = false` to turn this off.
+junctions aren't taken for roundabouts. Detection is off by default. Set `infer_roundabouts = true` to reproduce this check.
 
 **Boston:**
 
