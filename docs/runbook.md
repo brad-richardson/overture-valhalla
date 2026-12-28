@@ -126,7 +126,7 @@ uv run overture-valhalla build data/lu.toml --out build/first --checkpoint build
 uv run overture-valhalla resume build/prepared --out build/retry
 ```
 
-The first command verifies and combines the sources, places points, identifies roundabouts and
+The first command verifies and combines the sources, places points, optionally identifies roundabouts and
 assigns connector node IDs. It saves that state, then continues through normal conversion.
 After the `complete` marker appears you can copy the entire checkpoint and run the second
 command with no config, original inputs or setup SQL. The snapshot includes road data and source

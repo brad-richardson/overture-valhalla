@@ -195,7 +195,8 @@ def main() -> None:
         print("Overture doesn't say which side traffic keeps to. The config says right: check it.")
     if not config.exists():
         lines = [f"# {args.name}, Overture {release}. Written by examples/fetch.py.",
-                 f'driving_side = "{side or "right"}"']  # fmt: skip
+                 f'driving_side = "{side or "right"}"',
+                 '# infer_roundabouts = true  # Opt in to detecting roundabouts from geometry.']  # fmt: skip
         for file, kind in (("segments", "segment"), ("points", "infrastructure"),
                            ("division_areas", "division_area"), ("divisions", "division")):  # fmt: skip
             label = "overture" if kind == "segment" else f"overture-{file.replace('_', '-')}"

@@ -6,11 +6,16 @@ laptop without object storage, a scheduler, Valhalla or neighboring parts.
 
 ## Compatibility
 
-The plan, each result receipt and the final build manifest carry `format` (3) and
+The plan, each result receipt and the final build manifest carry `format` (4) and
 `routing_rules` (1). Bump the former for incompatible changes to the handoff, including
 schemas or ID assignment. Bump the latter for changes in routing semantics, even when
-the same columns can represent them. Regenerate older checkpoints. Existing format 2
-transforms remain readable with their matching sorted maps.
+the same columns can represent them. Regenerate older checkpoints. Completed formats 2 and 3
+remain readable, with a matching sorted map required for format 2.
+
+Format 4 adds the `inferences` report and carries the segment ID and source on
+`branches` so the resolver can attribute exit numbers without fetching ways.
+The routing rules for a given set of resolved options are unchanged. Preparation now
+defaults `infer_roundabouts` to false and saves the choice in `options.roundabouts`.
 
 Each receipt identifies the `producer` by name and version. The manifest records
 distinct producers in part order in `workers`. Preparation and assembly also
@@ -58,8 +63,8 @@ Write Zstd Parquet files with the same numbered suffix, including typed empty fi
 [The table definitions](../src/overture_valhalla/records.py) specify column order and
 types. Emit `ways` in increasing ID order with the original segment ID, source and
 start and end fractions. Preserve `shape_index` in `waynodes` and `rule_index` in
-`access` and `speeds`. Also return `points`, `pieces`, `branches`, `skipped` and
-`rules`. The last is the [projection of original turn and sign rows](../worker/src/main.rs)
+`access` and `speeds`. Also return `points`, `pieces`, `branches`, `skipped`, `inferences`
+and `rules`. The last is the [projection of original turn and sign rows](../worker/src/main.rs)
 with their nested types intact. Assembly resolves cross-part turns and signs, merges
 reports and optionally projects a sorted map from the ways.
 
@@ -74,6 +79,8 @@ numeric order, regardless of completion order.
 
 For [split assembly](objects.md#use-a-separate-writer-host), a resolution ID identifies
 a sealed JSON object with the format, routing rules, checkpoint digest and an ordered
-`receipts` list of result digests. Its `files` inventory covers `restrictions`, `signs`
-and `skipped` with the part count as their suffix. The writer host reads those
+`receipts` list of result digests. Its `files` inventory covers `restrictions`, `signs`,
+`skipped` and `inferences` with the part count as their suffix. Workers emit each
+[interpretation](input.md#consumer-interpretations) once per segment and reason.
+The resolver alone emits `exit_number_from_bearing`. Assembly deduplicates its rows. The writer host reads those
 exact attempts again and verifies the remaining tables before publishing the build.

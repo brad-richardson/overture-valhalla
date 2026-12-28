@@ -11,7 +11,7 @@ from pathlib import Path
 
 PART_TABLES = ("ways", "waynodes", "points", "access", "speeds")
 RESOLVED = ("restrictions", "signs")
-REPORTS = {"way_map.parquet", "skipped.parquet"}
+REPORTS = {"way_map.parquet", "skipped.parquet", "inferences.parquet"}
 
 
 def verify(folder):
@@ -20,8 +20,8 @@ def verify(folder):
         raise SystemExit("Missing manifest.json. Run overture-valhalla build again.")
     data = json.loads(path.read_text())
     if (
-        data.get("format") not in (2, 3)
-        or (data["format"] == 3 and data.get("routing_rules") != 1)
+        data.get("format") not in (2, 3, 4)
+        or (data["format"] >= 3 and data.get("routing_rules") != 1)
         or not isinstance(data.get("build_id"), int)
     ):
         raise SystemExit("Unsupported build manifest. Run overture-valhalla build again.")
@@ -34,7 +34,9 @@ def verify(folder):
     }
     parts = sum(name.startswith("ways.") for name in files)
     expected = REPORTS | {f"{name}.{i:04}.parquet" for i in range(parts) for name in PART_TABLES}
-    if data["format"] == 3 and "way_map.parquet" not in files:
+    if data["format"] < 4:
+        expected.remove("inferences.parquet")
+    if data["format"] >= 3 and "way_map.parquet" not in files:
         expected.remove("way_map.parquet")
     expected.update(f"{name}.{parts:04}.parquet" for name in RESOLVED)
     if "admins.parquet" in files:
@@ -115,7 +117,7 @@ def adapt(folder, spill, data):
                 key=lambda name: int(name.split(".")[1]),
             )
             columns = "* EXCLUDE (rule_index)" if table in ("access", "speeds") else "*"
-            if table == "ways" and data["format"] == 3:
+            if table == "ways" and data["format"] >= 3:
                 # Attribution stays in Parquet. The native writer receives routing fields only.
                 columns = "* EXCLUDE (segment_id, source, from_frac, to_frac)"
             print(len(names), flush=True)
@@ -157,7 +159,7 @@ def record_rejections(rejected, manifest, folder):
             current = json.loads((folder / "manifest.json").read_text())
             if current["build_id"] != data["build_id"] or current["files"] != data["files"]:
                 raise SystemExit("Build folder does not match the tile build.")
-            if data["format"] == 3:
+            if data["format"] >= 3:
                 count = sum(k.startswith("ways.") for k in data["files"])
                 path = [glob.escape(str(folder / f"ways.{i:04}.parquet")) for i in range(count)]
             else:

@@ -51,6 +51,7 @@ def test_resolution_fetches_disjoint_tables_and_matches_local(project, tmp_path,
         "signs.0004.parquet",
         "restrictions.0004.parquet",
         "skipped.0004.parquet",
+        "inferences.0004.parquet",
     }
     assert store.resolve(plan_id, reversed(receipts)) == ref
     # A new client and only the resolution ID are enough on the writer host.
@@ -65,10 +66,11 @@ def test_resolution_fetches_disjoint_tables_and_matches_local(project, tmp_path,
         + [
             f"{t}.{i:04}.parquet"
             for i in range(4)
-            for t in ("ways", "waynodes", "points", "access", "speeds", "skipped")
+            for t in ("ways", "waynodes", "points", "access", "speeds", "skipped", "inferences")
         ]
     )
     assert result["turn restrictions"] == result["signs"] == 1
+    assert result["inferences"] == [("pedestrians_exempt_from_oneway", 1)]
     actual, expected = [json.loads((p / "manifest.json").read_text()) for p in (out, control)]
     for field in ("coverage", "workers", "sources", "options"):
         assert actual[field] == expected[field]
@@ -85,6 +87,7 @@ def test_zero_part_resolution(project, tmp_path):
     ref = store.resolve(plan_id, receipts)
     result = store.materialize(ref, out, export_map=False)
     assert result["skipped"] == [("rail segment", 1)]
+    assert result["inferences"] == []
     assert result["signs"] == result["turn restrictions"] == 0
     assert not (out / "way_map.parquet").exists()
 

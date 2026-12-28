@@ -140,3 +140,34 @@ def test_endpoint_offsets_show_on_a_single_rerun():
     details = "\n".join(validation._endpoints(row))
     assert "0.000000, 0.001000 (111.2 m away)" in details
     assert "2026-12-04T09:00" in details
+
+
+def test_comparison_shows_interpretations_even_when_counts_agree(
+    project, tmp_path, monkeypatch, capsys
+):
+    from test_build import _ring
+
+    cfg, _ = project(mine=_ring())
+    enabled = tmp_path / "enabled.toml"
+    enabled.write_text("infer_roundabouts = true\n" + cfg.read_text())
+    monkeypatch.setattr(validation, "build_image", lambda: None)
+    monkeypatch.setattr(
+        validation, "compare", lambda a, b, trips: [Change(t, None, None) for t in trips]
+    )
+    out = tmp_path / "comparison"
+    monkeypatch.setattr(
+        "sys.argv", ["ov", "compare", str(cfg), str(enabled), str(TRIPS), "--out", str(out)]
+    )
+    assert cli.main() == 0
+    text = (out / "report.md").read_text()
+    assert "| Roundabout inference | off | on |" in text
+    assert "| roundabout_from_geometry | 0 | 4 |" in text
+    assert "| pedestrians_exempt_from_oneway | 4 | 4 |" in text
+    area = json.loads((out / "report.json").read_text())["areas"]["local"]
+    assert area["after"]["coverage"]["inferences_by_reason"]["roundabout_from_geometry"] == 4
+
+    monkeypatch.setattr("sys.argv", ["ov", "build", str(cfg), "--out", str(tmp_path / "cli")])
+    assert cli.main() == 0
+    stdout = capsys.readouterr().out
+    assert "roundabout inference: off" in stdout
+    assert "inferences.parquet" in stdout

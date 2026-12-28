@@ -37,7 +37,7 @@ class Options(NamedTuple):
     drive_on_right: bool
     cars_on_ferries: bool = False
     alternate_names: bool = False
-    roundabouts: bool = True
+    roundabouts: bool = False
 
 
 class Piece(NamedTuple):
@@ -61,6 +61,8 @@ class Branch(NamedTuple):
     link: bool
     left: str
     right: str
+    segment_id: str
+    source: str
 
 
 class Batch(NamedTuple):
@@ -131,7 +133,7 @@ def connect(con, part: int, out: Path) -> dict[str, int]:
         return [literal(path) for path in files]
 
     with records.Records(
-        out, part, (*records.GLOBAL, "skipped"), db=con, scratch=("labels",)
+        out, part, records.GLOBAL + records.REPORTS, db=con, scratch=("labels",)
     ) as files:
         if not part:
             return counts
@@ -172,8 +174,9 @@ def connect(con, part: int, out: Path) -> dict[str, int]:
             "FROM read_parquet(?, hive_partitioning=false) ORDER BY node_id, way_id",
             paths("branches"),
         )
-        for way, number in _exit_numbers(Branch(*row) for row in rows):
-            label(way, "number", number)
+        for branch, number in _exit_numbers(Branch(*row) for row in rows):
+            label(branch.way, "number", number)
+            files.emit("inferences", branch.segment_id, branch.source, "exit_number_from_bearing")
         files.flush("labels")
         for way, group in groupby(
             _rows(con, "FROM ov_resolution.labels ORDER BY way_id, ordinal"), key=lambda r: r[0]
@@ -192,8 +195,8 @@ def connect(con, part: int, out: Path) -> dict[str, int]:
     return counts
 
 
-def _exit_numbers(branches: Iterable[Branch]) -> Iterable[tuple[int, str]]:
-    """(way, exit number) where a point numbers the left and right exits separately.
+def _exit_numbers(branches: Iterable[Branch]) -> Iterable[tuple[Branch, str]]:
+    """(branch, exit number) where a point numbers the left and right exits separately.
 
     Other ways out of the point keep its plain exit number. So does a two-way ramp: Valhalla would
     show a number on it to traffic coming the other way too.
@@ -201,6 +204,7 @@ def _exit_numbers(branches: Iterable[Branch]) -> Iterable[tuple[int, str]]:
     for _, group in groupby(branches, key=lambda b: b.node):
         at = list(group)
         both_ways = {b.way for b in at if not b.leaves}
+        outgoing = {b.way: b for b in at if b.leaves}
         # Traffic may arrive from more than one side, as on a two-way road, and what is left for one is
         # right for the other. The exits are for those who turn least to take them.
         sides: dict[tuple[int, int], tuple[float, Branch]] = {}
@@ -222,9 +226,9 @@ def _exit_numbers(branches: Iterable[Branch]) -> Iterable[tuple[int, str]]:
         if others and others[0][0] - turn < CLEAR:
             continue
         if b.left and left not in both_ways:
-            yield left, b.left
+            yield outgoing[left], b.left
         if b.right and right not in both_ways:
-            yield right, b.right
+            yield outgoing[right], b.right
 
 
 def _leaving(pieces: list[Piece], connector: str, heading: str | None) -> list[int]:

@@ -406,7 +406,7 @@ def test_part_versions_and_optional_export(project, tmp_path, monkeypatch):
     part = cache / "0000"
     receipt = json.loads((part / "plan.json").read_text())
     prepared = json.loads((plan / "plan.json").read_text())
-    assert receipt["format"] == prepared["format"] == 3
+    assert receipt["format"] == prepared["format"] == 4
     assert receipt["routing_rules"] == prepared["routing_rules"] == 1
     assert receipt["producer"] == loader.Rust.installed().producer
     assert "way_map.0000.parquet" not in receipt["files"]
@@ -425,7 +425,7 @@ def test_part_versions_and_optional_export(project, tmp_path, monkeypatch):
     assert cli.main() == 0
     data = json.loads((out / "manifest.json").read_text())
     assert data["workers"] == [producer]
-    assert data["format"] == 3 and data["routing_rules"] == 1
+    assert data["format"] == 4 and data["routing_rules"] == 1
     assert "way_map.parquet" not in data["files"] and not (out / "way_map.parquet").exists()
     (way,) = parquet(out / "ways.0000.parquet")
     assert (way["segment_id"], way["source"], way["from_frac"], way["to_frac"]) == (

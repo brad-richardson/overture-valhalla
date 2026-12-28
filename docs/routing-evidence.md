@@ -17,6 +17,30 @@ gap numbers. They describe particular releases and examples.
 | Point attachment · [31](gaps.md#31-signals-stops-and-gates-are-not-linked-to-roads) | The input used here has infrastructure coordinates and source tags. The converter infers attachment by matching road vertices. The [Massachusetts comparison](findings.md#signals-stops-and-gates) measured where that agrees with source links. | Test the attachment and facing direction before testing turn costs. Count ambiguous positions separately. |
 | Time text · [45](gaps.md#45-times-are-run-together) | São Paulo segment `1a4b6536-b2b7-4eae-ac14-728a930ecb17` has `Mo-Fr17:0019:00` in the published 2026-12-16.0 access rule. The same text reaches the native writer. | Check the release text again and compare with the underlying source before inferring an intended schedule. Never silently supply missing punctuation. |
 
+### Roundabout inference on the same roads
+
+We ran the [400 Boston trips](../checks/trips/boston.csv) twice on the cached
+2026-11-18.0 Boston extract with Valhalla 3.9.3, driving on the right and time zones
+off. Only `infer_roundabouts` changed. Both builds routed every trip.
+
+| Observation | Off | On |
+|---|---:|---:|
+| Segments marked from loop geometry | 0 | 320 |
+| Segments where a directional ban survived a general allowance | 2,722 | 2,722 |
+| Segments where a vehicle limit survived an allowance | 49 | 49 |
+| Distinct segments with any recorded interpretation | 23,363 | 23,363 |
+
+The same total hides a difference. All 320 newly marked segments already had
+another recorded interpretation. Eight trips changed shape (six car, one bicycle
+and one pedestrian), 97 changed travel time and four exceeded the distance
+threshold. This comparison isolates the effect of the setting. It cannot tell
+which route was better. The [earlier OSM comparison](gaps.md#inferred-roundabouts)
+used a separate reference to evaluate the detector.
+
+To repeat the check, [compare two configurations](compare.md#check-an-inference)
+using the same inputs. Inspect [the reported decisions](input.md#consumer-interpretations)
+independently of trip alarms. A later access rule can override an earlier decision.
+
 ## Valhalla and the native writer
 
 | Observation | Evidence and scope | Control or next check |
