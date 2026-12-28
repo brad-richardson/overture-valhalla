@@ -9,7 +9,9 @@ import tempfile
 import time
 import uuid
 from contextlib import contextmanager
+from datetime import datetime
 from functools import partial
+from itertools import pairwise
 from pathlib import Path
 from threading import Event, Thread
 
@@ -79,6 +81,54 @@ def peak_disk(folder):
         thread.join()
 
 
+# Exclusive intervals ending at each marker. Stock TIMING lines print whole
+# seconds, so use their UTC timestamps instead. Do not add nested timers.
+STAGES = {
+    "[OV] writer": "Configuration",
+    "[OV] diagnostics": "Parquet verification and native writer",
+    "[OV] valhalla": "Diagnostics and admin database",
+    "graphbuilder.cc::BuildEdges": "Edge construction and sorting",
+    "graphbuilder.cc::Build": "Local tiles and classification",
+    "graphenhancer.cc::Enhance": "Graph enhancement",
+    "hierarchybuilder.cc::Build": "Hierarchy and intervening stages",
+    "shortcutbuilder.cc::Build": "Shortcuts",
+    "restrictionbuilder.cc::Build": "Restrictions and elevation",
+    "graphvalidator.cc::Validate": "Validation and binning",
+    "[OV] finalize": "Valhalla cleanup and exit",
+    "[OV] complete": "Graph finalization",
+}
+
+
+def stage_times(log):
+    """Require every boundary once, in order, so a changed log cannot mislabel work."""
+    marks = []
+    for line in log.splitlines():
+        if " [OV] " in line:
+            marker = line[line.index("[OV]") :]
+        elif " [TIMING] " in line:
+            marker = line.split(" [TIMING] ", 1)[1].split()[0].rsplit("/", 1)[-1]
+            if marker not in STAGES:
+                continue
+        else:
+            continue
+        marks.append((marker, datetime.fromisoformat(line[:26])))
+    if [key for key, _ in marks] != ["[OV] start", *STAGES]:
+        raise ValueError(f"Unexpected native timing markers: {[key for key, _ in marks]}")
+    times = {
+        STAGES[key]: (end - start).total_seconds() for (_, start), (key, end) in pairwise(marks)
+    }
+    if min(times.values()) < 0:
+        raise ValueError("Native stage clock moved backwards")
+    return times
+
+
+def timing_table(before, after):
+    rows = ["| Native stage | One host | Three conversion jobs |", "|---|---:|---:|"]
+    for stage, seconds in before["stages"].items():
+        rows.append(f"| {stage} | {seconds:.2f} s | {after['stages'][stage]:.2f} s |")
+    return "\n".join(rows)
+
+
 def native(out, area):
     """Keep tiles private to the job. Transfer only per-trip fingerprints."""
     runtime.build_image()
@@ -89,21 +139,34 @@ def native(out, area):
         # Read the writer container's peak before Docker removes its cgroup.
         make = [
             "--user", f"{os.getuid()}:{os.getgid()}", "-e", "HOME=/tiles",
-            "-e", "TIMEZONES=0", "-e", f"EXPECTED_VALHALLA_VERSION={runtime.VERSION}",
+            "-e", "TIMEZONES=0", "-e", "OV_TIMINGS=1", "-e", f"EXPECTED_VALHALLA_VERSION={runtime.VERSION}",
             "-v", f"{out.resolve()}:/load:ro", "--entrypoint", "bash", runtime.BUILDER,
-            "-ec", "build_tiles.sh; cat /sys/fs/cgroup/memory.peak > /tiles/peak",
+            "-ec", "build_tiles.sh 2>&1; cat /sys/fs/cgroup/memory.peak > /tiles/peak",
         ]  # fmt: skip
+
+        def built(log):
+            nonlocal builder_seconds, output
+            builder_seconds = time.monotonic() - start
+            output = log
+
+        builder_seconds, output = 0.0, ""
         start = time.monotonic()
         with (
             peak_disk(tiles) as disk,
-            runtime._service(f"ov-bench-{uuid.uuid4().hex}", make, tiles) as call,
+            runtime._service(f"ov-bench-{uuid.uuid4().hex}", make, tiles, on_built=built) as call,
         ):
             seconds = time.monotonic() - start
             made = compare.travel(call, out, trips)
         if not any(made.values()):
             raise ValueError("No trips routed")
         report = json.loads((tiles / "graph/manifest.json").read_text())["tiles"]
+        stages = stage_times(output)
         return {
+            "stages": {
+                "Builder container overhead": builder_seconds - sum(stages.values()),
+                **stages,
+                "Stock service startup": seconds - builder_seconds,
+            },
             "version": runtime.VERSION,
             "seconds": seconds,
             "memory": int((tiles / "peak").read_text()),
@@ -242,6 +305,10 @@ All {len(trips)} trip results matched ({sum(bool(v) for v in trips.values())} ro
 | Writer cgroup peak memory | {before["memory"] / 1e6:.1f} MB | {after["memory"] / 1e6:.1f} MB |
 | Sampled tile directory peak | {before["disk"] / 1e6:.1f} MB | {after["disk"] / 1e6:.1f} MB |
 | Final graph | {before["tiles"] / 1e6:.1f} MB | {after["tiles"] / 1e6:.1f} MB |
+
+{timing_table(before, after)}
+
+Native intervals divide the build and startup total above. Both columns build tiles on one host.
 
 Preparation directory peak sampled at {reference["prep_peak"] / 1e6:.1f} MB.
 Parts ranged from {min(sizes) / 1e6:.2f} to {max(sizes) / 1e6:.2f} MB and {min(costs):.2f} to {max(costs):.2f} s.

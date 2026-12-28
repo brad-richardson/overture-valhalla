@@ -1,8 +1,10 @@
 """A numeric way ID is meaningful only in the build that assigned it."""
 
 import hashlib
+import io
 import json
 import os
+import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -170,21 +172,13 @@ def test_native_adapter_orders_shapes_by_explicit_keys(project, tmp_path):
     script = Path(__file__).parents[1] / "docker/build_manifest.py"
     command = [sys.executable, script, out, settings, tmp_path / "tiles.json", "--stream"]
     env = {**os.environ, "VALHALLA_VERSION": "3.9.3"}
-    result = subprocess.run(command, env=env, check=True, capture_output=True, text=True)
+    stream = subprocess.check_output(command, env=env)
     assert not list(tmp_path.rglob("*.tsv"))
-    *parts, end = result.stdout.split("\n\n")
-    assert len(parts) == 7 and end == ""
-    assert all(part.startswith("1\n") for part in parts)
-    assert parts[2].splitlines()[1].endswith("\tdrive_on_right")
-    rows = parts[3].splitlines()[1:]
-    assert rows[0] == "way_id\tshape_index\tnode_id\tlon\tlat\tintersection"
-    assert [line.split("\t")[:2] for line in rows[1:]] == [
-        ["1", "0"],
-        ["1", "1"],
-        ["2", "0"],
-        ["2", "1"],
-        ["2", "2"],
-    ]
+    before, nodes = stream.split(b"1\nwaynodes-v1\n")
+    assert before.split(b"\n\n")[2].splitlines()[1].endswith(b"\tdrive_on_right")
+    assert struct.unpack_from("<I", nodes) == (5,)
+    assert struct.unpack_from("<5q5i", nodes, 4) == (1, 1, 2, 2, 2, 0, 1, 0, 1, 2)
+    assert nodes[4 + 5 * 40 :].startswith(bytes(4) + b"1\nway_id\ttype")
     # Repeated COPY to a regular file would lose all but the last part.
     with (tmp_path / "wrong").open("wb") as redirect:
         result = subprocess.run(
@@ -326,3 +320,36 @@ def test_omitting_export_replaces_old_map_and_keeps_attribution(project):
     with lookup.open_map(out) as mapping:
         assert mapping.read({1}, details=True) == [(1, "west", "roads", 0, 1)]
     assert "west" in compare.Build(out).segments({"west"}, "auto")
+
+
+def test_typed_way_nodes(monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).parents[1] / "docker"))
+    from build_manifest import way_nodes
+
+    def rows(count, substitutions=""):
+        return duckdb.sql(f"""
+            SELECT * {substitutions} FROM (
+                SELECT 12345678901::BIGINT way_id, i::INTEGER shape_index, i node_id,
+                       -70.25::DOUBLE lon, 42.5::DOUBLE lat, 1 AS intersection
+                FROM range({count}) t(i))""")
+
+    stream = io.BytesIO()
+    way_nodes(rows(0), stream)
+    assert stream.getvalue() == b"waynodes-v1\n" + bytes(4)
+    stream = io.BytesIO()
+    way_nodes(rows(300000), stream)
+    stream.seek(0)
+    assert stream.readline() == b"waynodes-v1\n"
+    seen = 0
+    while count := struct.unpack("<I", stream.read(4))[0]:
+        assert count <= 1_048_576
+        for fmt, first in zip("qiqddi", [12345678901, seen, seen, -70.25, 42.5, 1]):
+            values = stream.read(struct.calcsize(fmt) * count)
+            assert struct.unpack_from("<" + fmt, values) == (first,)
+        seen += count
+    assert seen == 300000 and not stream.read()
+    for expr in ("NULL::DOUBLE AS lon", "42::INTEGER AS lon"):
+        with pytest.raises(ValueError, match="waynodes"):
+            way_nodes(rows(1, f"REPLACE ({expr})"), io.BytesIO())
+    with pytest.raises(ValueError, match="waynodes"):
+        way_nodes(rows(0, "EXCLUDE (lon)"), io.BytesIO())

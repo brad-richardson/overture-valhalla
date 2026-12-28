@@ -90,6 +90,8 @@ and native tile construction each run on a single host.
 - [x] Extend the [hosted benchmark](../checks/benchmark_parts.py) through native tile
   construction and compare fixed trips. Track preparation, part sizes, retries,
   transfers, assembly, native memory and scratch disk.
+- [x] [Time native stages separately](large-areas.md#streaming-native-input) and
+  pass sorted way nodes to the native writer in typed batches.
 - [ ] Repeat the regional comparison on an existing cluster with workers already running.
 - [ ] If preparation limits scale, test distributed joins against the same partition plan
   and connector IDs. Budget separately for single-host native construction before a

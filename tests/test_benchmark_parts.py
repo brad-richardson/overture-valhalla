@@ -19,7 +19,8 @@ def bench(monkeypatch):
 
 def test_native_compares_routes_and_missing_trips(bench, monkeypatch, tmp_path):
     @contextmanager
-    def service(name, make, folder):
+    def service(name, make, folder, *, on_built):
+        on_built(log(bench))
         (folder / "peak").write_text("123")
         graph = folder / "graph"
         graph.mkdir()
@@ -38,6 +39,8 @@ def test_native_compares_routes_and_missing_trips(bench, monkeypatch, tmp_path):
 
     original = run()
     assert original["memory"] == 123
+    assert sum(original["stages"].values()) == pytest.approx(original["seconds"])
+    assert "Graph enhancement" in bench.timing_table(original, original)
     assert original["disk"] >= original["tiles"] > 0
     bench.compare_routes(original, run())
     trips["first"] = trips["first"]._replace(segments=("b", "a"))
@@ -52,3 +55,26 @@ def test_native_compares_routes_and_missing_trips(bench, monkeypatch, tmp_path):
     trips.clear()
     with pytest.raises(ValueError, match="No trips"):
         run()
+
+
+def log(bench):
+    markers = ["[OV] start", *bench.STAGES]
+    return "\n".join(
+        f"2026-12-28 23:59:59.{index:06}000 "
+        + (key if key.startswith("[OV]") else f"[TIMING] src/mjolnir/{key} took 0s")
+        for index, key in enumerate(markers)
+    )
+
+
+def test_native_timings(bench):
+    text = log(bench)
+    stages = bench.stage_times(text + "\n[other message]")
+    assert list(stages) == list(bench.STAGES.values())
+    assert set(stages.values()) == {0.000001}
+    for bad in (
+        text.replace("BuildEdges", "Other"),
+        text + "\n" + text,
+        text.replace("59.000003", "59.000000"),
+    ):
+        with pytest.raises(ValueError):
+            bench.stage_times(bad)

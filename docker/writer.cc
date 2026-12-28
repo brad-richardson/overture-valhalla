@@ -1,7 +1,7 @@
 // Write the files Valhalla's parseways/parserelations/parsenodes stages would have produced, so
 // that `valhalla_build_tiles -s constructedges` can build tiles with no OSM input.
 //
-// Reads a stream of TSV parts from build_manifest.py. Uses Valhalla's own structs, which are
+// Reads typed way nodes and text tables from build_manifest.py. Uses Valhalla's own structs, which are
 // internal and change between versions, so it has to be compiled against the release that will build
 // the tiles, and refuses any release it has not been tested with.
 
@@ -17,6 +17,7 @@
 #include <valhalla/mjolnir/timeparsing.h>
 
 #include <algorithm>
+#include <bit>
 #include <charconv>
 #include <filesystem>
 #include <fstream>
@@ -48,16 +49,22 @@ template <typename Int> Int number(const std::string& s) {
   return value;
 }
 
-// Each table starts with its part count. Each part has a header, then rows with
-// at least one tab, then an empty line. EOF inside any part is a hard failure.
-template <typename Row>
-void read_table(std::istream& in, const std::string& table, const std::string& header, Row row) {
+size_t part_count(std::istream& in, const std::string& table) {
   std::string line;
   if (!std::getline(in, line))
     throw std::runtime_error("missing table: " + table);
   const auto parts = number<size_t>(line);
   if (!parts)
     throw std::runtime_error("no parts for table: " + table);
+  return parts;
+}
+
+// Each text part has a header, then rows with at least one tab, then an empty line.
+// EOF inside any part is a hard failure.
+template <typename Row>
+void read_table(std::istream& in, const std::string& table, const std::string& header, Row row) {
+  std::string line;
+  const auto parts = part_count(in, table);
   const size_t width = std::count(header.begin(), header.end(), ' ') + 1;
   std::vector<std::string> fields;
   for (size_t part = 0; part < parts; ++part) {
@@ -79,6 +86,49 @@ void read_table(std::istream& in, const std::string& table, const std::string& h
       if (fields.size() != width)
         throw std::runtime_error(table + ": bad row: " + line);
       row(fields);
+    }
+  }
+}
+
+// Numeric Arrow buffers from build_manifest.py. No Valhalla struct crosses the pipe.
+template <typename T> void read_values(std::istream& in, T* data, size_t count) {
+  if (!in.read(reinterpret_cast<char*>(data), sizeof(T) * count))
+    throw std::runtime_error("incomplete part: waynodes");
+}
+
+template <typename Row> void read_way_nodes(std::istream& in, Row row) {
+  static_assert(std::endian::native == std::endian::little && sizeof(double) == 8);
+  std::string line;
+  const auto parts = part_count(in, "waynodes");
+  std::vector<int64_t> way, node;
+  std::vector<int32_t> shape, intersection;
+  std::vector<double> lon, lat;
+  for (size_t part = 0; part < parts; ++part) {
+    if (!std::getline(in, line) || line != "waynodes-v1")
+      throw std::runtime_error("unexpected waynodes header");
+    while (true) {
+      uint32_t count;
+      read_values(in, &count, 1);
+      if (!count)
+        break;
+      if (count > 1'048'576)
+        throw std::runtime_error("oversized waynodes batch");
+      auto column = [&](auto& values) {
+        values.resize(count);
+        read_values(in, values.data(), count);
+      };
+      column(way);
+      column(shape);
+      column(node);
+      column(lon);
+      column(lat);
+      column(intersection);
+      for (size_t i = 0; i < count; ++i) {
+        if (way[i] < 0 || shape[i] < 0 || node[i] < 0 || !(lon[i] >= -180 && lon[i] <= 180) ||
+            !(lat[i] >= -90 && lat[i] <= 90) || (intersection[i] != 0 && intersection[i] != 1))
+          throw std::runtime_error("invalid waynodes row");
+        row(way[i], shape[i], node[i], lon[i], lat[i], intersection[i]);
+      }
     }
   }
 }
@@ -284,8 +334,8 @@ void write(std::istream& in, const std::string& out, const char* rejected) {
       w.set_node_count(count);
       it = w;
     };
-    read_table(in, "waynodes", "way_id shape_index node_id lon lat intersection", [&](const auto& c) {
-      const auto shape_index = number<uint32_t>(c[1]);
+    read_way_nodes(in, [&](uint64_t way_id, uint32_t shape_index, uint64_t node_id,
+                           double lon, double lat, bool intersection) {
       if (shape_index == 0) {
         finish_way();
         ++way_index;
@@ -294,12 +344,10 @@ void write(std::istream& in, const std::string& out, const char* rejected) {
         expected_way = (*ways[way_index]).way_id();
         count = 0;
       }
-      if (way_index < 0 || shape_index != count++ || number<uint64_t>(c[0]) != expected_way)
+      if (way_index < 0 || shape_index != count++ || way_id != expected_way)
         throw std::runtime_error("way nodes do not match the ways");
-      const auto node_id = number<uint64_t>(c[2]);
-      const bool intersection = c[5] == "1";
       OSMNode n{node_id};
-      n.set_latlng(std::stod(c[3]), std::stod(c[4]));
+      n.set_latlng(lon, lat);
       n.access_ = kAllAccess;
       n.intersection_ = intersection;
       describe(n);

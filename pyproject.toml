@@ -13,7 +13,13 @@ direct = [
 ]
 
 [dependency-groups]
-dev = ["numpy>=2.4", "overture-schema-theme-base>=2.1", "pytest", "ruff"]
+dev = [
+    "nanoarrow>=0.10",
+    "numpy>=2.4",
+    "overture-schema-theme-base>=2.1",
+    "pytest",
+    "ruff",
+]
 
 [build-system]
 requires = ["maturin==1.17.1"]

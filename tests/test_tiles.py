@@ -578,6 +578,10 @@ def test_writer_rejects_incomplete_or_extra_stream_data(project, image, tmp_path
         )
 
     write(stream).check_returncode()
+    nodes = stream.index(b"waynodes-v1\n") + len(b"waynodes-v1\n")
+    assert b"incomplete part: waynodes" in write(stream[: nodes + 7]).stderr
+    assert b"oversized waynodes" in write(stream[:nodes] + b"\xff" * 4).stderr
+    assert b"unexpected waynodes" in write(stream.replace(b"waynodes-v1", b"wrong")).stderr
     truncated = write(stream[:-1])
     assert truncated.returncode and b"incomplete part: restrictions" in truncated.stderr
     extra = write(stream + b"extra\n")
