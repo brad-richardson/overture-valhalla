@@ -151,3 +151,13 @@ def test_turns_count_the_signs_that_the_driver_meets(project, volume):
     assert {case: (d > 0) - (d < 0) for case, d in got.items()} == {
         case: want for case, (want, _) in CASES.items()
     }, got
+    # Exercise stock and corrected tiles against their own unsigned controls.
+    # A new release can start charging for the stop even when the optional pass
+    # has no further effect. Review the two deltas independently at each layout.
+    stock, patched = (dict(zip(CASES, costs, strict=True)) for costs in (before, after))
+    for layout in ("inside tile", "across tile boundary"):
+        signed, plain = f"stop {layout}", f"unsigned {layout}"
+        stock_delta = stock[signed] - stock[plain]
+        patched_delta = patched[signed] - patched[plain]
+        assert abs(stock_delta) < 0.1, (layout, stock_delta, patched_delta)
+        assert patched_delta > 0.1, (layout, stock_delta, patched_delta)

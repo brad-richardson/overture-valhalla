@@ -50,7 +50,31 @@ separately. To verify a future release, inspect changed rules at known locations
 and rerun the relevant [route cases](../checks/expected.toml) before changing
 conversion behavior.
 
+### When to remove an interpretation
+
+On Valhalla 3.9.3 and the published 2026-12-16.0 extracts, 14 of the 17
+[known-answer cases](cases.md#compare-the-source-and-the-tiles) passed.
+The three expected exceptions were the bicycle detour on Marshall Street
+and off-target endpoints for the Storrow Drive truck and bicycle dismount
+cases. An off-target result alone cannot establish that a restriction is wrong.
+
+We edited two segments in a separate Boston extract and reran the affected cases.
+
+| Segment | Published rules | Local control | Trip result |
+|---|---|---|---|
+| Marshall Street `6b46167a-1468-423b-b1d2-588368968d4c` | Backward denial without a mode | Limit the denial to `motor_vehicle` | Bicycle trip shortened from 519 m to 102 m, using the intended street |
+| Mount Vernon Street `ff6f6a94-3efc-4391-ad39-de55551634df` | Backward denial before truck destination access | Reverse the order | Trucks still detoured 887 m in one direction and used 283 m of the street in the other |
+
+These edits model potential changes. For a new release, check the actual lists
+in `expected.json`, including walking access on Taylor Street
+(`7290f470-180c-4573-ab93-4444acbad9b4`). Look at the counts across cities,
+rerun the affected modes with and without the workaround and preserve cases for
+older inputs. A single fixed road cannot establish coverage everywhere.
+
 ### Roundabout inference on the same roads
+
+We also tested [evidence from other themes](theme-evidence.md), including
+explicit junction tags on bridges, traffic islands and nearby named places.
 
 We ran the [400 Boston trips](../checks/trips/boston.csv) twice on the cached
 2026-11-18.0 Boston extract with Valhalla 3.9.3, driving on the right and time zones
@@ -82,6 +106,25 @@ independently of trip alarms. A later access rule can override an earlier decisi
 | Time parsing | With 3.9.3, the writer received empty parser results for the London and São Paulo access rows below. These rules were omitted. A parser can also accept only part of a value. | Test valid wall-clock hours alongside unsupported or malformed values. Compare timed routes before and during the window with the same time zone database. |
 | Incomplete admin coverage | [The build findings](findings.md#what-valhalla-would-need-for-supported-external-data) describe fallback driving side with and without an admin database. | Exercise right- and left-driving areas, an uncovered point and a border. Check the same inputs after a version upgrade. |
 | External data interface | The writer compiles against Valhalla internals. The CLI traces the route shape and consults a matching map to recover original segment IDs. | Keep [version checks](runbook.md#valhalla-compatibility) and reject a mismatched build ID. Track API requests separately from data fidelity. |
+
+### Admin and time zone coverage
+
+With a right-driving test network on Valhalla 3.9.3, a zero-row admin file
+changed both inspected edges to left-driving. Omitting the file restored the
+configured side. The build now omits it if no country or dependency survives.
+A single nearby polygon can still be assigned outside its footprint. The
+[3.9.3 lookup](https://github.com/valhalla/valhalla/blob/3.9.3/src/mjolnir/graphbuilder.cc#L687-L692)
+uses a single candidate without testing each point.
+
+On the 2026-12-16.0 extracts the [endpoint sample](input.md#country-coverage)
+missed a rare coverage gap. The full [tile check](cases.md#compare-the-source-and-the-tiles)
+found three of 493,687 London node records without an admin and zero without
+a time zone. Separately, a polygon check on all converted London junction
+coordinates found three outside any country. They belonged to ferries from
+Rosslare to Dunkerque and Zeebrugge to Teesport. Their bounding boxes intersect
+the selection even though the endpoints are far outside it. Boston and Nairobi
+had zero missing admin indices across 286,053 and 114,520 node records respectively.
+Time zones were disabled in those two builds.
 
 ### Route segment attribution
 

@@ -36,8 +36,10 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
+#include <fstream>
 #include <iostream>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -273,6 +275,35 @@ void dump(const boost::property_tree::ptree& config, const std::vector<GraphId>&
   std::fclose(nodes);
 }
 
+// Count the assignments Valhalla actually wrote, including copies at different
+// hierarchy levels. No geometry export, cache of node IDs, or mutation of tiles.
+void coverage(const boost::property_tree::ptree& config, const std::string& path) {
+  GraphReader reader(config.get_child("mjolnir"));
+  uint64_t nodes = 0, no_admin = 0, no_zone = 0, keep_right = 0;
+  for (const auto& level : TileHierarchy::levels()) {
+    for (const auto& id : reader.GetTileSet(level.level)) {
+      const auto tile = reader.GetGraphTile(id);
+      if (!tile)
+        throw std::runtime_error("cannot read tile for coverage check");
+      for (uint32_t n = 0; n < tile->header()->nodecount(); ++n) {
+        const auto* node = tile->node(n);
+        ++nodes;
+        no_admin += node->admin_index() == 0;
+        no_zone += node->timezone() == 0;
+        keep_right += node->drive_on_right();
+      }
+      if (reader.OverCommitted())
+        reader.Trim();
+    }
+  }
+  std::ofstream out;
+  out.exceptions(std::ios::failbit | std::ios::badbit);
+  out.open(path);
+  out << "{\"node_records\":" << nodes << ",\"without_admin\":" << no_admin
+      << ",\"without_timezone\":" << no_zone << ",\"drive_on_right\":" << keep_right << "}\n";
+  out.close();
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -282,6 +313,10 @@ int main(int argc, char** argv) {
   }
   boost::property_tree::ptree config;
   boost::property_tree::read_json(argv[1], config);
+  if (std::string_view(argv[2]) == "--coverage") {
+    coverage(config, argv[3]);
+    return 0;
+  }
   std::vector<GraphId> tiles;
   {
     GraphReader reader(config.get_child("mjolnir"));

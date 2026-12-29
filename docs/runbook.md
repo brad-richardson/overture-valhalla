@@ -116,6 +116,27 @@ docker compose -p ov-green run --rm -T --no-deps --pull never --entrypoint sh ti
 Repeat for `ov-blue` and set `TIMEZONES=1` for both projects below. The quickstart map uses
 online map styles and tiles. The saved closure demo works offline.
 
+For `compare` and the [known-answer checks](cases.md#compare-the-source-and-the-tiles),
+set `OV_TIMEZONE_DB` to reuse a local Valhalla database. For example,
+
+```bash
+OV_TIMEZONE_DB="$PWD/data/timezones.sqlite" uv run python checks/expected.py --evidence --city london
+```
+
+This mounts the file read-only for builds that need time zones. Use a closed,
+standalone SQLite file compatible with the selected Valhalla release. The writer
+checks for zone rows and records the file's SHA-256 as `tiles.timezone_sha256`
+in the graph manifest. The hash identifies the input. It cannot verify the
+boundary data or the interpretation of a time expression.
+
+With Compose, use the volume instructions above and set `CHECK_COVERAGE=1`
+to enable an extra read-only pass over road tiles. In the graph manifest,
+`tiles.coverage` counts node records, records with no admin or time zone index,
+and records marked as driving on the right. An index of zero is expected when
+that feature is disabled. Compare the assignments with the separate
+[sample of country polygons](input.md#country-coverage). A nonzero index can
+still point to the wrong country.
+
 ## Restart after input preparation
 
 The ordinary `build` command keeps no checkpoint. For a large input, choose a **new** directory

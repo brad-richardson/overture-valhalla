@@ -149,6 +149,22 @@ def _source_access(pair: tuple[dict, dict]) -> list[str]:
     return rows
 
 
+def _admin_coverage(pair: tuple[dict, dict]) -> list[str]:
+    left, right = (data["coverage"].get("admins", {}).get("counts", {}) for data in pair)
+    if not left and not right:
+        return []
+    rows = [
+        "",
+        "Country coverage at sampled segment ends before conversion. Shared endpoints can repeat.",
+        "",
+        "| Admin check | Before | After |",
+        "|---|---:|---:|",
+    ]
+    for key in left | right:
+        rows.append(f"| {_cell(key)} | {left.get(key, '—')} | {right.get(key, '—')} |")
+    return rows
+
+
 def _provenance(area: str, pair: tuple[dict, dict]) -> list[str]:
     left, right = map(_table, pair)
     before, after = (data["coverage"].get("inferences_by_reason") for data in pair)
@@ -156,6 +172,7 @@ def _provenance(area: str, pair: tuple[dict, dict]) -> list[str]:
         "",
         f"### {area}",
         *_source_access(pair),
+        *_admin_coverage(pair),
         "",
         "| Consumer interpretation | Before | After |",
         "|---|---:|---:|",

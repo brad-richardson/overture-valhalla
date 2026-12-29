@@ -28,12 +28,9 @@ leaves it unchanged. Clearing an already absent list also counts as unchanged. T
 two other counts separately, for ids with no segment and for ids whose whole segment comes from a
 later source. Neither group receives the overlay.
 
-Countries and states from Overture's divisions theme become Valhalla's admin database, which
-Valhalla's own build makes from OSM boundaries. Every road then has its country and state codes, and
-traffic keeps to the side its country's `division` gives. Valhalla also uses the country for a few
-naming rules. It charges for crossing a border only at a border control point, not where areas meet. `driving_side` is used where
-divisions don't say. Only areas around the roads are kept. Valhalla's
-per-country defaults for who may use which roads are left out, since access comes from the data.
+The [admin database](#country-coverage) uses Overture divisions for country and state
+codes, driving side and some naming rules. Valhalla charges for crossing a border only
+at a border control point. The build leaves out per-country access overrides.
 
 If your columns have other names or another form, say how to get ours with `columns`. Each is the name of
 a column or a DuckDB expression:
@@ -69,6 +66,31 @@ The other lost turn restrictions that named Overture's connector ids.
 | `cars_on_ferries` | Default `false`, because Overture does not say which ferries take cars. |
 | `alternate_names` | Default `false`, as in Valhalla. |
 | `infer_roundabouts` | Default `false`. Set to `true` to detect roundabouts from one-way loops and geometry. See [measurements](gaps.md#inferred-roundabouts). |
+
+## Country coverage
+
+The build clips division areas to a box around the segments. If no country or
+dependency survives, the build omits `admins.parquet` so Valhalla uses the
+configured `driving_side`. A region needs a country parent. Within a covered
+area a missing driving side falls back to the country's norm, then to the config.
+
+With a `division_area` source, check `coverage.admins` in `manifest.json`.
+After replacements and overlays, the build samples up to 4,096 road and water
+segments ordered by DuckDB's hash of the ID, then ID. It checks both ends of
+each sampled segment before splitting, counting a shared endpoint once per
+segment end. The sample can change with the input IDs or DuckDB version.
+
+- `without_country` counts ends outside all country and dependency polygons.
+- `multiple_countries` counts ends covered by several such polygons, including
+  points on a shared border.
+- `conflicting_driving_side` counts those overlaps with different driving sides.
+
+The report includes up to three example segment IDs and coordinates per pattern.
+A clean sample can miss gaps between endpoints or elsewhere in a large extract.
+This measures polygon coverage. Valhalla 3.9.3 can assign the only area found
+in a tile to nodes outside that area, or default to left-hand traffic where the
+database has no match. Include areas beyond the selection box when long segments
+extend past its edges.
 
 ## Source access checks
 

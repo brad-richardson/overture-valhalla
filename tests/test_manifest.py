@@ -384,3 +384,27 @@ def test_typed_way_nodes(monkeypatch):
             way_nodes(rows(1, f"REPLACE ({expr})"), io.BytesIO())
     with pytest.raises(ValueError, match="waynodes"):
         way_nodes(rows(0, "EXCLUDE (lon)"), io.BytesIO())
+
+
+def test_time_zone_input_is_checked_before_streaming(project, tmp_path):
+    import sqlite3
+
+    config, out = project(roads=[road("z", LINE, ENDS)])
+    build(config, out)
+    db = tmp_path / "zones.sqlite"
+    settings, target = tmp_path / "valhalla.json", tmp_path / "tiles.json"
+    settings.write_text(json.dumps({"mjolnir": {"timezone": str(db), "concurrency": 1}}))
+    script = Path(__file__).parents[1] / "docker/build_manifest.py"
+    cmd = [sys.executable, script, out, settings, target, "--stream"]
+    env = {**os.environ, "VALHALLA_VERSION": "3.9.3"}
+    with sqlite3.connect(db) as con:
+        con.execute("CREATE TABLE tz_world (TZID TEXT, geom BLOB)")
+    bad = subprocess.run(cmd, env=env, capture_output=True, check=False)
+    assert bad.returncode and not bad.stdout and b"Empty time zone" in bad.stderr
+    assert not target.exists()
+    with sqlite3.connect(db) as con:
+        con.execute("INSERT INTO tz_world VALUES ('Europe/London', X'01')")
+    subprocess.check_output(cmd, env=env)
+    tiles = json.loads(target.read_text())["tiles"]
+    assert tiles["timezone_sha256"] == hashlib.sha256(db.read_bytes()).hexdigest()
+    assert "coverage" not in tiles

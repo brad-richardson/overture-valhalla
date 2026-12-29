@@ -7,7 +7,7 @@ from pathlib import Path
 
 import duckdb
 
-from overture_valhalla.loader import _METRES
+from overture_valhalla.inputs import _METRES
 from overture_valhalla.lookup import ValhallaError, _decode, http, map_id, route
 
 

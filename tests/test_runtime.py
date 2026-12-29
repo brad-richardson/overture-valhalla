@@ -57,3 +57,16 @@ def test_wrong_service_version_stops_before_routing(monkeypatch, tmp_path, statu
     assert f"EXPECTED_VALHALLA_VERSION={runtime.VERSION}" in commands[0]
     assert commands[-2][:2] == ("rm", "-f")
     assert commands[-1][:3] == ("volume", "rm", "-f")
+
+
+def test_time_zone_database_is_optional_and_read_only(monkeypatch, tmp_path):
+    path = tmp_path / "my zones.sqlite"
+    monkeypatch.setenv("OV_TIMEZONE_DB", str(path))
+    assert runtime._zones(False) == []
+    with pytest.raises(ValhallaError, match="OV_TIMEZONE_DB"):
+        runtime._zones(True)
+    path.touch()
+    with pytest.raises(ValhallaError, match="nonempty"):
+        runtime._zones(True)
+    path.write_bytes(b"database")
+    assert runtime._zones(True) == ["-v", f"{path}:/tiles/timezones.sqlite:ro"]
