@@ -11,7 +11,7 @@ Each item is something this prototype ran into with 3.9.3.
 |---|---|---|
 | Intermediate files are raw dumps of internal structs, which change between versions | Compile against each release, test it, and refuse any other | A documented, versioned input format at the `constructedges` stage |
 | The default JSON route omits numeric way IDs | Trace the shape and look up the IDs in `way_map.parquet`. We also [tested direct Protobuf attribution](routing-evidence.md#route-segment-attribution) | String external ids, returned in routes |
-| Places the admin database does not cover drive on the left ([valhalla#6460](https://github.com/valhalla/valhalla/issues/6460), closed as not planned). Without a database this is everywhere, unless `use_admin_db` is also turned off: `valhalla_build_config` leaves it on. Until 2026-12-16 our builds missed that, so they all kept left. | Make the database from Overture's divisions, kept for the area around the roads. Without divisions, turn `use_admin_db` off and take the side from the config | Fall back to the side given in the data |
+| Places the admin database does not cover drive on the left ([valhalla#6460](https://github.com/valhalla/valhalla/issues/6460), closed as not planned). Without a database this is everywhere, unless `use_admin_db` is also turned off: `valhalla_build_config` leaves it on. Until 2026-12-16 our builds missed that, so they all kept left. | Make the database from Overture's divisions, kept for the area around the roads. [Check coverage](input.md#country-coverage) and use the configured side if no usable country or dependency remains | Fall back to the side given in the data |
 
 The first is the important one: it would remove `docker/writer.cc`'s dependency on internals.
 
@@ -196,7 +196,8 @@ new routes give leads to investigate. For example, a segment ID can disappear wh
 
 ### Trips with a known answer
 
-Run `uv run python checks/expected.py` to try the [individual cases](../checks/expected.toml).
+The monthly check also runs [known-answer cases with tile coverage](cases.md#compare-the-source-and-the-tiles)
+on the candidate. Run `uv run python checks/expected.py` to try the [individual cases](../checks/expected.toml).
 See [how to add a case](cases.md) for directed turns in Nairobi, truck weights in London
 and a tunnel closure tested before and during its local time window.
 The check compares the route's shape and length with the requested stretch of road. A detour must

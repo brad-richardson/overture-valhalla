@@ -1,7 +1,7 @@
 name: Release check
 
-# Overture releases come out around the third week of the month. A failed run means that many trips
-# broke or got slower. The report is on the run's page either way.
+# Compare releases and check specific routing rules on the same candidate extract.
+# Run both reports when a trip alarm fires, even if the comparison step fails.
 on:
   schedule:
     - cron: "0 6 25 * *"
@@ -32,9 +32,17 @@ jobs:
           OLD: ${{ inputs.old }}
           NEW: ${{ inputs.new }}
         run: uv run python checks/release.py ${OLD:+"$OLD"} ${NEW:+"$NEW"}
+      - name: Check known routes and timed restrictions on the candidate
+        if: ${{ !cancelled() && hashFiles('build/check/report.json') != '' }}
+        run: |
+          candidate=$(python -c 'import json; print(json.load(open("build/check/report.json"))["candidate"])')
+          uv run python checks/expected.py --evidence "$candidate"
       - name: Show the report
         if: always()
-        run: if [ -f build/check/report.md ]; then cat build/check/report.md >> "$GITHUB_STEP_SUMMARY"; fi
+        run: |
+          for report in build/check/report.md build/check/expected.md; do
+            if [ -f "$report" ]; then cat "$report" >> "$GITHUB_STEP_SUMMARY"; fi
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -42,4 +50,6 @@ jobs:
           path: |
             build/check/report.md
             build/check/report.json
+            build/check/expected.md
+            build/check/expected.json
           if-no-files-found: ignore

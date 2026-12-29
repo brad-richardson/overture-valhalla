@@ -10,10 +10,12 @@ to build/check/expected.md. Unexpected failures on Overture's data make the comm
 """
 
 import argparse
+import json
 import math
 import sys
 import tomllib
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import NamedTuple
 
 import duckdb
@@ -22,7 +24,7 @@ from release import WORK, built
 from overture_valhalla.compare import valid_depart
 from overture_valhalla.lookup import Call, NoRoute, _decode
 from overture_valhalla.releases import pick
-from overture_valhalla.runtime import build_image, serve, serve_osm
+from overture_valhalla.runtime import VERSION, build_image, serve, serve_osm
 
 HERE = Path(__file__).parent
 OSM = HERE.parent / "build" / "osm"
@@ -177,9 +179,50 @@ def run(call: Call, case: Case, point: Point) -> tuple[str, str]:
     return "unclear", f"{detail}, inconclusive shape or length"
 
 
+def evidence(folder: Path, tiles: Path, chosen: list[Case]) -> dict:
+    """Retain the ordered source rules, interpretation and native counts for the case roads."""
+    segments = {case.segment for case in chosen}
+    segments.update(case.turn.segment for case in chosen if case.turn)
+    manifest = json.loads((tiles / "graph/manifest.json").read_text())
+    inputs = json.loads((folder / "manifest.json").read_text())
+    if manifest["build_id"] != inputs["build_id"]:
+        raise ValueError("case tiles do not match the build")
+    paths = [folder.parent / "segments.parquet", folder / "inferences.parquet"]
+    with duckdb.connect() as con:
+        rules = dict(
+            con.execute(
+                "SELECT id, access_restrictions FROM read_parquet(?) WHERE id IN (SELECT unnest(?))",
+                [str(paths[0]), sorted(segments)],
+            ).fetchall()
+        )
+        inferred = dict(
+            con.execute(
+                """SELECT segment_id, list(reason ORDER BY reason) FROM read_parquet(?)
+               WHERE segment_id IN (SELECT unnest(?)) GROUP BY segment_id""",
+                [str(paths[1]), sorted(segments)],
+            ).fetchall()
+        )
+    return {
+        "build_id": manifest["build_id"],
+        "coverage": manifest["tiles"]["coverage"],
+        "timezone_sha256": manifest["tiles"].get("timezone_sha256"),
+        "segments": {
+            key: {"access_restrictions": rules[key], "inferences": inferred.get(key, [])}
+            if key in rules
+            else None
+            for key in sorted(segments)
+        },
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("release", nargs="?", help="an Overture release, such as 2026-12-16.0")
+    parser.add_argument(
+        "--evidence",
+        action="store_true",
+        help="check native tile coverage and save source rules for the cases",
+    )
     parser.add_argument("--osm", action="store_true", help="also run on tiles built from OSM")
     parser.add_argument("--city", help="only check this city")
     parser.add_argument("--case", help="only check this case by its exact name")
@@ -191,6 +234,7 @@ def main() -> int:
     release = args.release or pick()
     build_image()
 
+    observations = {}
     results: dict[tuple[str, Case], tuple[str, str]] = {}
     for city in sorted({c.city for c in every}):
         chosen = [c for c in every if c.city == city]
@@ -203,15 +247,24 @@ def main() -> int:
         elif args.osm:
             print(f"{city}: no {pbf}, so no OSM comparison", file=sys.stderr)
         for label, start, what in builds:
-            with start(what, timezones=any(c.depart for c in chosen)) as call:
-                for case in chosen:
-                    if case in where:
-                        results[label, case] = run(call, case, where[case])
-                    else:
-                        detail = f"segment `{case.segment}` missing"
-                        if case.turn:
-                            detail = f"check turn from `{case.segment}` to `{case.turn.segment}`"
-                        results[label, case] = ("stale", detail)
+            timed = any(c.depart for c in chosen)
+            inspect = args.evidence and label == "Overture"
+            with TemporaryDirectory() as work:
+                tiles = Path(work) / "tiles"
+                options = {"coverage": True, "tiles": tiles} if inspect else {}
+                with start(what, timezones=timed, **options) as call:
+                    if inspect:
+                        observations[city] = evidence(folder, tiles, chosen)
+                    for case in chosen:
+                        if case in where:
+                            results[label, case] = run(call, case, where[case])
+                        else:
+                            detail = f"segment `{case.segment}` missing"
+                            if case.turn:
+                                detail = (
+                                    f"check turn from `{case.segment}` to `{case.turn.segment}`"
+                                )
+                            results[label, case] = ("stale", detail)
 
     labels = sorted({label for label, _ in results}, reverse=True)
     lines = [f"# Known-answer trips on {release}", "",
@@ -242,6 +295,27 @@ def main() -> int:
         name = case.name + (f" ({known})" if known else "")
         lines.append(f"| {name} | {case.city} | {case.mode} | {case.depart or '—'} | "
                      f"{case.expect} | " + " | ".join(cells) + " |")  # fmt: skip
+    if observations:
+        lines.extend(
+            [
+                "",
+                "## Tile coverage",
+                "",
+                "Counts include node copies at different hierarchy levels. A dash means time zones were disabled.",
+                "See `expected.json` for ordered access rules, conversion decisions and time zone hashes.",
+                "",
+                "| City | Node records | Without admin | Without time zone |",
+                "|---|---:|---:|---:|",
+            ]
+        )
+        for city, details in observations.items():
+            counts = details["coverage"]
+            missing = counts["without_timezone"] if details["timezone_sha256"] else "—"
+            lines.append(
+                f"| {city} | {counts['node_records']} | {counts['without_admin']} | {missing} |"
+            )
+        data = {"release": release, "valhalla": VERSION, "areas": observations}
+        (WORK / "expected.json").write_text(json.dumps(data, indent=2) + "\n")
     text = "\n".join(lines) + "\n"
     (WORK / "expected.md").write_text(text)
     print(text)

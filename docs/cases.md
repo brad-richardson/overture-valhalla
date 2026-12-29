@@ -21,6 +21,30 @@ Overture build has an unexpected failure. With `--osm` it also routes on tiles b
 from `build/osm/<city>.osm.pbf`, when present. See [how to prepare an OSM extract](../checks/osm.py).
 The OSM column gives a second opinion. Only the Overture results affect the case verdict.
 
+## Compare the source and the tiles
+
+The monthly job runs the cases on the candidate release after the 2,000-trip
+comparison, even if that comparison raised a trip alarm. Repeat it locally with
+
+```bash
+uv run python checks/expected.py 2026-12-16.0 --evidence
+```
+
+The extra check scans the finished tiles once, then discards them. In
+`build/check/expected.md`, look for a known failure that now passes or a case
+whose source ID no longer exists. The latter needs review. The table counts
+actual node records across road hierarchy levels. Copies of a junction can
+appear on several levels. The broad trip comparison has no departure times.
+The cases enable time zones in cities with timed trips, including London.
+
+In `build/check/expected.json`, look up `areas.<city>.segments.<id>` for each
+case and its turn target. A missing segment has a null entry. The ordered
+`access_restrictions` come from the release extract and `inferences` from the
+converter. Compare these with the route result before retiring a workaround.
+The JSON includes tile coverage and a database hash when time zones were enabled.
+See the [Boston controls](routing-evidence.md#when-to-remove-an-interpretation)
+and [time zone instructions](runbook.md#time-zones).
+
 ## Contribute a case
 
 1. Choose a city in [regions.toml](../checks/regions.toml) and a short, unambiguous route.

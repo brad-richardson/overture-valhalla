@@ -206,3 +206,32 @@ expect = "use"
     (tmp_path / "expected.toml").write_text(entry * 2)
     with pytest.raises(SystemExit, match="duplicate case name"):
         expected.cases()
+
+
+def test_case_evidence_links_ordered_rules_and_native_coverage(expected, project, tmp_path):
+    import json
+
+    from conftest import deny, road
+    from test_build import ENDS, LINE, rule
+
+    from overture_valhalla.loader import build
+
+    case = expected.Case("delivery", "here", "truck", "a", (0.9, 0.1), "avoid", (), "")
+    missing = case._replace(segment="missing")
+    rules = [deny(heading="backward"), rule("allowed", mode=["hgv"], using=["at_destination"])]
+    config, out = project(segments=[road("a", LINE, ENDS, access_restrictions=rules)])
+    build(config, out)
+    data = json.loads((out / "manifest.json").read_text())
+    data["tiles"] = {"coverage": {"node_records": 2}, "timezone_sha256": "abc"}
+    (tmp_path / "graph").mkdir()
+    target = tmp_path / "graph/manifest.json"
+    target.write_text(json.dumps(data))
+    observed = expected.evidence(out, tmp_path, [case, missing])
+    assert observed["timezone_sha256"] == "abc"
+    assert observed["coverage"] == {"node_records": 2}
+    assert observed["segments"]["missing"] is None
+    assert observed["segments"]["a"]["access_restrictions"] == rules
+    assert "directional_ban_preserved" in observed["segments"]["a"]["inferences"]
+    target.write_text(json.dumps({**data, "build_id": -1}))
+    with pytest.raises(ValueError, match="match the build"):
+        expected.evidence(out, tmp_path, [case])
