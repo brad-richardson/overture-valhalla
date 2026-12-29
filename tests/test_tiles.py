@@ -442,6 +442,22 @@ def test_driving_side_comes_from_the_config(tiles, side):
     assert [e["drive_on_right"] for e in edges] == [side == "right"] * 2
 
 
+def test_empty_admin_selection_uses_configured_driving_side(tiles):
+    # A zero-row admin database would silently switch this road to left-hand traffic.
+    options = """[[source]]
+name = "elsewhere"
+type = "division_area"
+query = "SELECT 'a' AS division_id, 'country' AS subtype, 'AA' AS country, ST_MakeEnvelope(0,0,1,1) AS geometry"
+"""
+    travel = tiles(*block(), west(), side="right", options=options)
+    shape = [{"lon": x, "lat": y} for x, y in ((10.0, 1.003), A, B)]
+    body = {"shape": shape, "costing": "auto", "shape_match": "map_snap"}
+    assert [e["drive_on_right"] for e in travel.call("trace_attributes", body)["edges"]] == [
+        True,
+        True,
+    ]
+
+
 def test_countries_states_and_driving_side_come_from_divisions(tiles, tmp_path):
     # Country AA, which keeps right, west of 10.005; BB, which keeps left, east of it, with a state.
     con = duckdb.connect()

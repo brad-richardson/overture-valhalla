@@ -328,8 +328,11 @@ def _build(
     stats = inputs.combine(con, sources)
     lap("combine the sources")
     out.mkdir()
-    areas = admins.export(con, out, inputs.ranks(sources, "division_area"), inputs.ranks(sources, "division"),
-                          options.drive_on_right)  # fmt: skip
+    area_sources = inputs.ranks(sources, "division_area")
+    areas = admins.export(
+        con, out, area_sources, inputs.ranks(sources, "division"), options.drive_on_right
+    )
+    admin_check = admins.coverage(con, out) if area_sources else None
     lap("countries and states")
     for i in range(len(sources)):
         con.execute(f"DROP TABLE IF EXISTS src_{i}")
@@ -358,6 +361,8 @@ def _build(
         "stats": stats,
         "origin": origin,
     }
+    if admin_check is not None:
+        plan["admins"] = admin_check
     # Keep the collision-checked connector IDs when resolving turns on another host.
     con.execute(
         """CREATE TEMP TABLE turn_nodes AS
@@ -633,6 +638,8 @@ def _finish(con, work, out, plan, lap, *, export_map, stage=None, resolved=False
         "inferences_by_reason": dict(inferences),
         "counts": stats,
     }
+    if "admins" in plan:
+        coverage["admins"] = plan["admins"]
     manifest.write(out, build_id, origin, coverage, verified, workers)
     lap("build manifest")
     return {
