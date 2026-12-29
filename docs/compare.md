@@ -28,6 +28,18 @@ uv run overture-valhalla compare build/closure-demo/before.toml build/closure-de
 The Markdown report for a single trip also shows requested and routed coordinates side by side,
 including the distance each endpoint moved.
 
+## Check the source rules
+
+Both local comparisons and monthly release checks show [access counts](input.md#source-access-checks)
+for each segment source, including unchanged counts. Sources match by config position
+and name. A dash means a measurement is unavailable. Trip alarms ignore these counts.
+
+For example, inspect `areas.boston.after.sources[0].access.examples` in the monthly
+`report.json` and look up one of the IDs in that release's `segments.parquet`.
+Local reports use `local` as the area. Keep the selection and column projection
+fixed and compare the total roads as well as each pattern. A drop can reflect
+a boundary change, a missing column or a split road.
+
 ## Check an inference
 
 Copy a configuration alongside the original so its relative paths still work.

@@ -11,8 +11,10 @@ running their own builds. Hosting a routing service is outside its scope.
 - [x] Make geometric roundabout detection opt-in and record the setting in comparisons.
 - [x] Report [selected interpretations](input.md#consumer-interpretations) by segment and
   reason alongside route results, including counts that stay the same across releases.
-- [ ] Check raw rule ordering and coverage on each release so a stable route cannot hide
-  a change in the data. Retire workarounds when the published inputs support it.
+- [x] Check [access rule order and coverage](input.md#source-access-checks) on each
+  release, independently of route results.
+- [ ] Recheck the [known examples](routing-evidence.md#overture-inputs) when published
+  rules change. Retire workarounds once the data and route checks support it.
 - [ ] When an explicit roundabout attribute is available, compare it with the inferred
   loops and check directions and travel times before retiring the detector.
 
