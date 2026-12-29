@@ -188,3 +188,19 @@ def test_shared_checkpoint_and_split_assembly(native, project, tmp_path, monkeyp
     assert actual["files"].keys() == expected["files"].keys()
     for name in actual["files"]:
         assert parquet(out / name) == parquet(control / name), name
+
+
+def test_worker_access_and_python_turn_resolver_share_mode_bits(project):
+    from test_build import modes, ways
+
+    from overture_valhalla.rules import EVERYONE, MODES, modes_of
+
+    # A road restriction and a turn restriction must name exactly the same users.
+    cfg, out = project(
+        roads=[road(mode, LINE, ENDS, access_restrictions=[deny(mode=[mode])]) for mode in MODES]
+    )
+    loader.build(cfg, out)
+    got = {way["segment_id"]: modes(way) for way in ways(out)}
+    for mode in MODES:
+        allowed = EVERYONE & ~modes_of({"mode": [mode]})
+        assert got[mode] == (allowed, allowed)

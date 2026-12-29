@@ -6,7 +6,7 @@ import duckdb
 import pytest
 from conftest import deny, parquet, point, road, when
 
-from overture_valhalla import loader, lookup
+from overture_valhalla import inputs, loader, lookup
 from overture_valhalla.graph import TURNING
 from overture_valhalla.loader import SchemaError, build
 from overture_valhalla.rules import (
@@ -1064,7 +1064,7 @@ def test_sql_and_rust_measure_alike(project):
     out = result(project, road("bent", BENT, ENDS, level_rules=levels))
     left, right = parquet(out / "ways.0000.parquet")
     with duckdb.connect() as con:
-        con.execute(loader._METRES)
+        con.execute(inputs._METRES)
         steps = [
             con.execute("SELECT metres(?, ?, ?, ?)", [*a, *b]).fetchone()[0]
             for a, b in pairwise(BENT)

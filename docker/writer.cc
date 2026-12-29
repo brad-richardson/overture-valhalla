@@ -38,6 +38,17 @@ using valhalla::midgard::sequence;
 static_assert(std::string_view(VALHALLA_VERSION) == OV_EXPECTED_VERSION,
               "Valhalla headers do not match the selected release");
 
+// These values cross the Python / Rust / native boundary as integers in Parquet.
+// Fail the version matrix before a changed Valhalla enum can reinterpret them.
+static_assert(kAutoAccess == 1 && kPedestrianAccess == 2 && kBicycleAccess == 4 &&
+              kTruckAccess == 8 && kEmergencyAccess == 16 && kTaxiAccess == 32 &&
+              kBusAccess == 64 && kHOVAccess == 128 && kWheelchairAccess == 256 &&
+              kMopedAccess == 512 && kMotorcycleAccess == 1024);
+static_assert(int(AccessType::kMaxHeight) == 1 && int(AccessType::kMaxWidth) == 2 &&
+              int(AccessType::kMaxLength) == 3 && int(AccessType::kMaxWeight) == 4 &&
+              int(AccessType::kTimedDenied) == 7 && int(AccessType::kDestinationAllowed) == 8 &&
+              int(AccessType::kMaxAxles) == 9);
+
 namespace {
 
 // Like std::stoul, without its overhead for the hundreds of millions of small numbers we read.

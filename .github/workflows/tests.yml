@@ -13,6 +13,17 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  rust:
+    name: Rust formatting and lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: cargo fmt --manifest-path worker/Cargo.toml --check
+      - run: cargo clippy --manifest-path worker/Cargo.toml --locked --all-targets -- -D warnings
+
   package:
     name: Build one wheel for the Linux test matrix
     runs-on: ubuntu-24.04
