@@ -4,6 +4,7 @@ import glob
 import hashlib
 import json
 import os
+import sqlite3
 import stat
 import struct
 import sys
@@ -183,17 +184,47 @@ def record_rejections(rejected, manifest, folder):
     manifest.write_text(json.dumps(data, indent=2) + "\n")
 
 
+def timezone_digest(path):
+    """Reject an empty or unrelated database before replacing any tiles."""
+    uri = path.resolve().as_uri() + "?mode=ro&immutable=1"
+    try:
+        db = sqlite3.connect(uri, uri=True)
+        try:
+            if not db.execute(
+                "SELECT 1 FROM tz_world WHERE TZID IS NOT NULL AND geom IS NOT NULL LIMIT 1"
+            ).fetchone():
+                raise SystemExit("Empty time zone database")
+        finally:
+            db.close()
+    except sqlite3.Error as exc:
+        raise SystemExit(f"Cannot read time zone database: {exc}") from exc
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 if __name__ == "__main__":
+    if sys.argv[1] == "--coverage":
+        manifest, report = map(Path, sys.argv[2:])
+        data = json.loads(manifest.read_text())
+        data["tiles"]["coverage"] = json.loads(report.read_text())
+        manifest.write_text(json.dumps(data, indent=2) + "\n")
+        sys.exit(0)
     if sys.argv[1] == "--rejected":
         record_rejections(*map(Path, sys.argv[2:]))
         sys.exit(0)
     folder, config, output = map(Path, sys.argv[1:4])
     data = verify(folder)
+    settings = json.loads(config.read_text())
+    timezone = settings["mjolnir"]["timezone"]
+    if timezone:
+        digest = timezone_digest(Path(timezone))
     if sys.argv[4:] == ["--stream"]:
         adapt(folder, output.parent / "spill", data)
     elif sys.argv[4:]:
         raise SystemExit("Expected --stream.")
-    settings = json.loads(config.read_text())
     settings["mjolnir"]["dataset_id"] = data["build_id"]
     config.write_text(json.dumps(settings))
     data["versions"]["valhalla"] = os.environ["VALHALLA_VERSION"]
@@ -202,4 +233,6 @@ if __name__ == "__main__":
         "signs": os.environ.get("SIGNS", "0") == "1",
         "threads": settings["mjolnir"]["concurrency"],
     }
+    if timezone:
+        data["tiles"]["timezone_sha256"] = digest
     output.write_text(json.dumps(data, indent=2) + "\n")

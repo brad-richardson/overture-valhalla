@@ -45,14 +45,31 @@ def build_image() -> str:
     return BUILDER
 
 
+def _zones(enabled: bool) -> list[str]:
+    """Use the same optional, read-only Valhalla database across comparison builds."""
+    supplied = os.environ.get("OV_TIMEZONE_DB")
+    if not enabled or not supplied:
+        return []
+    path = Path(supplied).resolve()
+    if not path.is_file() or not path.stat().st_size:
+        raise ValhallaError("OV_TIMEZONE_DB must point to a nonempty time zone database")
+    return ["-v", f"{path}:/tiles/timezones.sqlite:ro"]
+
+
 @contextmanager
 def serve(
-    built: Path, *, timezones: bool = False, threads: int | None = None, tiles: Path | None = None
+    built: Path,
+    *,
+    timezones: bool = False,
+    threads: int | None = None,
+    tiles: Path | None = None,
+    coverage: bool = False,
 ) -> Iterator[Call]:
     """Build and serve the graph. For repeatability checks, keep tiles in a new directory."""
 
     name = f"overture-valhalla-compare-{uuid.uuid4().hex[:8]}"
     make = [
+        *_zones(timezones), "-e", f"CHECK_COVERAGE={int(coverage)}",
         "-e", f"TIMEZONES={int(timezones)}", "-e", f"EXPECTED_VALHALLA_VERSION={VERSION}",
         "-v", f"{built.resolve()}:/load:ro", BUILDER,
     ]  # fmt: skip
@@ -74,7 +91,9 @@ mkdir -p /tiles/graph
 zones=
 if [ "$TIMEZONES" = 1 ]; then
   zones=/tiles/timezones.sqlite
-  (cd /tmp && valhalla_build_timezones > "$zones")
+  if [ ! -s "$zones" ]; then
+    (cd /tmp && valhalla_build_timezones > "$zones")
+  fi
 fi
 valhalla_build_config --mjolnir-tile-dir /tiles/graph --mjolnir-tile-extract '' \\
   --mjolnir-traffic-extract '' --mjolnir-admin /tiles/admin.sqlite --mjolnir-timezone "$zones" \\
@@ -93,7 +112,7 @@ def serve_osm(pbf: Path, *, timezones: bool = False) -> Iterator[Call]:
     """
     name = f"overture-valhalla-compare-{uuid.uuid4().hex[:8]}"
     make = [
-        "-e", f"TIMEZONES={int(timezones)}", "-v", f"{pbf.resolve()}:/osm.pbf:ro",
+        *_zones(timezones), "-e", f"TIMEZONES={int(timezones)}", "-v", f"{pbf.resolve()}:/osm.pbf:ro",
         "--entrypoint", "bash", STOCK, "-c", _OSM,
     ]  # fmt: skip
     with _service(name, make) as call:

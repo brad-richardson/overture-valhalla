@@ -58,6 +58,12 @@ if [ "${SIGNS:-0}" = 1 ]; then
   overture-valhalla-signs /tiles/valhalla.json "${THREADS:-$(nproc)}"
 fi
 
+# An optional read-only scan of actual assignments, after hierarchy construction.
+if [ "${CHECK_COVERAGE:-0}" = 1 ]; then
+  overture-valhalla-edges /tiles/valhalla.json --coverage "$work/coverage.json"
+  python3 /usr/local/bin/build_manifest.py --coverage "$work/manifest.json" "$work/coverage.json"
+fi
+
 # In the tile folder itself, so that it goes along when someone copies the tiles.
 write_license.sh "$admin" "$zones" > /tiles/graph/LICENSE.txt
 mv "$work/manifest.json" /tiles/graph/manifest.json
