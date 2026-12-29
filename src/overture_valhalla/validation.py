@@ -123,12 +123,39 @@ def _cell(value):
     return str(value).replace("|", "&#124;").replace("\n", " ")
 
 
+def _source_access(pair: tuple[dict, dict]) -> list[str]:
+    def counts(data):
+        return {
+            (i, src["name"], key): value
+            for i, src in enumerate(data["sources"], 1)
+            for key, value in src.get("access", {}).get("counts", {}).items()
+        }
+
+    left, right = map(counts, pair)
+    if not left and not right:
+        return []
+    rows = [
+        "",
+        "Source patterns before replacements and overlays. Counts overlap and do not trigger trip alarms.",
+        "",
+        "| Segment source | Access check | Before | After |",
+        "|---|---|---:|---:|",
+    ]
+    for key in left | right:
+        rank, name, check = key
+        rows.append(
+            f"| {rank} · {_cell(name)} | {_cell(check)} | {left.get(key, '—')} | {right.get(key, '—')} |"
+        )
+    return rows
+
+
 def _provenance(area: str, pair: tuple[dict, dict]) -> list[str]:
     left, right = map(_table, pair)
     before, after = (data["coverage"].get("inferences_by_reason") for data in pair)
     rows = [
         "",
         f"### {area}",
+        *_source_access(pair),
         "",
         "| Consumer interpretation | Before | After |",
         "|---|---:|---:|",

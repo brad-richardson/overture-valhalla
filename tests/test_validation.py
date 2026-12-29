@@ -163,6 +163,7 @@ def test_comparison_shows_interpretations_even_when_counts_agree(
     assert "| Roundabout inference | off | on |" in text
     assert "| roundabout_from_geometry | 0 | 4 |" in text
     assert "| pedestrians_exempt_from_oneway | 4 | 4 |" in text
+    assert "| 1 · mine | directional_no_mode | 4 | 4 |" in text
     area = json.loads((out / "report.json").read_text())["areas"]["local"]
     assert area["after"]["coverage"]["inferences_by_reason"]["roundabout_from_geometry"] == 4
 

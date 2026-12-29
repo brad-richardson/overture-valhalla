@@ -17,7 +17,7 @@ from pathlib import Path
 
 import duckdb
 
-from . import admins, checkpoint, manifest, records, roundabouts
+from . import admins, checkpoint, manifest, records, roundabouts, source_checks
 from .graph import Batch, Options, connect
 from .rust import Rust
 from .schema import POINT_CLASSES, REQUIRED, ROAD_CLASSES, USED, columns, problem
@@ -697,6 +697,9 @@ def _build(
     lap("read and check the sources")
 
     ranks = _ranks(sources, "segment")
+    access = {rank: source_checks.access(con, rank) for rank in ranks}
+    lap("check source access rules")
+
     union = " UNION ALL ".join(f"SELECT * FROM src_{i}" for i in ranks)
     # A segment from a later source replaces one with the same id. Releases come in spatial order,
     # which the export keeps, so this keeps the order of each source (a window function would not).
@@ -767,10 +770,13 @@ def _build(
         "segments found to be roundabouts": len(found),
         "countries and states": areas,
     }
+    origin = manifest.provenance(config_path, sources, options)
+    for rank, report in access.items():
+        origin["sources"][rank]["access"] = report
     plan = {
         "parts": parts,
         "stats": stats,
-        "origin": manifest.provenance(config_path, sources, options),
+        "origin": origin,
     }
     # Keep the collision-checked connector IDs when resolving turns on another host.
     con.execute(

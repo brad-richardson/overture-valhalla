@@ -17,6 +17,39 @@ gap numbers. They describe particular releases and examples.
 | Point attachment · [31](gaps.md#31-signals-stops-and-gates-are-not-linked-to-roads) | The input used here has infrastructure coordinates and source tags. The converter infers attachment by matching road vertices. The [Massachusetts comparison](findings.md#signals-stops-and-gates) measured where that agrees with source links. | Test the attachment and facing direction before testing turn costs. Count ambiguous positions separately. |
 | Time text · [45](gaps.md#45-times-are-run-together) | São Paulo segment `1a4b6536-b2b7-4eae-ac14-728a930ecb17` has `Mo-Fr17:0019:00` in the published 2026-12-16.0 access rule. The same text reaches the native writer. | Check the release text again and compare with the underlying source before inferring an intended schedule. Never silently supply missing punctuation. |
 
+### Access checks on the same roads
+
+The [source checks](input.md#source-access-checks) read segment rules before conversion.
+These are the counts for two published Boston extracts using the monthly check's
+[selection](../checks/regions.toml). The order checks deliberately cover a narrower
+set of rules than the converter processes.
+
+| Boston segments | 2026-11-18.0 | 2026-12-16.0 |
+|---|---:|---:|
+| Roads | 151,412 | 151,691 |
+| Roads with any access rule | 36,118 | 36,127 |
+| Directional denial without a mode before an allowance | 2,634 | 2,639 |
+| Private allowance without a prior general denial | 3,896 | 3,899 |
+| Destination allowance without a prior general denial | 137 | 136 |
+| Water segments with any access rule | 0 of 35 | 0 of 35 |
+
+To test whether these checks detect a change that trips miss, we made two
+**independent edits to local copies** of the December segment input. For each,
+we compared the original with the edited copy using Valhalla 3.9.3, the
+[400 Boston trips](../checks/trips/boston.csv) and a truck trip from 90% to 10%
+along the Mount Vernon Street segment above. All 401 trips routed with identical
+results in both comparisons.
+
+| Local edit | Source pattern | Conversion decisions |
+|---|---|---|
+| Reverse the two rules on Mount Vernon Street | `directional_before_allowance` fell from 2,639 to 2,638 | `directional_ban_preserved` fell from 2,726 to 2,725 |
+| Prepend a general denial on the 15 residential roads whose sole rule was an unqualified whole-road private allowance (`recognized = [as_private]` as the only condition) | `private_without_prior_denial` fell from 3,899 to 3,884 | `private_as_destination` stayed at 4,427 and every other interpretation count also held steady |
+
+The private-road edit demonstrates why the monthly check measures the input
+separately. To verify a future release, inspect changed rules at known locations
+and rerun the relevant [route cases](../checks/expected.toml) before changing
+conversion behavior.
+
 ### Roundabout inference on the same roads
 
 We ran the [400 Boston trips](../checks/trips/boston.csv) twice on the cached

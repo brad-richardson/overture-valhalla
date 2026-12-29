@@ -70,6 +70,42 @@ The other lost turn restrictions that named Overture's connector ids.
 | `alternate_names` | Default `false`, as in Valhalla. |
 | `infer_roundabouts` | Default `false`. Set to `true` to detect roundabouts from one-way loops and geometry. See [measurements](gaps.md#inferred-roundabouts). |
 
+## Source access checks
+
+Each segment input in `manifest.json` has `access.counts` and `access.examples`.
+The build checks the rows returned by that path or query before later sources
+replace segments, overlays edit them or conversion applies defaults. The same ID
+can count in two inputs. Within each input a segment counts once per matching
+pattern. Examples give up to three segment IDs per road pattern, sorted by ID.
+Consider those IDs when sharing a manifest or comparison report.
+
+`roads` and `water_segments` give the totals for each subtype. Their
+`_with_rules` counts include any nonempty access list, even if the rules are
+timed or cover only part of the segment. An omitted access column reads as
+no rules. Check the projection of a custom query before interpreting a zero.
+
+The remaining checks use only **untimed, whole-road rules** (no range or
+`[0, 1]`). They look for the following patterns in list order.
+
+| Road pattern | What counts |
+|---|---|
+| `directional_no_mode`, `directional_with_mode` | A denial for a heading, without or with an explicit mode list. Excludes vehicle conditions and purpose or status exceptions. |
+| `directional_motor_vehicle_only` | The same denial with exactly `[motor_vehicle]`. This leaves bicycles outside that rule. Other rules may still restrict them. |
+| `directional_before_allowance` | A directional denial without a mode precedes an allowance. |
+| `limit_before_allowance` | A denial without a mode, purpose or status, with at least one greater-than or greater-than-or-equal vehicle condition, precedes an allowance. |
+| `private_allowance`, `destination_allowance` | An allowance without a mode includes `as_private` in `recognized` or `at_destination` in `using`, respectively. |
+| `private_without_prior_denial`, `destination_without_prior_denial` | The first such allowance comes before any unrestricted denial, or there is no such denial. A denial limited to one mode or direction cannot establish a general closure. |
+
+An allowance here means `allowed` or `designated` without a heading or vehicle
+condition. The order checks exclude allowances for walking alone. They include
+purpose-specific access such as a truck delivery. A general denial has no
+heading, mode, vehicle, purpose or status condition.
+
+These checks describe the rows. A later exception can be intentional. A missing
+rule can also leave no trace. For example, establishing that a particular street
+allows contraflow cycling requires independent evidence. See the
+[controlled Boston comparison](routing-evidence.md#access-checks-on-the-same-roads).
+
 ## Consumer interpretations
 
 Earlier versions ran roundabout detection by default. To reproduce that setting, put
