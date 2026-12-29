@@ -13,8 +13,16 @@ running their own builds. Hosting a routing service is outside its scope.
   reason alongside route results, including counts that stay the same across releases.
 - [x] Check [access rule order and coverage](input.md#source-access-checks) on each
   release, independently of route results.
-- [ ] Recheck the [known examples](routing-evidence.md#overture-inputs) when published
-  rules change. Retire workarounds once the data and route checks support it.
+- [x] Separate source ingestion from build coordination, check mode constants across
+  languages and run Rust formatting and Clippy in CI.
+- [x] Check [admin coverage](input.md#country-coverage), handle empty area selections
+  and record [native assignments and time zone provenance](runbook.md#time-zones).
+- [x] Run [known-answer and timed trips](cases.md#compare-the-source-and-the-tiles)
+  on each candidate release and retain the rules and interpretations for those roads.
+- [x] Check [other themes for roundabout and access evidence](theme-evidence.md).
+- [ ] Retire workarounds once [published rules and affected trips](routing-evidence.md#when-to-remove-an-interpretation)
+  agree. Repeat the [stock and corrected sign controls](routing-evidence.md#stop-signs-at-tile-boundaries)
+  on each new Valhalla version.
 - [ ] When an explicit roundabout attribute is available, compare it with the inferred
   loops and check directions and travel times before retiring the detector.
 
